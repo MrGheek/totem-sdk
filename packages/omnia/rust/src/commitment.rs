@@ -79,7 +79,7 @@ pub fn compute_state_commitment_v2(
 
     let mut script_hasher = Sha3_256::new();
     script_hasher.update(channel.funding_script.trim().to_uppercase().as_bytes());
-    let funding_script_hash = format!("0x{}", hex::encode(script_hasher.finalize()));
+    let funding_script_hash = hex::encode(script_hasher.finalize());
 
     let balances_value: serde_json::Map<String, serde_json::Value> = balances
         .iter()
@@ -151,7 +151,10 @@ pub fn compute_state_commitment_v2(
         "programStateVariables": program_vars_value,
     });
 
-    let input = serde_json::to_string(&payload).unwrap_or_default();
+    let json = serde_json::to_string(&payload).unwrap_or_default();
+    // TVI-A1: the state commitment is domain-separated (`totem.omnia.state.v2`)
+    // and the funding-script hash is unprefixed, matching the TS implementation.
+    let input = format!("totem.omnia.state.v2{}", json);
     STATE_COMMITMENT_V2_INPUT.with(|c| *c.borrow_mut() = input.clone());
     let mut hasher = Sha3_256::new();
     hasher.update(input.as_bytes());

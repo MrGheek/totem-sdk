@@ -1,4 +1,4 @@
-import { MINIMA_DECIMALS, atomsToAmount, sha3_256 } from '@totemsdk/core';
+import { MINIMA_DECIMALS, atomsToAmount, canonicalJsonStrict, sha3_256 } from '@totemsdk/core';
 import { serializeTxBody } from '@totemsdk/txpow';
 import type { OmniaChannel, OmniaTxDraft, StateValue, TxOutputDraft, HTLCRecord, SignedChannelState } from './types.js';
 import { COINID_ELTOO, deriveChannelDomain } from './script.js';
@@ -191,13 +191,6 @@ function writeStateValueLocal(sv: StateValue): Uint8Array {
   return concatBytesLocal([port, writeMiniByteLocal(type), data]);
 }
 
-function canonicalJson(value: unknown): string {
-  if (value === null || typeof value !== 'object') return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
-  const obj = value as Record<string, unknown>;
-  return `{${Object.keys(obj).sort().map(k => `${JSON.stringify(k)}:${canonicalJson(obj[k])}`).join(',')}}`;
-}
-
 interface NormalizedStateValueForCommitment {
   port: number;
   type: StateValue['type'];
@@ -234,7 +227,7 @@ export function computeStateCommitmentV2(
     version: 2,
     channelId: channel.channelId,
     fundingAddress: channel.fundingAddress,
-    fundingScriptHash: bytesToHexLocal(sha3_256(new TextEncoder().encode(channel.fundingScript.trim().toUpperCase()))),
+    fundingScriptHash: Buffer.from(sha3_256(new TextEncoder().encode(channel.fundingScript.trim().toUpperCase()))).toString('hex'),
     tokenId: channel.tokenId,
     tokenScale: channel.tokenScale ?? 0,
     totalValue: channel.totalValue.toString(),
@@ -261,7 +254,7 @@ export function computeStateCommitmentV2(
     programStateVariables,
   };
 
-  return sha3_256(new TextEncoder().encode(canonicalJson(payload)));
+  return sha3_256(new TextEncoder().encode('totem.omnia.state.v2' + canonicalJsonStrict(payload)));
 }
 
 function channelStateVarsV2(
@@ -597,7 +590,7 @@ export function computeStateCommitment(
       }))
       .sort((a, b) => compareCodeUnits(a.htlcId, b.htlcId)),
   };
-  return sha3_256(new TextEncoder().encode(JSON.stringify(canonical)));
+  return sha3_256(new TextEncoder().encode('totem.omnia.state.v1' + canonicalJsonStrict(canonical)));
 }
 
 /**
