@@ -29,9 +29,11 @@
  * Result: prints an `OMNIA_LSP_RESULT {...}` line and `LSP_PASS`.
  */
 import { createRequire } from 'node:module';
+import { generateKeyPairSync, sign as signPayload, verify as verifyPayload } from 'node:crypto';
 
 const require = createRequire(import.meta.url);
 const { createOmniaLspProvider, createOmniaHostProviderHost } = require('../packages/omnia-lsp-provider/dist/cjs/index.js');
+const { openQuoteSigningPayload } = require('../packages/omnia-lsp/dist/cjs/index.js');
 const { buildScriptProof, amountToAtoms } = require('../packages/core/dist/cjs/index.js');
 
 const NODE_A = process.env.NODE_A ?? 'http://127.0.0.1:9005';
@@ -154,12 +156,23 @@ async function main() {
     },
   };
   const hostPort = createOmniaHostProviderHost({ methods, operationIdPrefix: 'omnia-lsp-e2e' });
+  // Real quote authenticity (OMN-066/071): the harness signs the canonical
+  // payload with an Ed25519 key and the provider verifies it before funding.
+  // A deployment would use the provider's identity signer here.
+  const quoteKeys = generateKeyPairSync('ed25519');
   const provider = createOmniaLspProvider({
     manifest,
     host: hostPort,
-    // The host does not verify the quote signature; a real provider signs with
-    // its identity key. This e2e exercises channel execution, not signing.
-    signQuote: () => `0x${'11'.repeat(64)}`,
+    signQuote: (unsigned) => {
+      const { payload } = openQuoteSigningPayload(unsigned);
+      return `0x${signPayload(null, Buffer.from(payload), quoteKeys.privateKey).toString('hex')}`;
+    },
+    verifyQuoteSignature: ({ payload, signature }) => verifyPayload(
+      null,
+      Buffer.from(payload),
+      quoteKeys.publicKey,
+      Buffer.from(String(signature).replace(/^0x/i, ''), 'hex'),
+    ),
   });
 
   const request = {
@@ -181,6 +194,9 @@ async function main() {
   let channelId;
   let stateA;
   let stateB;
+  let quote;
+  let funding;
+  let consumer;
 
   if (RESUME_CHANNEL_ID) {
     channelId = RESUME_CHANNEL_ID;
@@ -204,27 +220,53 @@ async function main() {
       && amountToAtoms(String(c.amount)) >= targetAtoms);
     if (!fundingCoin) throw new Error('no provider funding coin covers the channel total');
     log('provider funding address', fundingCoin.address, fundingCoin.amount);
-    const opened = await provider.open(request, {
-      fundingAddress: fundingCoin.address,
-      contestDelayBlocks: CONTEST_DELAY,
-    });
+
+    consumer = {
+      address: request.consumerAddress,
+      partyId: request.consumerPartyId,
+      publicKeyDigest: request.consumerPublicKeyDigest,
+    };
+    funding = { fundingAddress: fundingCoin.address, contestDelayBlocks: CONTEST_DELAY };
+
+    quote = await provider.quote(request);
+
+    // OMN-066: a field-mutated quote must be refused before the host is called.
+    const tampered = await provider.openQuote({ ...quote, remoteAmount: '9' }, funding, { consumer });
+    log('tampered quote', JSON.stringify(tampered));
+    if (tampered.success || tampered.errorCode !== 'QUOTE_INVALID') {
+      throw new Error(`tampered quote was not rejected: ${JSON.stringify(tampered)}`);
+    }
+
+    // OMN-066: a caller must prove the consumer identity the quote was issued to.
+    const unbound = await provider.openQuote(quote, funding);
+    log('unbound quote', JSON.stringify(unbound));
+    if (unbound.success || unbound.errorCode !== 'QUOTE_CONSUMER_UNBOUND') {
+      throw new Error(`unbound quote was not rejected: ${JSON.stringify(unbound)}`);
+    }
+
+    const opened = await provider.openQuote(quote, funding, { consumer });
     log('open', JSON.stringify(opened));
     if (!opened.success || !opened.channelId) throw new Error(`LSP open failed: ${opened.error ?? 'no channelId'}`);
     channelId = opened.channelId;
 
+    // Wait for both sides. The acceptor only promotes the channel once the
+    // funding coin has depth, which can be a block later than the initiator's
+    // view; on mainnet a block is ~1 minute, so allow 15 minutes.
     const active = await (async () => {
-      for (let i = 0; i < 120; i += 1) {
+      for (let i = 0; i < 900; i += 1) {
         const state = await host(HOST_A, 'totem_omniaGetChannelState', { channelId });
-        if (state.status === 'active') return state;
+        if (state.status === 'active') {
+          const counterparty = await host(HOST_B, 'totem_omniaGetChannelState', { channelId });
+          if (counterparty.status === 'active') return { state, counterparty };
+        }
         if (NUDGE && i % 4 === 0) await nudgeBlock();
         await sleep(1_000);
       }
       throw new Error('channel active timed out');
     })();
-    log('A active', active.status, JSON.stringify(active.balances));
-    stateB = await host(HOST_B, 'totem_omniaGetChannelState', { channelId });
+    log('A active', active.state.status, JSON.stringify(active.state.balances));
+    stateB = active.counterparty;
     log('B active', stateB.status, JSON.stringify(stateB.balances));
-    if (stateB.status !== 'active') throw new Error(`consumer channel is ${stateB.status}`);
 
     const paid = await host(HOST_B, 'totem_omniaPay', {
       operationId: `lsp-pay-${Date.now()}`,
@@ -278,6 +320,16 @@ async function main() {
   log('close A', JSON.stringify(closedA));
   log('close B', JSON.stringify(closedB));
 
+  // OMN-068: a redeemable quote is single-use.
+  let replay;
+  if (quote && funding && consumer) {
+    replay = await provider.openQuote(quote, funding, { consumer });
+    log('replay', JSON.stringify(replay));
+    if (replay.success || replay.errorCode !== 'QUOTE_ALREADY_CONSUMED') {
+      throw new Error(`replayed quote was not refused: ${JSON.stringify(replay)}`);
+    }
+  }
+
   const result = {
     stage: 'LSP-1',
     at: new Date().toISOString(),
@@ -290,6 +342,11 @@ async function main() {
     sequence: stateB.currentSequence,
     balances: stateB.balances,
     settlementTxId: settlement.settlementTxId ?? settlement.settlementPayload?.txpowId,
+    quoteChecks: {
+      tamperedRejected: true,
+      unboundRejected: true,
+      replayRefused: Boolean(replay),
+    },
     pass: true,
   };
   console.log(`OMNIA_LSP_RESULT ${JSON.stringify(result)}`);
