@@ -38,10 +38,11 @@ describe('canonical.test — codec round-trip and helpers', () => {
     expect(canonicalJson({ b: 1, a: null })).toBe('{"a":null,"b":1}');
   });
 
-  it('canonicalJson omits undefined values', () => {
-    const result = canonicalJson({ a: 1, b: undefined });
-    expect(result).not.toContain('undefined');
-    expect(result).not.toContain('"b"');
+  it('canonicalJson maps undefined to null (serde FFI alignment)', () => {
+    // The native binding cannot distinguish undefined from null (serde maps
+    // undefined → null), so the key is KEPT with a null value. The strict JS
+    // encoder (canonicalJsonStrict) rejects undefined before this boundary.
+    expect(canonicalJson({ a: 1, b: undefined })).toBe('{"a":1,"b":null}');
   });
 
   it('computeMqttEventId returns mqtt:event: prefixed string', () => {

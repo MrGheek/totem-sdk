@@ -400,7 +400,7 @@ const { public_, restricted } = splitPolicyManifest(signed, ['0x...']);
 
 | Export | Description |
 |--------|-------------|
-| `computePolicyPackageHash(scripts, proofs, metadata)` | SHA3-256 of all scripts + proofs + metadata |
+| `computePolicyPackageHash(scripts, proofs, metadata)` | Domain-separated SHA3-256 of scripts + proofs + metadata |
 | `signPolicyManifest(manifest, signFn, authorityPkd)` | Sign a policy manifest |
 | `splitPolicyManifest(manifest, branchHashes)` | Split into public and restricted components |
 
@@ -641,8 +641,8 @@ const scriptHash = computeScriptHash('ASSERT SIGNEDBY(0x...) RETURN TRUE');
 | `bundleKey(bundleHash)` | Bundle content key |
 | `parseContentKey(key)` | Parse a content key string |
 | `computeManifestDigest(manifestBytes)` | SHA3-256 of manifest bytes |
-| `computeBundleHash(manifest, branches)` | SHA3-256 of manifest + branches |
-| `computeScriptHash(script)` | SHA3-256 of script string |
+| `computeBundleHash(manifest, branches)` | Domain-separated SHA3-256 of manifest + branches |
+| `computeScriptHash(script)` | Canonical MMR leaf hash (delegates to @totemsdk/kissvm) |
 
 ### Policy Store (`policy-store.ts`)
 

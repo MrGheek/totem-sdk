@@ -23,9 +23,7 @@ function canonicalize(value: unknown): string {
   if (value === null || value === undefined) return 'null';
   if (Array.isArray(value)) return '[' + value.map(canonicalize).join(',') + ']';
   if (typeof value === 'object') {
-    const keys = Object.keys(value as Record<string, unknown>).filter(
-      (k) => (value as Record<string, unknown>)[k] !== undefined,
-    ).sort();
+    const keys = Object.keys(value as Record<string, unknown>).sort();
     return '{' + keys.map((k) => `${JSON.stringify(k)}:${canonicalize((value as Record<string, unknown>)[k])}`).join(',') + '}';
   }
   if (typeof value === 'string') return JSON.stringify(value);
