@@ -1,10 +1,12 @@
 /**
  * Canonical JSON hashing (RFC-031 Fix A).
  *
- * Split out of `canonical.ts` so that `canonicalJson`/`toHex` are wasm-free:
- * only `hashCanonical` needs the WASM `sha3_256` kernel.
+ * Uses the pure-JS Noble SHA3-256 kernel (synchronous, WASM-free) so the
+ * canonicalization path never depends on the async WASM init. The WASM kernel
+ * in `wasm-sync.js` remains for bulk/Rust paths (MMR, mining). Both are
+ * standard SHA3-256 and are proven byte-agreeing (cross-language vectors).
  */
-import { sha3_256 } from './wasm-sync.js';
+import { sha3_256 } from '@noble/hashes/sha3.js';
 import { canonicalJson, canonicalJsonStrict, toHex } from './canonical.js';
 
 export function hashCanonical(domain: string, value: unknown): string {
