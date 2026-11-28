@@ -673,6 +673,57 @@ settlement is the real mainnet proof for the repaired coin path. Remaining A
 node wallet balance after the run was 0.001 MIN (the spend-test change stays on
 the node; channel balances live at the Omnia settlement addresses).
 
+### 2026-11-28 — v2 wire on AWS A/B: LSP quote authorization passes, settlement blocked
+
+**Environment:** AWS A/B, dist rebuilt from `main` at `fe91ed7d` (omnia 5.0.0,
+omnia-host 0.17.0, omnia-lsp 0.2.0, omnia-lsp-provider 0.2.0, vtxo 0.11.0)
+deployed to `/home/ubuntu/omnia-current` on both hosts. Solo hawk-node
+`1.0.100-TEST-TEST.0` on A:9015, hosts `coordinator-a`:50055 and
+`coordinator-b`:50056, wallet services 51060/51061, short contest delay 2.
+
+**What passed:**
+
+```text
+tampered quote -> QUOTE_INVALID ("termsHash does not match the quoted terms")
+unbound caller -> QUOTE_CONSUMER_UNBOUND
+verified quote -> open ok, channel 0xd8190af055e39bce3886b8a45bb69ea7
+A active 0.4 / 0.6        B active 0.4 / 0.6
+pay 0.05 -> seq 1, A and B both 0.45 / 0.55
+```
+
+The quote checks are the 0.2.0 authorization boundary (OMN-066/071) running
+against the real provider host on a live chain, not the dummy signature the
+previous harness used.
+
+**Bugs found and fixed (omnia 5.0.1):**
+
+- The acceptor never recorded `peerAcceptedAt`, so the OMN-099 activation gate
+  left every acceptor-side channel in `funding_pending` with a buried coin
+  (`A active`, `B funding_pending` indefinitely). The acceptor now records the
+  acceptance when it co-signs the opening.
+- `omnia-s4-cross.mjs` parsed channel-view amounts with a "no dot means atoms"
+  heuristic; views serialise with `atomsToAmount`, so a whole-number total was
+  under-counted by 10^44 and the conservation assertion failed.
+
+**Blocked — v2 settlement:** both the LSP channel and the S4 channel reach
+`active` with sequence 1, and both fail to settle:
+
+```text
+totem_omniaSettle: Settlement submission failed:
+  MinimaRpcError: Minima command failed: Transaction failed script verification
+node: Script FAIL input:0 LET settlement=STATE(100) IF settlement THEN ...
+```
+
+The contest delay (2 + 1 blocks) is satisfied and the funding coin is unspent;
+the node rejects the settlement witness. Test-chain funds stay locked in
+`0xd8190af0…` and `0x843581a2…` (no value). Needs protocol-side debugging of
+the eltoo v2 settlement branch / state proof.
+
+**Chain note:** the solo miner's automine pulse stops after the transaction that
+scheduled it, so blocks were advanced on demand with an empty TxPoW
+(`txncreate id:N` + `txnpost id:N mine:true`, one block per post). The LSP and
+S4 harnesses now wait for **both** hosts to report active (15 minutes).
+
 ## Run log
 
 | Date | Stage | Transport | SDK commit | Result | Evidence |
@@ -721,6 +772,8 @@ the node; channel balances live at the Omnia settlement addresses).
 | 2026-11-24 | S4 cross-host (current dist) | native DHT (AWS A/B, solo test chain) | current dist (host 0.15.1) | PASS | channel `0x0ef5827a…`; 0.6/0.4 → 0.55/0.45; settle `0x000020CC…` (block 59); outputs 0.55/0.45 on-chain; mainnet blocked on wallet top-up |
 | 2026-11-25 | LSP-1 (provider-funded) | native DHT (AWS A/B, solo test chain) | current dist | PASS | host auto-selected provider coin; 0.4/0.6 → 0.45/0.55; settle `0x000033E5…`; close both |
 | 2026-11-25 | S4 (mainnet, real MIN) | native DHT (AWS A/B, mainnet A:9005) | current dist (host 0.15.1) | PASS | repaired 0.299 MIN coin; channel `0x256e7baa…`; 0.6/0.4 → 0.1294/0.1696 after 0.05 pay; settle `0x00000FF2…` (block 2438727); outputs 0.1294/0.1696 on-chain |
+| 2026-11-28 | LSP-1 (v2 wire, quote auth) | native DHT (AWS A/B, solo chain) | `fe91ed7d` (omnia 5.0.0, host 0.17.0, lsp 0.2.0) | PARTIAL | tampered/unbound quotes refused; verified quote funded `0xd8190af0…`; both active; pay 0.05 → 0.45/0.55; **settle FAIL** (script verification) |
+| 2026-11-28 | S4 (v2 wire) | native DHT (AWS A/B, solo chain) | `fe91ed7d` (omnia 5.0.0, host 0.17.0) | PARTIAL | channel `0x843581a2…`; both active; pay 0.05 → 599999996.35/399999997.65; **settle FAIL** (script verification) |
 
 To add a run: append a row, then add the command, `OMNIA_RESULT` JSON, and log
 paths under the relevant stage section. Re-run `scripts/omnia-{s4,s5}-cross.mjs`
