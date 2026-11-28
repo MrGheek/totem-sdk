@@ -129,7 +129,8 @@ export function validateChannelProgramManifest(manifest: ChannelProgramManifestV
   }
 
   if (manifest.portReservations.length === 0) {
-    throw new Error('program-manifest: at least one port reservation is required');
+    // A base program (e.g. eltoo-payment) may use only the reserved core ports
+    // (100–103) and reserve none of its own. That is valid.
   }
   const sorted = sortReservations(manifest.portReservations);
   let previousEnd = -1;

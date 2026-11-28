@@ -202,6 +202,19 @@ export type {
 } from './composition-planner.js';
 
 export {
+  describeProgramManifest,
+  PROGRAM_MANIFESTS,
+  ELTOO_MANIFEST,
+  COUNTER_MANIFEST,
+  METER_MANIFEST,
+  HTLC_MANIFEST,
+  VAULT_MANIFEST,
+  TREASURY_MANIFEST,
+  MEMBERSHIP_MANIFEST,
+  ASSET_MANIFEST,
+} from './program-manifests.js';
+
+export {
   canonicalizeProgramTransition,
   serializeProgramTransition,
 } from './transition.js';
