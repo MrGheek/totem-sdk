@@ -9,6 +9,7 @@ import type { EdgeOperationResult } from './types.js';
 import type { EdgeIntelligencePort } from '@totemsdk/intelligence';
 import type { EdgeDecisionPort } from '@totemsdk/decision';
 import type { PersistencePorts } from '@totemsdk/storage';
+import type { SettlementStatusProjection } from '@totemsdk/agent-policy';
 
 export type { EdgeIntelligencePort } from '@totemsdk/intelligence';
 export type { EdgeDecisionPort } from '@totemsdk/decision';
@@ -39,6 +40,24 @@ export interface EdgePaymentPort {
     tokenId?: string;
     memo?: string;
   }): Promise<EdgeOperationResult<EdgePaymentReceipt>>;
+}
+
+/**
+ * Settlement status and reconciliation port (RFC-083 §4).
+ *
+ * Edge owns the query/reconcile contract; concrete adapters own the rail
+ * verification. Status is always computed from evidence, never trusted as
+ * supplied authority. A durable reconciler freezes ambiguous attempts rather
+ * than silently releasing them.
+ */
+export interface SettlementStatusPort {
+  getSettlementStatus(params: {
+    settlementId: string;
+    attemptId: string;
+  }): Promise<EdgeOperationResult<SettlementStatusProjection>>;
+  reconcileSettlement(params: {
+    settlementId: string;
+  }): Promise<EdgeOperationResult<SettlementStatusProjection>>;
 }
 
 export interface EdgeOmniaPort {
@@ -287,6 +306,7 @@ export interface EdgeKeyLeasePort {
 
 export interface EdgeRuntimePorts {
   payment?: EdgePaymentPort;
+  settlementStatus?: SettlementStatusPort;
   omnia?: EdgeOmniaPort;
   liquidity?: EdgeLiquidityPort;
   proof?: EdgeProofPort;

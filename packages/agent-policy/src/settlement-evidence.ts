@@ -98,6 +98,27 @@ export type SettlementAttemptStatus =
   | 'disputed'
   | 'reorged';
 
+/**
+ * The derived result of reconciling one attempt against its rail's
+ * authoritative state (RFC-083 §4). `status` is COMPUTED by a rail-specific
+ * verifier — never supplied as authority by the submitting party.
+ */
+export interface SettlementStatusProjection {
+  status: SettlementAttemptStatus;
+  /** Verified discharged amount (integer atom count, decimal string). */
+  verifiedAmountAtoms: string;
+  beneficiary: string;
+  /** Reference to the verified backing that discharged this obligation. */
+  backingRef: string;
+  observation?: {
+    height?: string;
+    blockId?: string;
+    observedAt: number;
+  };
+  /** Machine-readable reason codes for a non-terminal or rejected status. */
+  reasonCodes: string[];
+}
+
 const DOMAIN_ATTEMPT = 'TOTEM_SETTLEMENT_ATTEMPT_V1';
 const HEX64 = /^[0-9a-f]{64}$/;
 const INT_DECIMAL = /^(0|[1-9][0-9]*)$/;

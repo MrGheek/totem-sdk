@@ -125,6 +125,7 @@ export type {
   RailRef,
   SettlementEvidenceV2,
   SettlementAttemptStatus,
+  SettlementStatusProjection,
 } from './settlement-evidence.js';
 
 export { SqliteRunStateStore } from './sqlite-run-state-store.js';

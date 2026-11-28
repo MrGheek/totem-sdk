@@ -23,6 +23,7 @@ export type {
 export type {
   EdgePaymentPort,
   EdgePaymentReceipt,
+  SettlementStatusPort,
   EdgeOmniaPort,
   EdgeLiquidityPort,
   EdgeProofPort,
