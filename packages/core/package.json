@@ -1,7 +1,7 @@
 {
   "name": "@totemsdk/core",
-  "version": "1.7.0",
-  "description": "Core cryptographic primitives for Totem SDK \u2014 backed by Rust/WASM",
+  "version": "1.8.0",
+  "description": "Core cryptographic primitives for Totem SDK — backed by Rust/WASM",
   "type": "module",
   "main": "dist/cjs/index.js",
   "types": "dist/cjs/index.d.ts",

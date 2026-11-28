@@ -1,7 +1,7 @@
 {
   "name": "@totemsdk/agent-policy",
-  "version": "0.5.1",
-  "description": "Agent-policy interface contracts \u2014 language-agnostic Protobuf schema for AI agent \u2194 wallet communication",
+  "version": "0.6.0",
+  "description": "Agent-policy interface contracts — language-agnostic Protobuf schema for AI agent ↔ wallet communication",
   "main": "dist/cjs/index.js",
   "types": "dist/cjs/index.d.ts",
   "exports": {

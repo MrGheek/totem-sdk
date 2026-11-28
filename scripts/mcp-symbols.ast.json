@@ -1105,6 +1105,109 @@
           "kind": "interface",
           "signature": "export interface ReservedUsageDelta"
         },
+        "computeSettlementAttemptId": {
+          "kind": "function",
+          "signature": "computeSettlementAttemptId(params: { settlementId: string; railKind: RailRef[\"kind\"]; ordinal: number; effectDigest: string; }): string",
+          "doc": "Derive a stable attempt identity from the settlement id, the rail kind, an\nordinal and the exact effect digest (RFC-083 §3.2). Two attempts of the same\nsettlement on the same rail with the same effect collide; an attempt on a\ndifferent rail or with a different effect does not."
+        },
+        "assertSettlementEvidenceShape": {
+          "kind": "function",
+          "signature": "assertSettlementEvidenceShape(evidence: SettlementEvidenceV2): void",
+          "doc": "Validate the identity fields of a SettlementEvidenceV2 envelope."
+        },
+        "RailRef": {
+          "kind": "type",
+          "signature": "export type RailRef = | { kind: 'l1'",
+          "doc": "The specific rail that settled (or is settling) an obligation.\nEach variant carries the minimal evidence needed to verify the discharge\nagainst that rail's authoritative state."
+        },
+        "SettlementEvidenceV2": {
+          "kind": "interface",
+          "signature": "export interface SettlementEvidenceV2",
+          "doc": "Versioned, rail-specific discharge evidence. `amountAtoms` is the exact\ninteger atom count of the discharged amount (decimal string, no leading\nzeros, no fractional part)."
+        },
+        "SettlementAttemptStatus": {
+          "kind": "type",
+          "signature": "export type SettlementAttemptStatus = | 'reserved' | 'executing' | 'pending' | 'unknown' | 'verified-offchain' | 'confirmed-onchain' | 'refunded' | 'failed-definitive' | 'disputed' | 'reorged'",
+          "doc": "Reconciliation status for a single attempt. The core path is\n`reserved -> executing -> pending|unknown -> (terminal)`. `disputed` and\n`reorged` are derived transitions from a previously observed status; the\nhistoric receipt is never rewritten."
+        },
+        "SettlementStatusProjection": {
+          "kind": "interface",
+          "signature": "export interface SettlementStatusProjection",
+          "doc": "The derived result of reconciling one attempt against its rail's\nauthoritative state (RFC-083 §4). `status` is COMPUTED by a rail-specific\nverifier — never supplied as authority by the submitting party."
+        },
+        "reconcileSettlementAttempt": {
+          "kind": "function",
+          "signature": "reconcileSettlementAttempt(params: { attempt: SettlementAttemptV1; projection: SettlementStatusProjection; instruction: SettlementInstructionContextV1; }): ReconcileDecision",
+          "doc": "Decide the next status for one attempt given a verifier projection.\n\n- A verified discharge whose amount/beneficiary disagree with the instruction\n  is frozen as `disputed` (the verifier is signalling a receipt that does not\n  match what was authorised — never trust it).\n- Only declared state-machine transitions are applied; an undeclared\n  transition leaves the attempt at its current status (fail-closed, no release).\n- Ambiguous (`unknown`) / non-terminal projections never produce a terminal\n  status on their own."
+        },
+        "assertSingleDischarge": {
+          "kind": "function",
+          "signature": "assertSingleDischarge(attempts: readonly SettlementAttemptV1[]): void",
+          "doc": "Enforce at most one discharge across all attempts of a settlement (RFC-083\n§2). Partial independent discharges are a future, explicitly-authorised\nextension; v1 forbids more than one discharge per obligation."
+        },
+        "isDischarged": {
+          "kind": "function",
+          "signature": "isDischarged(attempt: SettlementAttemptV1): boolean",
+          "doc": "True when the attempt carries a verified discharge."
+        },
+        "isInFlight": {
+          "kind": "function",
+          "signature": "isInFlight(attempt: SettlementAttemptV1): boolean",
+          "doc": "True when an attempt must be treated as still-in-flight (the reservation\nstays held): any non-terminal, non-refunded status."
+        },
+        "isSettlementAttemptTransitionAllowed": {
+          "kind": "function",
+          "signature": "isSettlementAttemptTransitionAllowed(from: SettlementAttemptStatus, to: SettlementAttemptStatus): boolean"
+        },
+        "RECONCILE_REASON": {
+          "kind": "const",
+          "signature": "RECONCILE_REASON = { amountMismatch: 'amount-mismatch', beneficiaryMismatch: 'beneficiary-mismatch', invalidTransition: 'invalid-transition', secondDischarge: 'second-discharge', } as const"
+        },
+        "SettlementAttemptV1": {
+          "kind": "interface",
+          "signature": "export interface SettlementAttemptV1",
+          "doc": "A durable attempt record for one settlement attempt."
+        },
+        "SettlementInstructionContextV1": {
+          "kind": "interface",
+          "signature": "export interface SettlementInstructionContextV1",
+          "doc": "The original instruction context the attempt is settling."
+        },
+        "ReconcileDecision": {
+          "kind": "interface",
+          "signature": "export interface ReconcileDecision",
+          "doc": "The decision from reconciling one projection against the current attempt."
+        },
+        "MemorySettlementAttemptStore": {
+          "kind": "class",
+          "signature": "export class MemorySettlementAttemptStore implements SettlementAttemptStore",
+          "doc": "In-memory attempt store — for dev, tests and single-process deployments.\nVolatile: no cross-process or crash durability."
+        },
+        "SettlementAttemptStore": {
+          "kind": "interface",
+          "signature": "export interface SettlementAttemptStore"
+        },
+        "createSettlementReconciler": {
+          "kind": "function",
+          "signature": "createSettlementReconciler(options: { store: SettlementAttemptStore; verifier: SettlementAttemptVerifier; }): SettlementReconciler"
+        },
+        "SettlementAttemptVerifier": {
+          "kind": "interface",
+          "signature": "export interface SettlementAttemptVerifier",
+          "doc": "Rail-specific status verifier (L1/L2 adapter)."
+        },
+        "ReconcileOutcome": {
+          "kind": "interface",
+          "signature": "export interface ReconcileOutcome"
+        },
+        "SettlementReconcileReport": {
+          "kind": "interface",
+          "signature": "export interface SettlementReconcileReport"
+        },
+        "SettlementReconciler": {
+          "kind": "interface",
+          "signature": "export interface SettlementReconciler"
+        },
         "SqliteRunStateStore": {
           "kind": "class",
           "signature": "export class SqliteRunStateStore implements RunStateStore, GrantUsageStore"
@@ -3721,9 +3824,19 @@
           "kind": "function",
           "signature": "canonicalJson(value: unknown): string"
         },
+        "canonicalJsonStrict": {
+          "kind": "function",
+          "signature": "canonicalJsonStrict(value: unknown): string",
+          "doc": "Strict canonical JSON — TVI-A1 \"strict v2\" encoding (RFC 8785 JCS subset).\n\nThis is the *encoding* stage of the commitment pipeline; the semantic\n*projection* (money → integer atom strings, etc.) happens before this and is\nthe schema's job. `canonicalJsonStrict` only guarantees deterministic,\nbyte-stable JSON and rejects ambiguous values that the legacy copy silently\nmishandles:\n\n - `undefined`  → throws (legacy coerces to the literal `\"undefined\"`)\n - `bigint`     → throws (the agent-policy legacy copy wraps it as\n                  `{\"__bigint\":\"…\"}`; callers must convert to a decimal\n                  string first)\n - non-finite numbers → throws\n - cyclic objects     → throws\n - symbols/functions  → throws\n\nObject keys are sorted by UTF-16 code unit, matching JCS. New commitments\nMUST encode through this; legacy digests MUST NOT be re-encoded through it\n(TVI-A2: legacy preimages are retained, never retro-fitted)."
+        },
         "hashCanonical": {
           "kind": "function",
           "signature": "hashCanonical(domain: string, value: unknown): string"
+        },
+        "hashCanonicalStrict": {
+          "kind": "function",
+          "signature": "hashCanonicalStrict(domain: string, value: unknown): string",
+          "doc": "Strict canonical hash (TVI-A1 strict v2 encoding).\n\nSame `H(domain ‖ canonicalJsonStrict(value))` construction as\n`hashCanonical`, but through the strict encoder (rejects undefined/bigint/\ncycles rather than silently diverging). New commitments use this; legacy\ndigests keep using `hashCanonical` with the frozen legacy encoder."
         },
         "utf8ToBytes": {
           "kind": "function",
@@ -4835,6 +4948,16 @@
           "kind": "interface",
           "signature": "export interface EdgePaymentPort"
         },
+        "EdgePaymentReceipt": {
+          "kind": "interface",
+          "signature": "export interface EdgePaymentReceipt",
+          "doc": "A rail-agnostic payment receipt reference (RFC-083 §3.5).\n\nExactly one of the optional fields is populated for a successful payment,\naccording to the rail that settled it:\n- `txpowId` — an actual Minima L1 TxPoW identifier, set only for on-chain\n  (L1) payments.\n- `executionRef` — a non-secret L2 execution reference (e.g. the payment\n  hash), set only for off-chain (Omnia/VTXO/statechain) payments.\n\nA secret witness (such as an HTLC preimage) MUST NOT be returned here.\nLegacy clients that require an L1 `txpowId` for an L2 payment must treat\nthe absent field as \"unsupported\" — never a fabricated identifier."
+        },
+        "SettlementStatusPort": {
+          "kind": "interface",
+          "signature": "export interface SettlementStatusPort",
+          "doc": "Settlement status and reconciliation port (RFC-083 §4).\n\nEdge owns the query/reconcile contract; concrete adapters own the rail\nverification. Status is always computed from evidence, never trusted as\nsupplied authority. A durable reconciler freezes ambiguous attempts rather\nthan silently releasing them."
+        },
         "EdgeOmniaPort": {
           "kind": "interface",
           "signature": "export interface EdgeOmniaPort"
@@ -4895,6 +5018,10 @@
         "EdgeRuntimePorts": {
           "kind": "interface",
           "signature": "export interface EdgeRuntimePorts"
+        },
+        "settlementStatusPortVerifier": {
+          "kind": "function",
+          "signature": "settlementStatusPortVerifier(port: SettlementStatusPort): SettlementAttemptVerifier"
         },
         "EdgeCapability": {
           "kind": "type",
@@ -7539,6 +7666,42 @@
         "validateRiskPolicyRef": {
           "kind": "function",
           "signature": "validateRiskPolicyRef(value: unknown): asserts value is EefiRiskPolicyRef"
+        },
+        "validateEefiExecutionBinding": {
+          "kind": "function",
+          "signature": "validateEefiExecutionBinding(binding: EefiExecutionBindingV1, agreement: EefiCapitalAgreement): void",
+          "doc": "Validate that a binding is internally consistent with the agreement it\nclaims to execute. Rejects a mismatched terms hash, payout/recovery policy,\nasset, program manifest, condition policy, or a missing nonce/expiry."
+        },
+        "EefiExecutionBindingV1": {
+          "kind": "interface",
+          "signature": "export interface EefiExecutionBindingV1"
+        },
+        "applyEefiEscrowObservation": {
+          "kind": "function",
+          "signature": "applyEefiEscrowObservation(params: { state: EefiEscrowStateV1; observation: EefiMilestoneObservation; currentBlock: bigint; }): EefiEscrowPlan",
+          "doc": "Apply one milestone observation to the escrow and return the next state.\n\nPrecedence: terminal states are inert; a repeated observation id is a replay\n(no release); a disputed observation freezes; expiry refunds the remainder;\notherwise an accepted, verified milestone releases `pricePerRelease` (capped\nat the remaining principal)."
+        },
+        "createEefiEscrow": {
+          "kind": "function",
+          "signature": "createEefiEscrow(params: { escrowId: string; principalAtoms: string; pricePerReleaseAtoms: string; payerId: string; beneficiaryId: string; expiryBlock: string; }): EefiEscrowStateV1",
+          "doc": "Create a funded escrow (the buyer has committed `principalAtoms`)."
+        },
+        "EefiEscrowStateV1": {
+          "kind": "interface",
+          "signature": "export interface EefiEscrowStateV1"
+        },
+        "EefiEscrowStatus": {
+          "kind": "type",
+          "signature": "export type EefiEscrowStatus = 'funded' | 'active' | 'settled' | 'refunded' | 'disputed'",
+          "doc": "eefi/escrow.ts — RFC-087 ESC-1 evidence-conditioned escrow.\n\nA pure, deterministic state machine for a bilateral service escrow: the buyer\nfunds `principal`, and each *verified* milestone releases `pricePerRelease`;\na disputed observation freezes the escrow, and at expiry the remaining\nprincipal is refundable. Duplicate observations never double-release.\n\nNo money movement here — the caller turns a decision into a settlement\ninstruction (RFC-083) and enforcement (kissvm/Omnia)."
+        },
+        "EefiMilestoneObservation": {
+          "kind": "interface",
+          "signature": "export interface EefiMilestoneObservation"
+        },
+        "EefiEscrowPlan": {
+          "kind": "interface",
+          "signature": "export interface EefiEscrowPlan"
         }
       }
     },
@@ -11791,6 +11954,135 @@
           "kind": "function",
           "signature": "resolveChannelProgram(program?: ChannelProgram | { id?: string; version?: number; }): ChannelProgram"
         },
+        "buildChannelProgramManifest": {
+          "kind": "function",
+          "signature": "buildChannelProgramManifest(input: ManifestInput): ChannelProgramManifestV1",
+          "doc": "Build a manifest, computing its `semanticHash` and validating it."
+        },
+        "validateChannelProgramManifest": {
+          "kind": "function",
+          "signature": "validateChannelProgramManifest(manifest: ChannelProgramManifestV1): void",
+          "doc": "Validate a manifest's shape, port reservations and semantic hash."
+        },
+        "computeProgramManifestSemanticHash": {
+          "kind": "function",
+          "signature": "computeProgramManifestSemanticHash(input: ManifestInput): string",
+          "doc": "Stable hash over a manifest's semantic fields (excluding `semanticHash`).\nOrder-independent: port reservations are sorted by range and capabilities\nlexicographically before hashing."
+        },
+        "buildProgramComposition": {
+          "kind": "function",
+          "signature": "buildProgramComposition(input: Omit<ProgramCompositionV1, \"schema\" | \"compositionId\">): ProgramCompositionV1",
+          "doc": "Build a composition, computing its `compositionId`."
+        },
+        "validateProgramComposition": {
+          "kind": "function",
+          "signature": "validateProgramComposition(composition: ProgramCompositionV1, resolveManifest: (manifestHash: string) => ChannelProgramManifestV1 | null): void",
+          "doc": "Validate a composition against a manifest resolver (RFC-085 §2): every\ncomponent references a known manifest, bindings connect known instances, the\nbinding graph is acyclic, and no two components reserve overlapping ports."
+        },
+        "computeProgramCompositionId": {
+          "kind": "function",
+          "signature": "computeProgramCompositionId(input: Omit<ProgramCompositionV1, \"schema\" | \"compositionId\">): string",
+          "doc": "Stable hash over a composition (excluding `compositionId`)."
+        },
+        "PROGRAM_MANIFEST_DOMAIN": {
+          "kind": "const",
+          "signature": "PROGRAM_MANIFEST_DOMAIN = 'totem.omnia.program-manifest.v1'"
+        },
+        "PROGRAM_COMPOSITION_DOMAIN": {
+          "kind": "const",
+          "signature": "PROGRAM_COMPOSITION_DOMAIN = 'totem.omnia.program-composition.v1'"
+        },
+        "PROGRAM_MANIFEST_SCHEMA": {
+          "kind": "const",
+          "signature": "PROGRAM_MANIFEST_SCHEMA = 'totem.omnia.program-manifest/v1' as const"
+        },
+        "PROGRAM_COMPOSITION_SCHEMA": {
+          "kind": "const",
+          "signature": "PROGRAM_COMPOSITION_SCHEMA = 'totem.omnia.program-composition/v1' as const"
+        },
+        "ChannelProgramManifestV1": {
+          "kind": "interface",
+          "signature": "export interface ChannelProgramManifestV1",
+          "doc": "A program's declared identity + semantics (RFC-085 §2). `semanticHash`\ncommits every field below it, so a changed transition/authorization/schema\npolicy yields a different manifest hash."
+        },
+        "ProgramCompositionV1": {
+          "kind": "interface",
+          "signature": "export interface ProgramCompositionV1",
+          "doc": "A composition of program instances with an acyclic binding graph (RFC-085 §2)."
+        },
+        "PortReservationV1": {
+          "kind": "interface",
+          "signature": "export interface PortReservationV1",
+          "doc": "A reserved, inclusive state-port range a program owns."
+        },
+        "planMeterTreasuryComposition": {
+          "kind": "function",
+          "signature": "planMeterTreasuryComposition(params: { config: MeterTreasuryConfig; state: MeterTreasuryState; observation: MeterObservation; balances: Record<string, bigint>; }): MeterTreasuryPlan",
+          "doc": "Plan a meter→treasury→payment composition.\n\nReplay guard: an observation id already accepted yields a zero charge with\nunchanged balances/state. Otherwise the meter delta × rate is charged,\nvalidated against the treasury cap, and applied atomically to the balances.\nAny failure throws before returning — no partial mutation."
+        },
+        "CompositionEffect": {
+          "kind": "interface",
+          "signature": "export interface CompositionEffect",
+          "doc": "A single economic effect of the composed transition."
+        },
+        "MeterTreasuryConfig": {
+          "kind": "interface",
+          "signature": "export interface MeterTreasuryConfig"
+        },
+        "MeterTreasuryState": {
+          "kind": "interface",
+          "signature": "export interface MeterTreasuryState"
+        },
+        "MeterObservation": {
+          "kind": "interface",
+          "signature": "export interface MeterObservation"
+        },
+        "MeterTreasuryPlan": {
+          "kind": "interface",
+          "signature": "export interface MeterTreasuryPlan"
+        },
+        "describeProgramManifest": {
+          "kind": "function",
+          "signature": "describeProgramManifest(program: ChannelProgram, portReservations: PortReservationV1[], capabilities: string[]): ChannelProgramManifestV1",
+          "doc": "Derive a manifest for a built-in program from its actual script/state\nbehaviour on the canonical instantiation."
+        },
+        "PROGRAM_MANIFESTS": {
+          "kind": "const",
+          "signature": "PROGRAM_MANIFESTS: ReadonlyMap<string, ChannelProgramManifestV1> = new Map( ALL.map((m) => [`${m.id}@${m.version}`, m]), )",
+          "doc": "Built-in manifests keyed by `<id>@<version>`."
+        },
+        "ELTOO_MANIFEST": {
+          "kind": "const",
+          "signature": "ELTOO_MANIFEST = describeProgramManifest( DefaultEltooPaymentProgram, [], ['bilateral', 'eltoo', 'settlement'], )"
+        },
+        "COUNTER_MANIFEST": {
+          "kind": "const",
+          "signature": "COUNTER_MANIFEST = describeProgramManifest( CounterProgram, [{ start: 120, end: 122, meaning: 'counter state/action/operand' }], ['counter'], )"
+        },
+        "METER_MANIFEST": {
+          "kind": "const",
+          "signature": "METER_MANIFEST = describeProgramManifest( MeterProgram, [{ start: 130, end: 133, meaning: 'meter reading/usage/price/payment' }], ['meter', 'metered-charge'], )"
+        },
+        "HTLC_MANIFEST": {
+          "kind": "const",
+          "signature": "HTLC_MANIFEST = describeProgramManifest( HTLCPaymentProgram, [{ start: 140, end: 144, meaning: 'htlc hashlock/locked/timeout/claimed/preimage' }], ['htlc'], )"
+        },
+        "VAULT_MANIFEST": {
+          "kind": "const",
+          "signature": "VAULT_MANIFEST = describeProgramManifest( VaultProgram, [{ start: 150, end: 152, meaning: 'vault locked/release/swept' }], ['vault'], )"
+        },
+        "TREASURY_MANIFEST": {
+          "kind": "const",
+          "signature": "TREASURY_MANIFEST = describeProgramManifest( TreasuryProgram, [{ start: 160, end: 164, meaning: 'treasury snapshot/tally/cap/spent/proof' }], ['treasury', 'spend-cap'], )"
+        },
+        "MEMBERSHIP_MANIFEST": {
+          "kind": "const",
+          "signature": "MEMBERSHIP_MANIFEST = describeProgramManifest( MembershipProgram, [{ start: 170, end: 172, meaning: 'membership root/pool/sequence' }], ['membership'], )"
+        },
+        "ASSET_MANIFEST": {
+          "kind": "const",
+          "signature": "ASSET_MANIFEST = describeProgramManifest( AssetProgram, [{ start: 180, end: 183, meaning: 'asset token/holderA/holderB/total' }], ['asset'], )"
+        },
         "canonicalizeProgramTransition": {
           "kind": "function",
           "signature": "canonicalizeProgramTransition(transition?: ProgramTransition): ProgramTransition | undefined"
@@ -12700,7 +12992,43 @@
         "computeFactoryStateCommitment": {
           "kind": "function",
           "signature": "computeFactoryStateCommitment(factoryId: string, sequence: number, pendingAllocations: Record<string, bigint>, virtualChannelIds: string[]): Uint8Array",
-          "doc": "Compute the canonical 32-byte state commitment for N-of-N factory signing.\n\nCovers:\n  - factoryId        (factory context isolation)\n  - sequence         (monotonicity; prevents replay of old state)\n  - pendingAllocations (the proposed allocation split being signed)\n  - virtualChannelIds (list of currently open VCs; prevents forgery of VC state)\n\nAll fields are sorted lexicographically for determinism regardless of the\norder in which keys appear in the caller's objects.\n\nThis commitment is what every party signs via `FactorySignerOps.sign`, and\nwhat `FactorySignerOps.verify` checks against each stored signature."
+          "doc": "Compute the canonical 32-byte state commitment for N-of-N factory signing.\n\nCovers:\n  - factoryId        (factory context isolation)\n  - sequence         (monotonicity; prevents replay of old state)\n  - pendingAllocations (the proposed allocation split being signed)\n  - virtualChannelIds (list of currently open VCs; prevents forgery of VC state)\n\nAll fields are sorted lexicographically (code-unit order) for determinism\nregardless of the order in which keys appear in the caller's objects or the\nruntime's locale.\n\nThis commitment is what every party signs via `FactorySignerOps.sign`, and\nwhat `FactorySignerOps.verify` checks against each stored signature."
+        },
+        "validateFactoryExposure": {
+          "kind": "function",
+          "signature": "validateFactoryExposure(model: FactoryExposureModel): void",
+          "doc": "Validate factory-exposure conservation and integrity:\nconfirmedBacking == Σ freeBalances + Σ child.lockedAtoms + reservedFee.\nAlso rejects duplicate child ids and a child whose entitlements do not sum to\nits locked principal."
+        },
+        "planFactoryEscape": {
+          "kind": "function",
+          "signature": "planFactoryEscape(model: FactoryExposureModel): FactoryEscapeOutput[]",
+          "doc": "Plan the parent escape: each free balance becomes a free output and each\nchild's principal becomes a `child-locked` output. The child principal is\nmaterialized, never redistributed into free balances."
+        },
+        "applyChildTransfer": {
+          "kind": "function",
+          "signature": "applyChildTransfer(model: FactoryExposureModel, childId: string, from: string, to: string, atomsToMove: string): FactoryExposureModel",
+          "doc": "Apply a child-internal transfer (from → to, within the child's entitlements).\nThe parent free allocation and the child's locked principal are unchanged; a\ntransfer that would overdraw the payer's entitlement is rejected."
+        },
+        "computeExposureRoots": {
+          "kind": "function",
+          "signature": "computeExposureRoots(model: FactoryExposureModel): { freeAllocationRoot: string; childAllocationRoot: string; }",
+          "doc": "Deterministic commitment to the free-allocation and child-allocation sets."
+        },
+        "ChildEncmbrance": {
+          "kind": "interface",
+          "signature": "export interface ChildEncmbrance"
+        },
+        "FactoryExposureModel": {
+          "kind": "interface",
+          "signature": "export interface FactoryExposureModel"
+        },
+        "FactoryEscapeOutput": {
+          "kind": "interface",
+          "signature": "export interface FactoryEscapeOutput"
+        },
+        "FactoryEscapeOutputKind": {
+          "kind": "type",
+          "signature": "export type FactoryEscapeOutputKind = 'free' | 'child-locked'"
         },
         "assertFactoryDistributable": {
           "kind": "function",
@@ -17389,8 +17717,8 @@
         },
         "computePolicyPackageHash": {
           "kind": "function",
-          "signature": "computePolicyPackageHash(scripts: string[], proofs: string[], metadata: string): string",
-          "doc": "Compute the policy package hash — SHA3-256 of all scripts + proofs + metadata."
+          "signature": "computePolicyPackageHash(scripts: string[], proofs: string[], metadata: string): Uint8Array",
+          "doc": "Compute the policy package hash — SHA3-256 over\n`utf8(totem.policy.package.v1) ‖ scripts.join('\\n') ‖ proofs.join('\\n') ‖ metadata`.\nThe registered domain prefix domain-separates the package commitment (TVI B12);\nthe text form is lowercase, unprefixed hex."
         },
         "signPolicyManifest": {
           "kind": "function",
@@ -17668,11 +17996,12 @@
         },
         "computeBundleHash": {
           "kind": "function",
-          "signature": "computeBundleHash(manifest: Uint8Array, branches: Uint8Array[]): string"
+          "signature": "computeBundleHash(manifest: Uint8Array, branches: Uint8Array[]): Uint8Array",
+          "doc": "Bundle hash — SHA3-256 over `utf8(totem.policy.bundle.v1) ‖ manifest ‖ branches…`.\nThe registered domain prefix domain-separates bundle commitments from other\nraw-byte hashes (TVI B13); the text form is lowercase, unprefixed hex."
         },
         "computeScriptHash": {
           "kind": "function",
-          "signature": "computeScriptHash(script: string): string"
+          "signature": "computeScriptHash(script: string): Uint8Array"
         },
         "ContentKey": {
           "kind": "interface",
@@ -17887,7 +18216,7 @@
         },
         "canonicalHash": {
           "kind": "function",
-          "signature": "canonicalHash(domain: EncodingDomain, payload: Record<string, unknown>, version?: number): string"
+          "signature": "canonicalHash(domain: EncodingDomain, payload: Record<string, unknown>, version?: number): Uint8Array"
         },
         "canonicalSign": {
           "kind": "function",
@@ -17903,7 +18232,7 @@
         },
         "computeBranchInventoryHash": {
           "kind": "function",
-          "signature": "computeBranchInventoryHash(inventory: BranchInventory): string"
+          "signature": "computeBranchInventoryHash(inventory: BranchInventory): Uint8Array"
         },
         "getCriticalBranches": {
           "kind": "function",
@@ -17975,7 +18304,8 @@
         },
         "computeKeyFingerprint": {
           "kind": "function",
-          "signature": "computeKeyFingerprint(keyBytes: Uint8Array): string"
+          "signature": "computeKeyFingerprint(keyBytes: Uint8Array): Uint8Array",
+          "doc": "Key fingerprint — SHA3-256 over `utf8(totem.policy.key-fingerprint.v1) ‖ keyBytes`.\nThe registered domain prefix domain-separates fingerprints from other raw-byte\nhashes (TVI B14); the text form is lowercase, unprefixed hex."
         },
         "createEncryptionEnvelope": {
           "kind": "function",
@@ -19391,9 +19721,19 @@
           "kind": "function",
           "signature": "canonicalJson(value: unknown): string"
         },
+        "canonicalJsonStrict": {
+          "kind": "function",
+          "signature": "canonicalJsonStrict(value: unknown): string",
+          "doc": "Strict canonical JSON — TVI-A1 \"strict v2\" encoding (RFC 8785 JCS subset).\n\nThis is the *encoding* stage of the commitment pipeline; the semantic\n*projection* (money → integer atom strings, etc.) happens before this and is\nthe schema's job. `canonicalJsonStrict` only guarantees deterministic,\nbyte-stable JSON and rejects ambiguous values that the legacy copy silently\nmishandles:\n\n - `undefined`  → throws (legacy coerces to the literal `\"undefined\"`)\n - `bigint`     → throws (the agent-policy legacy copy wraps it as\n                  `{\"__bigint\":\"…\"}`; callers must convert to a decimal\n                  string first)\n - non-finite numbers → throws\n - cyclic objects     → throws\n - symbols/functions  → throws\n\nObject keys are sorted by UTF-16 code unit, matching JCS. New commitments\nMUST encode through this; legacy digests MUST NOT be re-encoded through it\n(TVI-A2: legacy preimages are retained, never retro-fitted)."
+        },
         "hashCanonical": {
           "kind": "function",
           "signature": "hashCanonical(domain: string, value: unknown): string"
+        },
+        "hashCanonicalStrict": {
+          "kind": "function",
+          "signature": "hashCanonicalStrict(domain: string, value: unknown): string",
+          "doc": "Strict canonical hash (TVI-A1 strict v2 encoding).\n\nSame `H(domain ‖ canonicalJsonStrict(value))` construction as\n`hashCanonical`, but through the strict encoder (rejects undefined/bigint/\ncycles rather than silently diverging). New commitments use this; legacy\ndigests keep using `hashCanonical` with the frozen legacy encoder."
         },
         "utf8ToBytes": {
           "kind": "function",
@@ -21580,7 +21920,7 @@
         },
         "computeActionCommitment": {
           "kind": "function",
-          "signature": "computeActionCommitment(action: MachineWorkAction, challenge: WorkChallenge): string",
+          "signature": "computeActionCommitment(action: MachineWorkAction, challenge: WorkChallenge): Uint8Array",
           "doc": "Compute the canonical action commitment.\n\ncommitment = SHA3-256(\n  protocolDomain || protocolVersion ||\n  canonicalAction(action) || canonicalChallenge(challenge)\n)"
         },
         "canonicalAction": {
@@ -21730,6 +22070,41 @@
     },
     "@totemsdk/vtxo": {
       "symbols": {
+        "planCapitalTransition": {
+          "kind": "function",
+          "signature": "planCapitalTransition(params: { transitionId: string; networkId: string; assetId: string; epoch: string; inputs: readonly CapitalInput[]; outputs: readonly CapitalOutput[]; feeAtoms: string; authorizationDigest: string; expiryBlock: string; consumedNullifiers?: ReadonlySet<string>; }): CapitalTransitionV1",
+          "doc": "Plan a capital transition, validating:\n - unique entitlement ids within inputs and within outputs;\n - no input nullifier already consumed (double-spend);\n - exact conservation: sum(inputs) === sum(outputs) + fee."
+        },
+        "capitalNullifier": {
+          "kind": "function",
+          "signature": "capitalNullifier(entitlementId: string, epoch: string): string",
+          "doc": "Unique input nullifier for a spend entitlement at an epoch. Spending the same\nentitlement twice (same epoch) collides; a different epoch is a different\nclaim lineage."
+        },
+        "consumedNullifiersOf": {
+          "kind": "function",
+          "signature": "consumedNullifiersOf(transition: CapitalTransitionV1): string[]",
+          "doc": "The nullifiers this transition consumes (to be recorded when it becomes enforceable)."
+        },
+        "CapitalInput": {
+          "kind": "interface",
+          "signature": "export interface CapitalInput"
+        },
+        "CapitalOutput": {
+          "kind": "interface",
+          "signature": "export interface CapitalOutput"
+        },
+        "CapitalOutputKind": {
+          "kind": "type",
+          "signature": "export type CapitalOutputKind = 'l1' | 'vtxo' | 'channel' | 'pool-reserve'"
+        },
+        "CapitalTransitionStatus": {
+          "kind": "type",
+          "signature": "export type CapitalTransitionStatus = | 'proposed' | 'reserved' | 'signed' | 'pending' | 'enforceable' | 'retired' | 'unknown' | 'disputed' | 'reorged'"
+        },
+        "CapitalTransitionV1": {
+          "kind": "interface",
+          "signature": "export interface CapitalTransitionV1"
+        },
         "VtxoId": {
           "kind": "type",
           "signature": "export type VtxoId = string"

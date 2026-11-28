@@ -27,6 +27,23 @@ established.
 The source of truth is the package's `package.json` version. Do not create a
 release tag that disagrees with it.
 
+### 1.1 Prerelease / RC packages
+
+A package that is not yet qualified for live funds does **not** escalate its
+major on every internal breaking change. It publishes its upcoming work as a
+**prerelease of the next stable line**:
+
+- **`0.x` packages:** a breaking change is a **minor** bump (`0.y → 0.(y+1)`).
+- **A package whose published stable (`latest`) is `X.Y.Z`:** publish the next
+  major as `(X+1).0.0-rc.N` on the `next` dist-tag, and promote by dropping the
+  `-rc` (`(X+1).0.0`) once the RFC-063 / RFC-080 gates pass.
+- **The `next`/`rc` dist-tag — not the version number — signals "not stable."**
+  Do not use the major number to advertise maturity the package does not have.
+
+Example: `@totemsdk/omnia` stable `2.3.0` → RC line `3.0.0-rc.1`, promoted to
+`3.0.0` when qualified. (Its earlier `4.x`/`5.x`/`6.x` `next` line was an
+escalation artefact of applying stable SemVer rules to an RC package.)
+
 ---
 
 ## 2. Promotion and maturity

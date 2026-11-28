@@ -1,6 +1,6 @@
 {
   "name": "@totemsdk/edge-adapters",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "description": "Reference adapters bridging Totem SDK packages to @totemsdk/edge port interfaces",
   "main": "dist/cjs/index.js",
   "types": "dist/cjs/index.d.ts",

@@ -2,6 +2,29 @@
 
 ## [Unreleased]
 
+### Changed — RC line re-baselined to 3.0.0-rc.1
+
+The `next` line had inflated through `4.x`/`5.x`/`6.x` because every internal
+breaking change bumped the major on a package that is still a release candidate
+(not qualified for live funds). It is re-baselined to `3.0.0-rc.1` — the next
+major after the published stable `2.3.0`. Omnia publishes under the `next`
+dist-tag and advances through `3.0.0-rc.N`, dropping the `-rc` only when it is
+promoted to a qualified stable.
+
+### Changed
+
+- Channel state commitments (`computeStateCommitment` v1 / `computeStateCommitmentV2`)
+  now encode through `canonicalJsonStrict` under the registered
+  `totem.omnia.state.v1` / `totem.omnia.state.v2` domains, with an unprefixed
+  lowercase `fundingScriptHash`. The Rust/WASM mirror is updated in lockstep and
+  v1 parity is pinned.
+
+### Added
+
+- RFC-085 channel program manifests (`ChannelProgramManifestV1`), composition
+  validation (`ProgramCompositionV1`), manifests for all 8 built-in programs,
+  and the meter→treasury→payment composition planner.
+
 ## [5.0.1] - 2026-11-28
 
 ### Fixed

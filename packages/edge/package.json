@@ -1,6 +1,6 @@
 {
   "name": "@totemsdk/edge",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "Unified developer-facing runtime for Totem Edge — composes identity, manifest, wallet/payment/proof/lookup/policy capabilities via injected ports",
   "type": "module",
   "main": "dist/cjs/index.js",

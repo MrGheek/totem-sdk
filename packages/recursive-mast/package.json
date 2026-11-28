@@ -1,7 +1,7 @@
 {
   "name": "@totemsdk/recursive-mast",
-  "version": "0.3.2",
-  "description": "Recursive MAST + PREVSTATE library \u2014 composable policy trees, proof chains, state transitions, and delegation workflows for Minima KISSVM",
+  "version": "0.4.0",
+  "description": "Recursive MAST + PREVSTATE library — composable policy trees, proof chains, state transitions, and delegation workflows for Minima KISSVM",
   "main": "dist/cjs/index.js",
   "types": "dist/cjs/index.d.ts",
   "exports": {
