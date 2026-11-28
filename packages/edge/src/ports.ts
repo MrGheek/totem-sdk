@@ -13,13 +13,32 @@ import type { PersistencePorts } from '@totemsdk/storage';
 export type { EdgeIntelligencePort } from '@totemsdk/intelligence';
 export type { EdgeDecisionPort } from '@totemsdk/decision';
 
+/**
+ * A rail-agnostic payment receipt reference (RFC-083 §3.5).
+ *
+ * Exactly one of the optional fields is populated for a successful payment,
+ * according to the rail that settled it:
+ * - `txpowId` — an actual Minima L1 TxPoW identifier, set only for on-chain
+ *   (L1) payments.
+ * - `executionRef` — a non-secret L2 execution reference (e.g. the payment
+ *   hash), set only for off-chain (Omnia/VTXO/statechain) payments.
+ *
+ * A secret witness (such as an HTLC preimage) MUST NOT be returned here.
+ * Legacy clients that require an L1 `txpowId` for an L2 payment must treat
+ * the absent field as "unsupported" — never a fabricated identifier.
+ */
+export interface EdgePaymentReceipt {
+  txpowId?: string;
+  executionRef?: string;
+}
+
 export interface EdgePaymentPort {
   pay(params: {
     recipient: string;
     amount: string;
     tokenId?: string;
     memo?: string;
-  }): Promise<EdgeOperationResult<{ txpowId?: string }>>;
+  }): Promise<EdgeOperationResult<EdgePaymentReceipt>>;
 }
 
 export interface EdgeOmniaPort {

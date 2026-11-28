@@ -11,7 +11,7 @@ import type {
   LeaseProvider,
   RouteOptions,
 } from '@totemsdk/omnia-router';
-import type { EdgePaymentPort, EdgeOperationResult } from '@totemsdk/edge';
+import type { EdgePaymentPort, EdgePaymentReceipt, EdgeOperationResult } from '@totemsdk/edge';
 
 export interface OmniaL2PaymentPortConfig {
   /** Routing graph (edges + swap index). Updated externally as channels open/close. */
@@ -59,7 +59,7 @@ export function createOmniaL2PaymentPort(config: OmniaL2PaymentPortConfig): Edge
       amount: string;
       tokenId?: string;
       memo?: string;
-    }): Promise<EdgeOperationResult<{ txpowId?: string }>> {
+    }): Promise<EdgeOperationResult<EdgePaymentReceipt>> {
       try {
         const tokenId = params.tokenId ?? '0x00';
         const amount = amountToAtoms(params.amount);
@@ -102,7 +102,10 @@ export function createOmniaL2PaymentPort(config: OmniaL2PaymentPortConfig): Edge
           };
         }
 
-        return { ok: true, data: { txpowId: result.preimage } };
+        // RFC-083 §3.5: an L2 payment has no L1 TxPoW. Return a non-secret
+        // execution reference (the payment hash / hashlock), never the HTLC
+        // preimage, which is a secret witness.
+        return { ok: true, data: { executionRef: request.hashlock } };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
       }

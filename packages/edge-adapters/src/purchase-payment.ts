@@ -30,6 +30,8 @@ import {
 
 export interface PaymentResult {
   txpowId?: string;
+  /** Non-secret L2 execution reference (RFC-083 §3.5). Set for off-chain payments only. */
+  executionRef?: string;
 }
 
 export interface PaymentPortLike {

@@ -42,7 +42,7 @@ afterEach(() => jest.clearAllMocks());
 describe('createOmniaL2PaymentPort — pay', () => {
   const fakeRoute = { hops: [{ channelId: 'ch1' }], totalFee: 10n, pathLength: 1 };
 
-  it('returns ok:true with preimage as txpowId on success', async () => {
+  it('returns ok:true with a non-secret executionRef (hashlock), no txpowId, and no preimage leak', async () => {
     mockFindRoute.mockReturnValue(fakeRoute);
     mockExecute.mockResolvedValue({ success: true, preimage: 'deadbeef', settledHops: ['ch1'] } as PaymentResult);
 
@@ -57,7 +57,12 @@ describe('createOmniaL2PaymentPort — pay', () => {
 
     const result = await port.pay({ recipient: '0xRECIPIENT', amount: '0.000005' });
     expect(result.ok).toBe(true);
-    expect(result.data?.txpowId).toBe('deadbeef');
+    // RFC-083 §3.5: an L2 payment exposes the non-secret payment hash
+    // (hashlock), never the HTLC preimage, and never a fabricated L1 txpowId.
+    expect(result.data?.executionRef).toBe('aabbcc');
+    expect(result.data?.txpowId).toBeUndefined();
+    // The secret preimage must not leak into any receipt field.
+    expect(JSON.stringify(result.data)).not.toContain('deadbeef');
   });
 
   it('returns ok:false with NO_ROUTE when findRoute returns null', async () => {

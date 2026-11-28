@@ -75,7 +75,7 @@ export interface EdgePaymentPort {
     tokenId?: string;
     memo?: string;
     idempotencyKey?: string;
-  }): Promise<EdgeOperationResult<{ txpowId?: string }>>;
+  }): Promise<EdgeOperationResult<{ txpowId?: string; executionRef?: string }>>;
 }
 
 /** Lookup port. */
