@@ -8,6 +8,7 @@
 import type { RecursiveMastPolicyManifest } from './policy-manifest.js';
 import type { MastBranchPackage, BranchFilter, MastBranchSummary } from './branch-capsule.js';
 import type { RecursiveMastPolicyStore, MirrorResult } from './policy-store.js';
+import { toHex } from '@totemsdk/core';
 import { policyManifestKey, proofKey, bundleKey, computeBundleHash } from './content-keys.js';
 import { branchSummary } from './branch-capsule.js';
 
@@ -88,7 +89,7 @@ export class MemoryPolicyStore implements RecursiveMastPolicyStore {
     const manifestBytes = new TextEncoder().encode(JSON.stringify(manifest));
     const branchBytes = branches.map(b => new TextEncoder().encode(JSON.stringify(b)));
     const hash = computeBundleHash(manifestBytes, branchBytes);
-    const key = bundleKey(hash).key;
+    const key = bundleKey(toHex(hash)).key;
     this.bundles.set(key, { manifest, branches });
     await this.maybePersist();
     return key;

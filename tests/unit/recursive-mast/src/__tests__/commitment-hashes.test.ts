@@ -36,8 +36,8 @@ describe('recursive-mast commitment hashes (TVI B11–B15)', () => {
         active: true,
         note: null,
       });
-      expect(hash).toBe('0a33bd0046880125e897e3bd8a251fd85a8e24e78cc695bf84ecc1c25241881c');
-      expect(hash).toMatch(HEX64);
+      expect(toHex(hash)).toBe('0a33bd0046880125e897e3bd8a251fd85a8e24e78cc695bf84ecc1c25241881c');
+      expect(toHex(hash)).toMatch(HEX64);
     });
 
     test('preserves null (does not drop it)', () => {
@@ -47,9 +47,9 @@ describe('recursive-mast commitment hashes (TVI B11–B15)', () => {
         0x4d, 0x41, 0x4e, 0x46, // "MANF"
         ...new TextEncoder().encode('{"a":null,"b":1}'),
       ]);
-      expect(withNull).toBe(toHex(sha3_256(preimage)));
+      expect(toHex(withNull)).toBe(toHex(sha3_256(preimage)));
       // null is material: differs from dropping the field.
-      expect(withNull).not.toBe(canonicalHash('MANF', { b: 1 }));
+      expect(toHex(withNull)).not.toBe(toHex(canonicalHash('MANF', { b: 1 })));
     });
 
     test('rejects undefined rather than dropping it', () => {
@@ -58,7 +58,7 @@ describe('recursive-mast commitment hashes (TVI B11–B15)', () => {
 
     test('domain separates otherwise identical payloads', () => {
       const payload = { x: 1 };
-      expect(canonicalHash('MANF', payload)).not.toBe(canonicalHash('BRIN', payload));
+      expect(toHex(canonicalHash('MANF', payload))).not.toBe(toHex(canonicalHash('BRIN', payload)));
     });
   });
 
@@ -96,8 +96,8 @@ describe('recursive-mast commitment hashes (TVI B11–B15)', () => {
         ],
         createdAt: 1700000000000,
       });
-      expect(hash).toBe('6889b465e375f341830f852b86f9213bfe2f51156d2916eeaf08ffb1f5aa0d84');
-      expect(hash).toMatch(HEX64);
+      expect(toHex(hash)).toBe('6889b465e375f341830f852b86f9213bfe2f51156d2916eeaf08ffb1f5aa0d84');
+      expect(toHex(hash)).toMatch(HEX64);
     });
   });
 
@@ -113,8 +113,8 @@ describe('recursive-mast commitment hashes (TVI B11–B15)', () => {
         ['proof1', 'proof2'],
         'metadata-v1',
       );
-      expect(hash).toBe('94638dcbf2566d5e2e64cf8cbaeaa058e7f79dba6003a1e8b58c38cad4973638');
-      expect(hash).toMatch(HEX64);
+      expect(toHex(hash)).toBe('94638dcbf2566d5e2e64cf8cbaeaa058e7f79dba6003a1e8b58c38cad4973638');
+      expect(toHex(hash)).toMatch(HEX64);
     });
   });
 
@@ -128,8 +128,8 @@ describe('recursive-mast commitment hashes (TVI B11–B15)', () => {
         new Uint8Array([0xde, 0xad]),
         [new Uint8Array([0xbe, 0xef]), new Uint8Array([0x01])],
       );
-      expect(hash).toBe('ec0936ccff4d3526bb92ff2f2ca2e4172313568ecc04e94e6c6fecb4da0f4cb6');
-      expect(hash).toMatch(HEX64);
+      expect(toHex(hash)).toBe('ec0936ccff4d3526bb92ff2f2ca2e4172313568ecc04e94e6c6fecb4da0f4cb6');
+      expect(toHex(hash)).toMatch(HEX64);
     });
   });
 
@@ -141,17 +141,17 @@ describe('recursive-mast commitment hashes (TVI B11–B15)', () => {
       //   000102…1f = keyBytes (32 bytes)
       const keyBytes = new Uint8Array(Array.from({ length: 32 }, (_, i) => i));
       const hash = computeKeyFingerprint(keyBytes);
-      expect(hash).toBe('2d2bd0660297bd137df64d4c26880a343cf677cbe76b12ab3c7079d94dd833fc');
-      expect(hash).toMatch(HEX64);
+      expect(toHex(hash)).toBe('2d2bd0660297bd137df64d4c26880a343cf677cbe76b12ab3c7079d94dd833fc');
+      expect(toHex(hash)).toMatch(HEX64);
     });
   });
 
   describe('Bucket A dedup — computeScriptHash delegates to kissvm', () => {
     test('computeScriptHash is byte-exact with kissvm computeCanonicalScriptHash', () => {
       const script = 'RETURN TRUE';
-      // External format: uppercase hex, unchanged by the consolidation.
-      expect(computeScriptHash(script)).toBe(computeCanonicalScriptHash(script));
-      expect(computeScriptHash(script)).toMatch(/^[0-9A-F]{64}$/);
+      // Bytes now; the kissvm leaf hash is uppercase hex, so compare case-insensitively.
+      expect(toHex(computeScriptHash(script)).toLowerCase()).toBe(computeCanonicalScriptHash(script).toLowerCase());
+      expect(toHex(computeScriptHash(script))).toMatch(/^[0-9a-f]{64}$/);
     });
   });
 });

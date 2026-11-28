@@ -31,7 +31,7 @@ export interface BranchInventory {
   createdAt: number;
 }
 
-export function computeBranchInventoryHash(inventory: BranchInventory): string {
+export function computeBranchInventoryHash(inventory: BranchInventory): Uint8Array {
   const payload: Record<string, unknown> = {
     policyId: inventory.policyId,
     version: inventory.version,

@@ -8,7 +8,7 @@
  * and include it in a transaction witness.
  */
 
-import { sha3_256, bytesToHex, hexToBytes } from '@totemsdk/core';
+import { sha3_256, bytesToHex, hexToBytes, toHex } from '@totemsdk/core';
 import { computeScriptHash } from './content-keys.js';
 import { verifyScriptMembership } from '@totemsdk/kissvm';
 
@@ -86,7 +86,7 @@ export function deserializeBranchPackage(data: Uint8Array): MastBranchPackage {
 }
 
 export function validateBranchEnvelope(branch: MastBranchPackage): { valid: boolean; reason?: string } {
-  const computedHash = computeScriptHash(branch.script);
+  const computedHash = toHex(computeScriptHash(branch.script));
   if (computedHash !== branch.scriptHash) {
     return { valid: false, reason: `Script hash mismatch: expected ${branch.scriptHash}, got ${computedHash}` };
   }
@@ -128,7 +128,7 @@ export function verifyBranchMembership(branch: MastBranchPackage): BranchVerific
     errors.push(envelopeResult.reason ?? 'Envelope validation failed');
   }
 
-  const computedHash = computeScriptHash(branch.script);
+  const computedHash = toHex(computeScriptHash(branch.script));
   const scriptHashValid = computedHash === branch.scriptHash;
   if (!scriptHashValid) {
     errors.push(`Script hash mismatch: expected ${branch.scriptHash}, got ${computedHash}`);
@@ -199,7 +199,7 @@ export async function createBranchPackage(config: {
   publisherIdentityId: string;
   signFn: (data: Uint8Array) => Uint8Array | Promise<Uint8Array>;
 }): Promise<MastBranchPackage> {
-  const scriptHash = computeScriptHash(config.script);
+  const scriptHash = toHex(computeScriptHash(config.script));
   const unsigned = {
     policyId: config.policyId,
     policyRoot: config.policyRoot,

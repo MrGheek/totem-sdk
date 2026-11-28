@@ -67,9 +67,9 @@ export function canonicalHash(
   domain: EncodingDomain,
   payload: Record<string, unknown>,
   version: number = CANONICAL_ENCODING_VERSION,
-): string {
+): Uint8Array {
   const serialized = canonicalSerialize(domain, payload, version);
-  return toHex(sha3_256(serialized));
+  return sha3_256(serialized);
 }
 
 export function canonicalSign(

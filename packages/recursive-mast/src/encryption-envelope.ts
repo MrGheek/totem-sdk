@@ -90,12 +90,12 @@ const KEY_FINGERPRINT_DOMAIN = 'totem.policy.key-fingerprint.v1';
  * The registered domain prefix domain-separates fingerprints from other raw-byte
  * hashes (TVI B14); the text form is lowercase, unprefixed hex.
  */
-export function computeKeyFingerprint(keyBytes: Uint8Array): string {
+export function computeKeyFingerprint(keyBytes: Uint8Array): Uint8Array {
   const domainBytes = new TextEncoder().encode(KEY_FINGERPRINT_DOMAIN);
   const preimage = new Uint8Array(domainBytes.length + keyBytes.length);
   preimage.set(domainBytes, 0);
   preimage.set(keyBytes, domainBytes.length);
-  return toHex(sha3_256(preimage));
+  return sha3_256(preimage);
 }
 
 export function createEncryptionEnvelope(
@@ -107,7 +107,7 @@ export function createEncryptionEnvelope(
   return {
     version: ENVELOPE_VERSION,
     algorithm,
-    keyFingerprint: computeKeyFingerprint(keyBytes),
+    keyFingerprint: toHex(computeKeyFingerprint(keyBytes)),
     nonce,
     ciphertext,
   };

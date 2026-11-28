@@ -144,9 +144,9 @@ export function computePolicyPackageHash(
   scripts: string[],
   proofs: string[],
   metadata: string,
-): string {
+): Uint8Array {
   const combined = POLICY_PACKAGE_HASH_DOMAIN + scripts.join('\n') + proofs.join('\n') + metadata;
-  return toHex(sha3_256(new TextEncoder().encode(combined)));
+  return sha3_256(new TextEncoder().encode(combined));
 }
 
 /**

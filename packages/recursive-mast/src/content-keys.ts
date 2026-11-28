@@ -12,7 +12,7 @@
  *   bundle:<bundleHash>
  */
 
-import { sha3_256, bytesToHex, toHex } from '@totemsdk/core';
+import { sha3_256, bytesToHex, toHex, hexToBytes } from '@totemsdk/core';
 import { computeCanonicalScriptHash } from '@totemsdk/kissvm';
 
 export const KEY_PREFIX = {
@@ -76,7 +76,7 @@ export function computeManifestDigest(manifestBytes: Uint8Array): string {
  * The registered domain prefix domain-separates bundle commitments from other
  * raw-byte hashes (TVI B13); the text form is lowercase, unprefixed hex.
  */
-export function computeBundleHash(manifest: Uint8Array, branches: Uint8Array[]): string {
+export function computeBundleHash(manifest: Uint8Array, branches: Uint8Array[]): Uint8Array {
   const parts: Uint8Array[] = [new TextEncoder().encode(BUNDLE_HASH_DOMAIN), manifest];
   for (const b of branches) parts.push(b);
   const totalLen = parts.reduce((s, p) => s + p.length, 0);
@@ -86,10 +86,11 @@ export function computeBundleHash(manifest: Uint8Array, branches: Uint8Array[]):
     combined.set(p, offset);
     offset += p.length;
   }
-  return toHex(sha3_256(combined));
+  return sha3_256(combined);
 }
 
-export function computeScriptHash(script: string): string {
+export function computeScriptHash(script: string): Uint8Array {
   // RFC-018 P2-1: canonical MMR leaf hash so content keys match the MAST compiler.
-  return computeCanonicalScriptHash(script);
+  // kissvm returns the leaf hash as uppercase hex; return the raw digest bytes.
+  return hexToBytes(computeCanonicalScriptHash(script));
 }
