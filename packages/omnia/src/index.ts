@@ -192,6 +192,15 @@ export type {
   PortReservationV1,
 } from './program-manifest.js';
 
+export { planMeterTreasuryComposition } from './composition-planner.js';
+export type {
+  CompositionEffect,
+  MeterTreasuryConfig,
+  MeterTreasuryState,
+  MeterObservation,
+  MeterTreasuryPlan,
+} from './composition-planner.js';
+
 export {
   canonicalizeProgramTransition,
   serializeProgramTransition,
