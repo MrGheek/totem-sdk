@@ -128,6 +128,20 @@ export type {
   SettlementStatusProjection,
 } from './settlement-evidence.js';
 
+export {
+  reconcileSettlementAttempt,
+  assertSingleDischarge,
+  isDischarged,
+  isInFlight,
+  isSettlementAttemptTransitionAllowed,
+  RECONCILE_REASON,
+} from './settlement-reconcile.js';
+export type {
+  SettlementAttemptV1,
+  SettlementInstructionContextV1,
+  ReconcileDecision,
+} from './settlement-reconcile.js';
+
 export { SqliteRunStateStore } from './sqlite-run-state-store.js';
 export type { SqliteRunStateStoreOptions } from './sqlite-run-state-store.js';
 
