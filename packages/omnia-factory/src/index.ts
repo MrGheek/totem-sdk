@@ -41,6 +41,19 @@ export {
 export { computeFactoryStateCommitment } from './commitment.js';
 
 export {
+  validateFactoryExposure,
+  planFactoryEscape,
+  applyChildTransfer,
+  computeExposureRoots,
+} from './exposure.js';
+export type {
+  ChildEncmbrance,
+  FactoryExposureModel,
+  FactoryEscapeOutput,
+  FactoryEscapeOutputKind,
+} from './exposure.js';
+
+export {
   assertFactoryDistributable,
   buildFactoryDistribution,
   factoryDistributionPayouts,
