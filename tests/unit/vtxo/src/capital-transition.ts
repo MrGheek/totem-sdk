@@ -1,0 +1,1 @@
+../../../../packages/vtxo/src/capital-transition.ts

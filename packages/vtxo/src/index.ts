@@ -2,6 +2,19 @@ export * from './types.js';
 export * from './errors.js';
 export * from './constants.js';
 export * from './commitment.js';
+
+export {
+  planCapitalTransition,
+  capitalNullifier,
+  consumedNullifiersOf,
+} from './capital-transition.js';
+export type {
+  CapitalInput,
+  CapitalOutput,
+  CapitalOutputKind,
+  CapitalTransitionStatus,
+  CapitalTransitionV1,
+} from './capital-transition.js';
 export * from './operator.js';
 export * from './receipt.js';
 export * from './pool-script.js';
