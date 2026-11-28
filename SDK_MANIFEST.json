@@ -1023,7 +1023,7 @@
     },
     {
       "name": "@totemsdk/omnia",
-      "version": "5.0.0",
+      "version": "5.0.1",
       "description": "Omnia eltoo payment channel state machine — transport-agnostic, WOTS-safe, HTLC-ready",
       "domain": "payment-network",
       "keywords": [

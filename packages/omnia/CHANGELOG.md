@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [5.0.1] - 2026-11-28
+
+### Fixed
+
+- The acceptor records `peerAcceptedAt` when it co-signs an opening (OMN-099).
+  Activation requires peer acceptance as well as funding depth, but only the
+  initiator stored it, so every acceptor-side channel stayed
+  `funding_pending` with a buried funding coin. Found on the v2 wire with the
+  LSP e2e: the initiator reported `active`, the acceptor never did.
+
 ## [5.0.0] - 2026-11-27
 
 ### Breaking
