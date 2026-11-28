@@ -9,7 +9,7 @@
  */
 
 import { MiniNumber } from '@totemsdk/core';
-import { verifyScriptMembership, computeCanonicalScriptHash } from './mast-compiler.js';
+import { verifyScriptMembership, computeCanonicalScriptHash } from '@totemsdk/kissvm';
 import type { ProofLink, ProofChain, VerificationResult } from './types.js';
 export type { ProofLink, ProofChain, VerificationResult };
 

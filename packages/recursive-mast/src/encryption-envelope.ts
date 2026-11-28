@@ -25,7 +25,7 @@
  *   post-execution confidentiality.
  */
 
-import { sha3_256, bytesToHex, hexToBytes } from '@totemsdk/core';
+import { sha3_256, bytesToHex, hexToBytes, toHex } from '@totemsdk/core';
 
 export const ENCRYPTION_ALGORITHMS = {
   AES_256_GCM: 0x01,
@@ -82,8 +82,20 @@ export function deserializeEncryptionEnvelope(data: Uint8Array): EncryptionEnvel
   return { version, algorithm, keyFingerprint, nonce, ciphertext };
 }
 
+/** Registered domain-separation prefix for key fingerprints (TVI B14). */
+const KEY_FINGERPRINT_DOMAIN = 'totem.policy.key-fingerprint.v1';
+
+/**
+ * Key fingerprint — SHA3-256 over `utf8(totem.policy.key-fingerprint.v1) ‖ keyBytes`.
+ * The registered domain prefix domain-separates fingerprints from other raw-byte
+ * hashes (TVI B14); the text form is lowercase, unprefixed hex.
+ */
 export function computeKeyFingerprint(keyBytes: Uint8Array): string {
-  return bytesToHex(sha3_256(keyBytes));
+  const domainBytes = new TextEncoder().encode(KEY_FINGERPRINT_DOMAIN);
+  const preimage = new Uint8Array(domainBytes.length + keyBytes.length);
+  preimage.set(domainBytes, 0);
+  preimage.set(keyBytes, domainBytes.length);
+  return toHex(sha3_256(preimage));
 }
 
 export function createEncryptionEnvelope(

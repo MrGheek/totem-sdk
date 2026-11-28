@@ -13,7 +13,7 @@
  * recursive MAST: each stage proves the next stage's script is authorized.
  */
 
-import { computeCanonicalScriptHash } from '../mast-compiler.js';
+import { computeCanonicalScriptHash } from '@totemsdk/kissvm';
 import type { PolicyTree } from '../types.js';
 import { buildPolicyTree, type PolicyNodeInput } from '../policy-tree.js';
 import { buildProofChain, type ProofLink } from '../proof-chain.js';

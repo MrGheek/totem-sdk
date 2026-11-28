@@ -20,8 +20,8 @@ import {
   verifyScriptMembership,
   computeCanonicalScriptHash,
   computeCanonicalScriptAddress,
-} from '../mast-compiler.js';
-import type { PolicyGraph } from '../mast-compiler.js';
+} from '@totemsdk/kissvm';
+import type { PolicyGraph } from '@totemsdk/kissvm';
 
 const SCRIPTS = {
   RETURN_TRUE: 'RETURN TRUE',

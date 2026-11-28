@@ -12,8 +12,8 @@
  *   bundle:<bundleHash>
  */
 
-import { sha3_256, bytesToHex } from '@totemsdk/core';
-import { computeCanonicalScriptHash } from './mast-compiler.js';
+import { sha3_256, bytesToHex, toHex } from '@totemsdk/core';
+import { computeCanonicalScriptHash } from '@totemsdk/kissvm';
 
 export const KEY_PREFIX = {
   POLICY_MANIFEST: 'policy',
@@ -22,6 +22,9 @@ export const KEY_PREFIX = {
   PROOF: 'proof',
   BUNDLE: 'bundle',
 } as const;
+
+/** Registered domain-separation prefix for bundle hashes (TVI B13). */
+const BUNDLE_HASH_DOMAIN = 'totem.policy.bundle.v1';
 
 export interface ContentKey {
   prefix: string;
@@ -68,8 +71,13 @@ export function computeManifestDigest(manifestBytes: Uint8Array): string {
   return bytesToHex(sha3_256(manifestBytes));
 }
 
+/**
+ * Bundle hash — SHA3-256 over `utf8(totem.policy.bundle.v1) ‖ manifest ‖ branches…`.
+ * The registered domain prefix domain-separates bundle commitments from other
+ * raw-byte hashes (TVI B13); the text form is lowercase, unprefixed hex.
+ */
 export function computeBundleHash(manifest: Uint8Array, branches: Uint8Array[]): string {
-  const parts: Uint8Array[] = [manifest];
+  const parts: Uint8Array[] = [new TextEncoder().encode(BUNDLE_HASH_DOMAIN), manifest];
   for (const b of branches) parts.push(b);
   const totalLen = parts.reduce((s, p) => s + p.length, 0);
   const combined = new Uint8Array(totalLen);
@@ -78,7 +86,7 @@ export function computeBundleHash(manifest: Uint8Array, branches: Uint8Array[]):
     combined.set(p, offset);
     offset += p.length;
   }
-  return bytesToHex(sha3_256(combined));
+  return toHex(sha3_256(combined));
 }
 
 export function computeScriptHash(script: string): string {

@@ -4,7 +4,7 @@
  * and may delegate to child policy roots.
  */
 
-import { compileMastTree, computeCanonicalScriptHash } from './mast-compiler.js';
+import { compileMastTree, computeCanonicalScriptHash } from '@totemsdk/kissvm';
 import type { PolicyNode, PolicyTree } from './types.js';
 
 export interface PolicyNodeInput {

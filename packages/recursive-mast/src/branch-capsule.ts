@@ -10,7 +10,7 @@
 
 import { sha3_256, bytesToHex, hexToBytes } from '@totemsdk/core';
 import { computeScriptHash } from './content-keys.js';
-import { verifyScriptMembership } from './mast-compiler.js';
+import { verifyScriptMembership } from '@totemsdk/kissvm';
 
 export interface MastBranchPackage {
   policyId: string;

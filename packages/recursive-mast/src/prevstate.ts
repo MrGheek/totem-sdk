@@ -5,7 +5,7 @@
  * contracts that evolve across transactions.
  */
 
-import { computeCanonicalScriptHash } from './mast-compiler.js';
+import { computeCanonicalScriptHash } from '@totemsdk/kissvm';
 import type { StateTransition, PrevStateWorkflow } from './types.js';
 
 function hashScript(script: string): string {

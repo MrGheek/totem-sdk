@@ -16,7 +16,7 @@ import { sha3_256, bytesToHex } from '@totemsdk/core';
 import type { PolicyTree } from '../types.js';
 import { buildPolicyTree, type PolicyNodeInput } from '../policy-tree.js';
 import { buildProofChain, verifyProofChain, type ProofLink } from '../proof-chain.js';
-import { compileMastTree } from '../mast-compiler.js';
+import { compileMastTree } from '@totemsdk/kissvm';
 
 export interface SensorProofConfig {
   /** Sensor/device identifier. */

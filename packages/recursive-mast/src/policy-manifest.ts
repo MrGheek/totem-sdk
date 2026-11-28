@@ -14,7 +14,7 @@
  *   counterparty instructions, sensitive escalation/recovery rules.
  */
 
-import { sha3_256, bytesToHex } from '@totemsdk/core';
+import { sha3_256, bytesToHex, toHex } from '@totemsdk/core';
 
 export interface PolicyAction {
   /** Action identifier (e.g. "firmware.install", "maintenance.restart"). */
@@ -131,16 +131,22 @@ export interface RestrictedBranchPackage {
   recipientPkds: string[];
 }
 
+/** Registered domain-separation prefix for policy-package hashes (TVI B12). */
+const POLICY_PACKAGE_HASH_DOMAIN = 'totem.policy.package.v1';
+
 /**
- * Compute the policy package hash — SHA3-256 of all scripts + proofs + metadata.
+ * Compute the policy package hash — SHA3-256 over
+ * `utf8(totem.policy.package.v1) ‖ scripts.join('\n') ‖ proofs.join('\n') ‖ metadata`.
+ * The registered domain prefix domain-separates the package commitment (TVI B12);
+ * the text form is lowercase, unprefixed hex.
  */
 export function computePolicyPackageHash(
   scripts: string[],
   proofs: string[],
   metadata: string,
 ): string {
-  const combined = scripts.join('\n') + proofs.join('\n') + metadata;
-  return bytesToHex(sha3_256(new TextEncoder().encode(combined)));
+  const combined = POLICY_PACKAGE_HASH_DOMAIN + scripts.join('\n') + proofs.join('\n') + metadata;
+  return toHex(sha3_256(new TextEncoder().encode(combined)));
 }
 
 /**
