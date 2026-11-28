@@ -37,3 +37,14 @@ export {
   validateMarketAgreement,
   validateRiskPolicyRef,
 } from './validate.js';
+
+export { validateEefiExecutionBinding } from './execution-binding.js';
+export type { EefiExecutionBindingV1 } from './execution-binding.js';
+
+export { applyEefiEscrowObservation, createEefiEscrow } from './escrow.js';
+export type {
+  EefiEscrowStateV1,
+  EefiEscrowStatus,
+  EefiMilestoneObservation,
+  EefiEscrowPlan,
+} from './escrow.js';
