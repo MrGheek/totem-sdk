@@ -18,6 +18,7 @@
  */
 
 import { sha3_256 } from '@noble/hashes/sha3.js';
+import { canonicalJsonStrict } from '@totemsdk/core';
 
 /**
  * The specific rail that settled (or is settling) an obligation.
@@ -129,19 +130,6 @@ function toHex(bytes: Uint8Array): string {
     .join('');
 }
 
-function canonicalJson(value: unknown): string {
-  if (value === null || value === undefined) return 'null';
-  if (typeof value === 'bigint') return JSON.stringify({ __bigint: value.toString() });
-  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
-    return JSON.stringify(value);
-  }
-  if (Array.isArray(value)) return '[' + value.map(canonicalJson).join(',') + ']';
-  const object = value as Record<string, unknown>;
-  return '{' + Object.keys(object).sort()
-    .map((key) => `${JSON.stringify(key)}:${canonicalJson(object[key])}`)
-    .join(',') + '}';
-}
-
 function assertHex64(value: string, field: string): void {
   if (!HEX64.test(value)) throw new Error(`settlement-evidence: ${field} must be a 64-char lowercase hex digest`);
 }
@@ -163,7 +151,7 @@ export function computeSettlementAttemptId(params: {
   if (!Number.isInteger(params.ordinal) || params.ordinal < 0) {
     throw new Error('settlement-evidence: ordinal must be a non-negative integer');
   }
-  const body = canonicalJson({
+  const body = canonicalJsonStrict({
     settlementId: params.settlementId,
     railKind: params.railKind,
     ordinal: params.ordinal,
