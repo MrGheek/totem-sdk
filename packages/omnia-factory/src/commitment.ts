@@ -1,6 +1,15 @@
 import { sha3_256 } from '@totemsdk/core/wasm';
 
 /**
+ * Deterministic UTF-16 code-unit comparison. `localeCompare` is locale- and
+ * ICU-dependent and must never order commitment input (TVI-A1 §6: keys are
+ * sorted lexicographically, deterministically across all runtimes).
+ */
+function compareCodeUnits(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/**
  * Compute the canonical 32-byte state commitment for N-of-N factory signing.
  *
  * Covers:
@@ -9,8 +18,9 @@ import { sha3_256 } from '@totemsdk/core/wasm';
  *   - pendingAllocations (the proposed allocation split being signed)
  *   - virtualChannelIds (list of currently open VCs; prevents forgery of VC state)
  *
- * All fields are sorted lexicographically for determinism regardless of the
- * order in which keys appear in the caller's objects.
+ * All fields are sorted lexicographically (code-unit order) for determinism
+ * regardless of the order in which keys appear in the caller's objects or the
+ * runtime's locale.
  *
  * This commitment is what every party signs via `FactorySignerOps.sign`, and
  * what `FactorySignerOps.verify` checks against each stored signature.
@@ -26,10 +36,10 @@ export function computeFactoryStateCommitment(
     sequence,
     allocations: Object.fromEntries(
       Object.entries(pendingAllocations)
-        .sort(([a], [b]) => a.localeCompare(b))
+        .sort(([a], [b]) => compareCodeUnits(a, b))
         .map(([k, v]) => [k, v.toString()]),
     ),
-    virtualChannelIds: [...virtualChannelIds].sort(),
+    virtualChannelIds: [...virtualChannelIds].sort(compareCodeUnits),
   };
   return sha3_256(new TextEncoder().encode(JSON.stringify(canonical)));
 }
