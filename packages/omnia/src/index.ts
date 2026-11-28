@@ -175,6 +175,24 @@ export {
 } from './program.js';
 
 export {
+  buildChannelProgramManifest,
+  validateChannelProgramManifest,
+  computeProgramManifestSemanticHash,
+  buildProgramComposition,
+  validateProgramComposition,
+  computeProgramCompositionId,
+  PROGRAM_MANIFEST_DOMAIN,
+  PROGRAM_COMPOSITION_DOMAIN,
+  PROGRAM_MANIFEST_SCHEMA,
+  PROGRAM_COMPOSITION_SCHEMA,
+} from './program-manifest.js';
+export type {
+  ChannelProgramManifestV1,
+  ProgramCompositionV1,
+  PortReservationV1,
+} from './program-manifest.js';
+
+export {
   canonicalizeProgramTransition,
   serializeProgramTransition,
 } from './transition.js';

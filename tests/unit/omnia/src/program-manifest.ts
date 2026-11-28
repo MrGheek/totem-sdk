@@ -1,0 +1,1 @@
+../../../../packages/omnia/src/program-manifest.ts
