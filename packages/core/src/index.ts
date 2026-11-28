@@ -329,8 +329,8 @@ export {
 } from './wots.js';
 
 // Canonical helpers (deterministic JSON + hashing)
-export { toHex, canonicalJson } from './canonical.js';
-export { hashCanonical } from './canonical-hash.js';
+export { toHex, canonicalJson, canonicalJsonStrict } from './canonical.js';
+export { hashCanonical, hashCanonicalStrict } from './canonical-hash.js';
 
 // Byte/string utilities
 export { utf8ToBytes, bytesToUtf8 } from './utils.js';
