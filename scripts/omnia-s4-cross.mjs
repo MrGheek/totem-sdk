@@ -78,13 +78,18 @@ function fail(message) {
   throw new Error(`S4 assertion failed: ${message}`);
 }
 
+// Channel state views (`channelStateView`) serialise every amount with
+// `atomsToAmount`, so a whole value arrives as decimal text with no '.' — e.g.
+// "999999994" is 999999994 MINIMA, not 999999994 atoms. Always parse view
+// amounts as decimal MINIMA text; the old "'no dot' means atoms" heuristic
+// under-counted any whole-number total by 44 orders of magnitude.
 function atomsOf(value) {
   if (typeof value === 'bigint') return value;
-  if (typeof value === 'number' && Number.isFinite(value)) return BigInt(Math.round(value));
+  if (typeof value === 'number' && Number.isFinite(value)) return amountToAtoms(String(value));
   if (typeof value === 'string') {
     const text = value.trim();
     if (text === '') fail('empty amount');
-    return text.includes('.') ? amountToAtoms(text) : BigInt(text);
+    return amountToAtoms(text);
   }
   fail(`not an amount: ${JSON.stringify(value)}`);
 }

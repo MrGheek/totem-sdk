@@ -399,7 +399,14 @@ async function _handleChannelOpenCosign(
     if (!check.valid) {
       throw new Error(`initial state close package is invalid: ${check.errors.join('; ')}`);
     }
-    store.set(merged.channel.channelId, merged.channel);
+    // OMN-099: the acceptor has accepted this opening by co-signing the initial
+    // state, so record the peer acceptance that activation requires. Without it
+    // the acceptor stays `funding_pending` forever, because it never receives an
+    // ACK of its own (it sends one).
+    store.set(merged.channel.channelId, {
+      ...merged.channel,
+      peerAcceptedAt: merged.channel.peerAcceptedAt ?? Date.now(),
+    });
     _sendReply(peer, 'CHANNEL_OPEN_COSIGN_REPLY', channel.channelId, msg.nonce, { partial: localPartial });
   } catch (err) {
     if (process.env.OMNIA_DEBUG) {
@@ -481,7 +488,12 @@ async function _handleChannelProposal(
     if (process.env.OMNIA_DEBUG) {
       console.error('[omnia-integration] acceptChannel done', proposal.channelId, channel.status);
     }
-    store.set(channel.channelId, channel);
+    // OMN-099: the acceptor accepted this proposal, which is the peer
+    // acceptance activation requires. Depth is still checked on read.
+    store.set(channel.channelId, {
+      ...channel,
+      peerAcceptedAt: channel.peerAcceptedAt ?? Date.now(),
+    });
 
     if (bindPeer) {
       bindPeerIntegration(peer, store, config);
