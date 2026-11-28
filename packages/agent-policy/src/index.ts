@@ -142,6 +142,17 @@ export type {
   ReconcileDecision,
 } from './settlement-reconcile.js';
 
+export { MemorySettlementAttemptStore } from './settlement-attempt-store.js';
+export type { SettlementAttemptStore } from './settlement-attempt-store.js';
+
+export { createSettlementReconciler } from './settlement-reconciler.js';
+export type {
+  SettlementAttemptVerifier,
+  ReconcileOutcome,
+  SettlementReconcileReport,
+  SettlementReconciler,
+} from './settlement-reconciler.js';
+
 export { SqliteRunStateStore } from './sqlite-run-state-store.js';
 export type { SqliteRunStateStoreOptions } from './sqlite-run-state-store.js';
 

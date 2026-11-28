@@ -47,6 +47,14 @@ export function isSettlementAttemptTransitionAllowed(
   return TRANSITIONS[from]?.includes(to) ?? false;
 }
 
+/** The original instruction context the attempt is settling. */
+export interface SettlementInstructionContextV1 {
+  settlementId: string;
+  obligationId: string;
+  amountAtoms: string;
+  beneficiaryId: string;
+}
+
 /** A durable attempt record for one settlement attempt. */
 export interface SettlementAttemptV1 {
   attemptId: string;
@@ -55,14 +63,8 @@ export interface SettlementAttemptV1 {
   status: SettlementAttemptStatus;
   /** Ordinal of this attempt within the settlement (feeds the stable attempt id). */
   ordinal: number;
-}
-
-/** The original instruction context the attempt is settling. */
-export interface SettlementInstructionContextV1 {
-  settlementId: string;
-  obligationId: string;
-  amountAtoms: string;
-  beneficiaryId: string;
+  /** The authorised instruction this attempt settles (for discharge verification). */
+  instruction: SettlementInstructionContextV1;
 }
 
 /** The decision from reconciling one projection against the current attempt. */

@@ -34,6 +34,7 @@ function attempt(overrides: Partial<SettlementAttemptV1> = {}): SettlementAttemp
     obligationId: 'ob-1',
     status: 'pending',
     ordinal: 0,
+    instruction: INSTRUCTION,
     ...overrides,
   };
 }
