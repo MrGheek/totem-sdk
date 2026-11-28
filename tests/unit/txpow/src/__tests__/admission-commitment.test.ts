@@ -20,7 +20,7 @@
  * (see the PRECOMPUTED_DIGEST test below).
  */
 
-import { sha3_256 } from '@totemsdk/core';
+import { sha3_256, toHex } from '@totemsdk/core';
 import {
   canonicalAction,
   canonicalChallenge,
@@ -125,10 +125,6 @@ const CANONICAL_CHALLENGE_GOLDEN =
 
 const PRECOMPUTED_DIGEST = 'eb0000958136893edfd73d7f476836dadcea49382ae1ef45eae05d203a65d702';
 
-function toHex(bytes: Uint8Array): string {
-  return Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join('');
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
 // B10 — canonical encodings
 // ─────────────────────────────────────────────────────────────────────────────
@@ -177,7 +173,7 @@ describe('canonicalChallenge (B10)', () => {
 
 describe('computeActionCommitment (B9)', () => {
   it('pins the golden digest (independently computed via Python hashlib.sha3_256)', () => {
-    expect(computeActionCommitment(ACTION, CHALLENGE)).toBe(PRECOMPUTED_DIGEST);
+    expect(toHex(computeActionCommitment(ACTION, CHALLENGE))).toBe(PRECOMPUTED_DIGEST);
   });
 
   it('matches SHA3-256 of the exact documented | -joined preimage', () => {
@@ -192,19 +188,19 @@ describe('computeActionCommitment (B9)', () => {
       '|' +
       CANONICAL_CHALLENGE_GOLDEN;
 
-    expect(computeActionCommitment(ACTION, CHALLENGE)).toBe(
+    expect(toHex(computeActionCommitment(ACTION, CHALLENGE))).toBe(
       toHex(sha3_256(new TextEncoder().encode(preimage)))
     );
   });
 
   it('returns lowercase unprefixed 64-char hex', () => {
-    const digest = computeActionCommitment(ACTION, CHALLENGE);
+    const digest = toHex(computeActionCommitment(ACTION, CHALLENGE));
     expect(digest).toMatch(/^[0-9a-f]{64}$/);
   });
 
   it('is deterministic for equivalent input regardless of context key order', () => {
     const a = computeActionCommitment({ ...ACTION, context: { b: '2', a: '1' } }, CHALLENGE);
     const b = computeActionCommitment({ ...ACTION, context: { a: '1', b: '2' } }, CHALLENGE);
-    expect(a).toBe(b);
+    expect(toHex(a)).toBe(toHex(b));
   });
 });

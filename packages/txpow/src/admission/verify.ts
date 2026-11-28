@@ -20,7 +20,7 @@
  * Minima block contribution — `broadcastable` is left undefined.
  */
 
-import { sha3_256 } from '@totemsdk/core';
+import { sha3_256, toHex } from '@totemsdk/core';
 import { computeActionCommitment } from './commitment.js';
 import { validateWorkChallenge } from './challenge.js';
 import { computeSuperLevel, templateFreshness } from './template.js';
@@ -119,7 +119,7 @@ export async function verifyWorkAdmission(
 
   // 3. Recompute the canonical commitment — must match the proof
   const expectedCommitment = computeActionCommitment(action, challenge);
-  if (expectedCommitment !== proof.actionCommitment) {
+  if (toHex(expectedCommitment) !== proof.actionCommitment) {
     return { valid: false, reason: 'action commitment mismatch' };
   }
 
@@ -179,8 +179,4 @@ export async function verifyWorkAdmission(
   }
 
   return { valid: true, superLevel, isBlock, broadcastable };
-}
-
-function toHex(bytes: Uint8Array): string {
-  return Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
 }

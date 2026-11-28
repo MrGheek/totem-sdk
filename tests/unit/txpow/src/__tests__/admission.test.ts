@@ -26,7 +26,7 @@
  * Uses easy test targets and deterministic fixtures — no expensive real PoW.
  */
 
-import { sha3_256 } from '@totemsdk/core';
+import { sha3_256, toHex } from '@totemsdk/core';
 import {
   createWorkChallenge,
   validateWorkChallenge,
@@ -214,7 +214,7 @@ describe('computeActionCommitment', () => {
       { ...ACTION, context: { a: '1', b: '2' } },
       CHALLENGE
     );
-    expect(a1).toBe(a2);
+    expect(toHex(a1)).toBe(toHex(a2));
   });
 
   it('changes when the payload hash changes', () => {
@@ -372,7 +372,7 @@ describe('mineWorkAdmission + verifyWorkAdmission', () => {
     });
 
     expect(proof.qualifiesForAdmission).toBe(true);
-    expect(proof.actionCommitment).toBe(computeActionCommitment(ACTION, CHALLENGE));
+    expect(proof.actionCommitment).toBe(toHex(computeActionCommitment(ACTION, CHALLENGE)));
     // The challenge target is the single authoritative target
     expect(proof.admissionTarget).toBe(CHALLENGE.target);
 

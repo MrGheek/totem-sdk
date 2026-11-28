@@ -22,10 +22,6 @@ import {
 } from './types.js';
 import { canonicalChallenge } from './challenge.js';
 
-function toHex(bytes: Uint8Array): string {
-  return Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
-}
-
 /**
  * Canonical serialization of a MachineWorkAction.
  *
@@ -69,7 +65,7 @@ export function canonicalAction(action: MachineWorkAction): string {
 export function computeActionCommitment(
   action: MachineWorkAction,
   challenge: WorkChallenge
-): string {
+): Uint8Array {
   const input =
     MACHINE_WORK_DOMAIN +
     '|' +
@@ -78,5 +74,5 @@ export function computeActionCommitment(
     canonicalAction(action) +
     '|' +
     canonicalChallenge(challenge);
-  return toHex(sha3_256(new TextEncoder().encode(input)));
+  return sha3_256(new TextEncoder().encode(input));
 }

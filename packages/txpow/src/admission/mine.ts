@@ -19,7 +19,7 @@
  * template provider.
  */
 
-import { sha3_256 } from '@totemsdk/core';
+import { sha3_256, toHex } from '@totemsdk/core';
 import { mineHeaderTail } from '../mine.js';
 import { computeActionCommitment } from './commitment.js';
 import {
@@ -38,10 +38,6 @@ import {
   type MinimaWorkTemplateProvider,
   type WorkChallenge,
 } from './types.js';
-
-function toHex(bytes: Uint8Array): string {
-  return Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
-}
 
 export interface MineWorkAdmissionOptions {
   /** AbortSignal — rejects the Promise when aborted. */
@@ -114,7 +110,7 @@ export async function mineWorkAdmission(
   const bodyHash = toHex(sha3_256(bodyBytes));
 
   const timeMilli = options?.timeMilli ?? template.timeMilli;
-  const headerTail = buildBlockHeaderTail(template, actionCommitment, bodyHash);
+  const headerTail = buildBlockHeaderTail(template, toHex(actionCommitment), bodyHash);
 
   // Mine against the admission target. The same nonce search also checks the
   // block target: if the winning hash beats the block target, it is a block.
@@ -136,7 +132,7 @@ export async function mineWorkAdmission(
 
   const proof: MachineWorkAdmissionProof = {
     version: MACHINE_WORK_ADMISSION_VERSION,
-    actionCommitment,
+    actionCommitment: toHex(actionCommitment),
     challengeId: challenge.challengeId,
     admissionTarget,
     txpow: toHex(result.minedHeaderBytes),
