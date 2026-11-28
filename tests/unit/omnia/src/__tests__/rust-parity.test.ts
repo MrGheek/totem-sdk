@@ -8,7 +8,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
-import { buildUpdateTx, computeOmniaTxDigest, computeStateCommitmentV2, serializeTxDraft } from '../transactions';
+import { buildUpdateTx, computeOmniaTxDigest, computeStateCommitment, computeStateCommitmentV2, serializeTxDraft } from '../transactions';
 import type { HTLCRecord, OmniaChannel } from '../types';
 
 const WASM_PATH = join(__dirname, '../../../../../packages/omnia/rust/pkg-node/omnia_wasm.js');
@@ -125,5 +125,16 @@ const htlc: HTLCRecord = {
       [],
     );
     expect(rust.toLowerCase()).toBe(hex(ts).toLowerCase());
+  });
+
+  it('computes the same commitment v1 as TypeScript', () => {
+    const balances = { alice: 500n, bob: 400n };
+    const ts = computeStateCommitment(1, balances, [htlc]);
+    const rust = wasm.compute_state_commitment_wasm(
+      1,
+      { alice: '500', bob: '400' },
+      [{ ...htlc, amount: '100', timeoutBlock: '500' }],
+    );
+    expect(hex(rust)).toBe(hex(ts));
   });
 });
