@@ -1,4 +1,4 @@
-import { sha3_256, toHex, hexToBytes } from '@totemsdk/core';
+import { sha3_256, toHex, hexToBytes, canonicalJsonStrict } from '@totemsdk/core';
 import { OmniaVtxo, VtxoId, VtxoProof } from './types.js';
 import { EMPTY_LEAF } from './constants.js';
 
@@ -23,7 +23,9 @@ export function computeBatchCommitment(
   root: string,
   orderedIds: readonly string[],
 ): string {
-  return sha3hex(`${VTXO_BATCH_DOMAIN}|${poolId}|${epoch}|${root}|${[...orderedIds].join(',')}`);
+  return toHex(sha3_256(new TextEncoder().encode(
+    VTXO_BATCH_DOMAIN + canonicalJsonStrict({ poolId, epoch, root, orderedIds: [...orderedIds] }),
+  )));
 }
 
 
@@ -40,17 +42,18 @@ export function computeVtxoReceiptCommitment(
   },
   root: string,
 ): string {
-  return sha3hex([
-    VTXO_RECEIPT_BINDING_DOMAIN,
-    receipt.poolId,
-    receipt.epoch.toString(),
-    root,
-    receipt.receiptId,
-    receipt.op,
-    [...receipt.inputIds].join(','),
-    [...receipt.outputIds].join(','),
-    receipt.at.toString(),
-  ].join('|'));
+  return toHex(sha3_256(new TextEncoder().encode(
+    VTXO_RECEIPT_BINDING_DOMAIN + canonicalJsonStrict({
+      poolId: receipt.poolId,
+      epoch: receipt.epoch,
+      root,
+      receiptId: receipt.receiptId,
+      op: receipt.op,
+      inputIds: [...receipt.inputIds],
+      outputIds: [...receipt.outputIds],
+      at: receipt.at,
+    }),
+  )));
 }
 
 export function computeVtxoReceiptCommitmentBytes(

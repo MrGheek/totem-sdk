@@ -204,13 +204,13 @@ const ROOT = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
 
 describe('golden vectors (independent Python hashlib.sha3_256)', () => {
   it('computeBatchCommitment', () => {
-    // preimage: totemsdk/vtxo/batch/v1|pool-1|5|e3b0c442…b7852b855|vtxo-2,vtxo-1,vtxo-10
+    // preimage: totemsdk/vtxo/batch/v1{"epoch":5,"orderedIds":["vtxo-2","vtxo-1","vtxo-10"],"poolId":"pool-1","root":"e3b0c442…b7852b855"}
     expect(computeBatchCommitment('pool-1', 5, ROOT, ['vtxo-2', 'vtxo-1', 'vtxo-10']))
-      .toBe('fb7314d6bef15aea21b7b9285c912d65dba5505e40c2063e47d2844fbc0c5cd3');
+      .toBe('6d584bcf3bc6c735543050059c4868a6404bf32ca89816fac04e3b150cae2a5b');
   });
 
   it('computeVtxoReceiptCommitment', () => {
-    // preimage: totemsdk/vtxo/receipt-binding/v1|pool-1|7|e3b0c442…b7852b855|receipt-1|transfer|in-2,in-1|out-1,out-3,out-2|1700000000
+    // preimage: totemsdk/vtxo/receipt-binding/v1{"at":1700000000,"epoch":7,"inputIds":["in-2","in-1"],"op":"transfer","outputIds":["out-1","out-3","out-2"],"poolId":"pool-1","receiptId":"receipt-1","root":"e3b0c442…b7852b855"}
     expect(computeVtxoReceiptCommitment({
       receiptId: 'receipt-1',
       poolId: 'pool-1',
@@ -219,7 +219,7 @@ describe('golden vectors (independent Python hashlib.sha3_256)', () => {
       outputIds: ['out-1', 'out-3', 'out-2'],
       epoch: 7,
       at: 1700000000,
-    }, ROOT)).toBe('61ce0da9a65c2bc126435e15021658078da6770739f75bce16d9add64606b6e1');
+    }, ROOT)).toBe('fb6729187de7014b46d7ea4610b8f0e9807e88040b7067d07892da099f064207');
   });
 
   it('computeEpochCommitmentBytes', () => {
