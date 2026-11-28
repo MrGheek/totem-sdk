@@ -30,6 +30,14 @@ describe('canonical.test — codec round-trip and helpers', () => {
     expect(result).toBe('{"a":2,"m":3,"z":1}');
   });
 
+  it('canonicalJson preserves null and sorts keys (strict alignment)', () => {
+    // Golden (B16): null is a legitimate JSON value and must be KEPT (not
+    // stripped), matching canonicalJsonStrict. undefined is rejected before
+    // crossing the FFI boundary, so only null appears here.
+    expect(canonicalJson({ a: null, b: 1 })).toBe('{"a":null,"b":1}');
+    expect(canonicalJson({ b: 1, a: null })).toBe('{"a":null,"b":1}');
+  });
+
   it('canonicalJson omits undefined values', () => {
     const result = canonicalJson({ a: 1, b: undefined });
     expect(result).not.toContain('undefined');

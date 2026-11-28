@@ -14,29 +14,33 @@ pub fn to_hex(bytes: &[u8]) -> String {
 }
 
 /// Deterministic JSON canonicalization with sorted keys.
-/// Strips undefined values (represented as null in JSON).
+///
+/// Matches `canonicalJsonStrict`'s treatment of `null`: null-valued fields are
+/// legitimate JSON values and are therefore KEPT (not stripped). `undefined` is
+/// a JS-only concept that serde already maps to `null` on the way in, so it
+/// cannot be distinguished here — the JS side must reject `undefined` before
+/// crossing the FFI boundary (the strict encoder already does).
 #[wasm_bindgen]
 pub fn canonical_json(value: &JsValue) -> Result<String, JsValue> {
     let v: Value = serde_wasm_bindgen::from_value(value.clone())
         .map_err(|e| JsValue::from_str(&format!("JSON error: {}", e)))?;
-    let canonical = sort_and_strip(v);
+    let canonical = sort_keys(v);
     serde_json::to_string(&canonical)
         .map_err(|e| JsValue::from_str(&format!("Serialize error: {}", e)))
 }
 
-fn sort_and_strip(v: Value) -> Value {
+fn sort_keys(v: Value) -> Value {
     match v {
         Value::Object(map) => {
             let mut sorted: Vec<(String, Value)> = map
                 .into_iter()
-                .filter(|(_, v)| !v.is_null())
-                .map(|(k, v)| (k, sort_and_strip(v)))
+                .map(|(k, v)| (k, sort_keys(v)))
                 .collect();
             sorted.sort_by(|a, b| a.0.cmp(&b.0));
             Value::Object(sorted.into_iter().collect())
         }
         Value::Array(arr) => {
-            Value::Array(arr.into_iter().map(sort_and_strip).collect())
+            Value::Array(arr.into_iter().map(sort_keys).collect())
         }
         other => other,
     }
@@ -96,7 +100,7 @@ pub fn encode_mqtt_edge_message(
     }
 
     let obj = Value::Object(map);
-    let canonical = sort_and_strip(obj);
+    let canonical = sort_keys(obj);
     let json = serde_json::to_string(&canonical)
         .map_err(|e| JsValue::from_str(&format!("Serialize error: {}", e)))?;
     Ok(json.into_bytes())
@@ -228,12 +232,19 @@ mod tests {
     }
 
     #[test]
-    fn test_sort_and_strip() {
+    fn test_sort_keys_sorts_and_preserves_null() {
         let input = serde_json::json!({"z": "first", "a": "second", "n": null});
-        let result = sort_and_strip(input);
+        let result = sort_keys(input);
         let json = serde_json::to_string(&result).unwrap();
-        assert!(json.starts_with("{\"a\":"));
-        assert!(!json.contains("\"n\""));
+        assert_eq!(json, r#"{"a":"second","n":null,"z":"first"}"#);
+    }
+
+    #[test]
+    fn test_sort_keys_preserves_null_value() {
+        let input = serde_json::json!({"a": null});
+        let result = sort_keys(input);
+        let json = serde_json::to_string(&result).unwrap();
+        assert_eq!(json, r#"{"a":null}"#);
     }
 
     #[test]
