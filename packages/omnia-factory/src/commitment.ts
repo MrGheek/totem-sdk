@@ -1,4 +1,11 @@
+import { canonicalJsonStrict } from '@totemsdk/core';
 import { sha3_256 } from '@totemsdk/core/wasm';
+
+/**
+ * Registered factory-state commitment domain (TVI-A1 §6 / A3 §5). Hashed as
+ * `sha3_256(UTF8(domain + canonicalJsonStrict(value)))`.
+ */
+const FACTORY_STATE_DOMAIN = 'totem.omnia.factory.v1';
 
 /**
  * Deterministic UTF-16 code-unit comparison. `localeCompare` is locale- and
@@ -41,5 +48,7 @@ export function computeFactoryStateCommitment(
     ),
     virtualChannelIds: [...virtualChannelIds].sort(compareCodeUnits),
   };
-  return sha3_256(new TextEncoder().encode(JSON.stringify(canonical)));
+  return sha3_256(
+    new TextEncoder().encode(FACTORY_STATE_DOMAIN + canonicalJsonStrict(canonical)),
+  );
 }

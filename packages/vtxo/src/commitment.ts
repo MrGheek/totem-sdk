@@ -1,4 +1,4 @@
-import { sha3_256, bytesToHex, hexToBytes } from '@totemsdk/core';
+import { sha3_256, toHex, hexToBytes } from '@totemsdk/core';
 import { OmniaVtxo, VtxoId, VtxoProof } from './types.js';
 import { EMPTY_LEAF } from './constants.js';
 
@@ -72,14 +72,14 @@ export function computeBatchCommitmentBytes(
 
 function sha3hex(input: string): string {
   const bytes = new TextEncoder().encode(input);
-  return bytesToHex(sha3_256(bytes));
+  return toHex(sha3_256(bytes));
 }
 
 function hashPair(a: string, b: string): string {
   const [left, right] = a <= b ? [a, b] : [b, a];
   const combined = left + right;
   const bytes = hexToBytes(combined);
-  return bytesToHex(sha3_256(bytes));
+  return toHex(sha3_256(bytes));
 }
 
 export function computeVtxoLeaf(vtxo: OmniaVtxo): string {

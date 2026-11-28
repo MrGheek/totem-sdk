@@ -2,10 +2,13 @@
  * computeFactoryStateCommitment — determinism + golden vector (TVI-A1/A4).
  *
  * The golden digest was computed independently (Python hashlib.sha3_256 over
- * the exact JSON preimage) and pins code-unit key ordering. It deliberately
- * includes an uppercase key ("Charlie") to prove the sort is code-unit, not
- * the locale-dependent `localeCompare` that previously produced different
- * digests across machines.
+ * the exact UTF-8 preimage below) and pins code-unit key ordering. It
+ * deliberately includes an uppercase key ("Charlie") to prove the sort is
+ * code-unit, not the locale-dependent `localeCompare` that previously produced
+ * different digests across machines.
+ *
+ * Preimage (domain + canonicalJsonStrict of the sorted projection):
+ *   totem.omnia.factory.v1{"allocations":{"Charlie":"100","alice":"300","bob":"200"},"factoryId":"factory-1","sequence":3,"virtualChannelIds":["vc-1","vc-10","vc-2"]}
  */
 
 import { computeFactoryStateCommitment } from '../commitment.js';
@@ -16,7 +19,7 @@ function toHex(bytes: Uint8Array): string {
     .join('');
 }
 
-const GOLDEN = '9905a68329d23c5f033201fdacb4d21e5b2a93a3007292e4d8dd065474b5b901';
+const GOLDEN = 'e2bf9f5de5b34abef04f3e10482c2ff8e33a17989bff687d5080ad7489d5c6ff';
 
 describe('computeFactoryStateCommitment', () => {
   it('matches the independently computed golden vector (code-unit key order)', () => {

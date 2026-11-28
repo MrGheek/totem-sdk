@@ -1,9 +1,14 @@
 import {
   computeVtxoLeaf,
   computeVtxoId,
+  computePoolId,
+  computeReceiptId,
   computeCommitmentRoot,
   verifyMerkleProof,
   buildVtxoProofSet,
+  computeBatchCommitment,
+  computeVtxoReceiptCommitment,
+  computeEpochCommitmentBytes,
 } from '../commitment';
 import { OmniaVtxo } from '../types';
 import { EMPTY_LEAF } from '../constants';
@@ -177,5 +182,98 @@ describe('buildVtxoProofSet', () => {
     const vtxo2 = makeVtxo({ amount: BigInt('999999999999999999') });
     const { proofs: proofs2 } = buildVtxoProofSet([vtxo2]);
     expect(proofs[vtxo.vtxoId].leaf).toBe(proofs2[vtxo2.vtxoId].leaf);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Golden vectors (TVI-A1 §6 / A4). Each digest was computed independently in
+// Python as `hashlib.sha3_256(preimage.encode('utf-8')).hexdigest()` over the
+// exact preimage documented in each test, pinning the lowercase-unprefixed hex
+// text form and the (unchanged) `|`/`:` concat encoding.
+// ---------------------------------------------------------------------------
+
+function toHex(bytes: Uint8Array): string {
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+// Shared root sentinel reused across the batch/receipt/epoch preimages. It is
+// inserted verbatim into the concat string (never re-parsed as bytes there).
+const ROOT = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+
+describe('golden vectors (independent Python hashlib.sha3_256)', () => {
+  it('computeBatchCommitment', () => {
+    // preimage: totemsdk/vtxo/batch/v1|pool-1|5|e3b0c442…b7852b855|vtxo-2,vtxo-1,vtxo-10
+    expect(computeBatchCommitment('pool-1', 5, ROOT, ['vtxo-2', 'vtxo-1', 'vtxo-10']))
+      .toBe('fb7314d6bef15aea21b7b9285c912d65dba5505e40c2063e47d2844fbc0c5cd3');
+  });
+
+  it('computeVtxoReceiptCommitment', () => {
+    // preimage: totemsdk/vtxo/receipt-binding/v1|pool-1|7|e3b0c442…b7852b855|receipt-1|transfer|in-2,in-1|out-1,out-3,out-2|1700000000
+    expect(computeVtxoReceiptCommitment({
+      receiptId: 'receipt-1',
+      poolId: 'pool-1',
+      op: 'transfer',
+      inputIds: ['in-2', 'in-1'],
+      outputIds: ['out-1', 'out-3', 'out-2'],
+      epoch: 7,
+      at: 1700000000,
+    }, ROOT)).toBe('61ce0da9a65c2bc126435e15021658078da6770739f75bce16d9add64606b6e1');
+  });
+
+  it('computeEpochCommitmentBytes', () => {
+    // preimage: totemsdk/vtxo/epoch/v1|pool-1|7|e3b0c442…b7852b855|r-1,r-2|in-a,in-b
+    const bytes = computeEpochCommitmentBytes('pool-1', 7, ROOT, ['r-2', 'r-1'], ['in-b', 'in-a']);
+    expect(toHex(bytes)).toBe('159e633e7ff5df6461990824a5796edc39035c220be1c195e85743f2cc331634');
+  });
+
+  it('computeVtxoLeaf', () => {
+    // preimage: totemsdk/vtxo/leaf/v1:vtxo-1:alice:1000:token-0:3:pool-1
+    expect(computeVtxoLeaf(makeVtxo({
+      vtxoId: 'vtxo-1',
+      owner: 'alice',
+      amount: BigInt(1000),
+      tokenId: 'token-0',
+      epoch: 3,
+      poolId: 'pool-1',
+    }))).toBe('0decdad2f75086f5c950ba8cb44bd812c9ee3ff92003f8fb965b0b18ab41ec09');
+  });
+
+  it('computeVtxoId', () => {
+    // preimage: totemsdk/vtxo/id/v1:pool-1:alice:1000:token-0:nonce-1
+    expect(computeVtxoId({
+      poolId: 'pool-1',
+      owner: 'alice',
+      amount: BigInt(1000),
+      tokenId: 'token-0',
+      nonce: 'nonce-1',
+    })).toBe('7ac224e5a4f47b1187e5856910009e14fd6a7a01224b0d66c68c559e37deca69');
+  });
+
+  it('computePoolId', () => {
+    // preimage: totemsdk/vtxo/pool/v1:operator-1:token-0:nonce-0
+    expect(computePoolId({
+      operator: 'operator-1',
+      tokenId: 'token-0',
+      nonce: 'nonce-0',
+    })).toBe('134317b5452a112e3185bcea07d7f3457e79969bcdc66d3014ab425236ad0264');
+  });
+
+  it('computeReceiptId', () => {
+    // preimage: totemsdk/vtxo/receipt/v1:pool-1:merge:in-a,in-b:out-1:1700000000
+    expect(computeReceiptId('pool-1', 'merge', ['in-b', 'in-a'], ['out-1'], 1700000000))
+      .toBe('e2f70e18044511a0d414593b098d6fdff41d6e9e13b93d618f9f93e5748c99ed');
+  });
+
+  it('computeCommitmentRoot (3 leaves, padded to power of two)', () => {
+    // leaves are lowercase hex; size = nextPowerOfTwo(3) = 4, padded with
+    // EMPTY_LEAF. h01 = H(l0‖l1); h2e = H(pad‖l2) because `a <= b` sorts
+    // pad (00…) before l2 (22…); root = H(h01‖h2e).
+    const l0 = '0'.repeat(64);
+    const l1 = '1'.repeat(64);
+    const l2 = '2'.repeat(64);
+    expect(computeCommitmentRoot([l0, l1, l2]))
+      .toBe('66712356dc6869d85f1a311a4c1140d548fd61d6bcb6902fd0b5dd82b130c7a8');
   });
 });
