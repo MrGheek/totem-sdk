@@ -117,6 +117,16 @@ export type {
   ReservedUsageDelta,
 } from './settlement.js';
 
+export {
+  computeSettlementAttemptId,
+  assertSettlementEvidenceShape,
+} from './settlement-evidence.js';
+export type {
+  RailRef,
+  SettlementEvidenceV2,
+  SettlementAttemptStatus,
+} from './settlement-evidence.js';
+
 export { SqliteRunStateStore } from './sqlite-run-state-store.js';
 export type { SqliteRunStateStoreOptions } from './sqlite-run-state-store.js';
 
