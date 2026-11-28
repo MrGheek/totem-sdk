@@ -40,6 +40,8 @@ export type {
   EdgeRuntimePorts,
 } from './ports.js';
 
+export { settlementStatusPortVerifier } from './settlement-verifier.js';
+
 export type { EdgeCapability, EdgeCapabilitySet, EdgeTotemCapabilitiesInput } from './capabilities.js';
 export {
   EDGE_INTELLIGENCE_CAPABILITIES,
