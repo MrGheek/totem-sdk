@@ -39,6 +39,11 @@ import type {
 
 // ── synthetic source ───────────────────────────────────────────────────────
 
+/**
+ * @deprecated Regression-only fixture. This is not the production training API
+ * and must not be presented as RFC-077 qualification evidence. Import it from
+ * test fixtures once the published-symbol migration lands.
+ */
 export function createSyntheticExampleSource(
   examples: readonly TrainingExampleV1[],
   digest: CanonicalDigest,
@@ -85,6 +90,11 @@ export interface FakeTrainer {
   readonly providerId: string;
 }
 
+/**
+ * @deprecated Regression-only fixture, not a trainer implementation and not
+ * RFC-077 qualification evidence. Use a real `TrainingPort` adapter in
+ * production.
+ */
 export function createFakeTrainer(options: FakeTrainerOptions): FakeTrainer {
   const providerId = options.providerId ?? 'fake-trainer';
   const namespace = options.adapterNamespace ?? 'training/adapters';
@@ -93,7 +103,23 @@ export function createFakeTrainer(options: FakeTrainerOptions): FakeTrainer {
   const port: TrainingPort = {
     providerId,
     async capabilities() {
-      return { providerId, supports: ['train', 'cancel'], checkpointResume: false };
+      return {
+        providerId,
+        // Regression fixture: reports what it can actually do, not what QVAC or
+        // a production backend can do.
+        supports: ['prepare', 'start', 'inspect', 'cancel'],
+        checkpointResume: false,
+        modelFormats: ['fixture-jsonl'],
+        adapters: ['lora'],
+        outputFormats: ['fixture-adapter'],
+        requiresAccelerator: false,
+        cancellation: 'cooperative',
+        progress: 'poll',
+        checkpoint: { save: false, resume: false, evidence: 'none' },
+        limitations: [
+          'regression fixture only: no real model, accelerator, evaluation or deployment evidence',
+        ],
+      } as const;
     },
     async prepare(request: TrainingRequest): Promise<PreparedTrainingJob> {
       return {
@@ -158,6 +184,11 @@ export interface FakeEvaluator {
   evaluate(input: FakeEvaluationInput): Promise<EvaluationReportV1>;
 }
 
+/**
+ * @deprecated Regression-only fixture, not an evaluator implementation and not
+ * an independent certification. Use a separately controlled evaluator in
+ * production.
+ */
 export function createFakeEvaluator(options: FakeEvaluatorOptions): FakeEvaluator {
   const environmentDigest = options.environmentDigest ?? 'fake-environment';
   return {
@@ -232,6 +263,10 @@ export interface InMemoryReleasePointer {
   rollback(): Promise<PromotionResult>;
 }
 
+/**
+ * @deprecated Regression-only fixture. A production release pointer must be
+ * durable, authority-bound and rollback-capable (RFC-077 §10.4).
+ */
 export function createInMemoryReleasePointer(
   digest: CanonicalDigest,
   initial?: ModelReleaseDescriptorV1,
@@ -310,6 +345,10 @@ export interface FakeSliceResult {
  * A deterministic, no-GPU vertical slice: freeze a collection, run a fake
  * trainer, independently evaluate the candidate, and promote only if every
  * evidence check passes.
+ *
+ * @deprecated Regression fixture, not a delivery milestone. RFC-077 requires a
+ * real QVAC LoRA run, independent evaluation and a signed release; no simulated
+ * slice can satisfy that gate.
  */
 export async function runFakeTrainingSlice(input: FakeSliceInput): Promise<FakeSliceResult> {
   const source = createSyntheticExampleSource(input.examples, input.digest);

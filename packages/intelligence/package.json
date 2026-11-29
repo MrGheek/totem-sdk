@@ -54,6 +54,16 @@
         "types": "./dist/cjs/training/index.d.ts",
         "default": "./dist/cjs/training/index.js"
       }
+    },
+    "./training/fixtures": {
+      "import": {
+        "types": "./dist/training/fixtures.d.ts",
+        "default": "./dist/training/fixtures.js"
+      },
+      "require": {
+        "types": "./dist/cjs/training/fixtures.d.ts",
+        "default": "./dist/cjs/training/fixtures.js"
+      }
     }
   },
   "scripts": {

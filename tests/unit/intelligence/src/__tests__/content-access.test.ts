@@ -205,6 +205,64 @@ describe('evaluateContentAccess — protected-retrieval isolation', () => {
   });
 });
 
+describe('governed fail-closed mode', () => {
+  it('drops hits whose workspace provenance is missing when failClosed is set', async () => {
+    const { provider } = recordingProvider();
+    const gated = createContentAccessGatedProvider(
+      policy([{ principal: 'P1', workspaceIds: ['ws-1'] }], { failClosed: true }),
+      provider,
+    );
+    const search = await gated.invoke(op('rag', 'ragSearch', { text: 'q' }, P1));
+    expect(search.ok).toBe(true);
+    if (!search.ok) return;
+    expect((search.data as Array<{ doc: { workspaceId?: string } }>).map((r) => r.doc.workspaceId))
+      .toEqual(['ws-1']);
+  });
+
+  it('keeps no-provenance hits in the default (lenient) mode', async () => {
+    const { provider } = recordingProvider();
+    const gated = createContentAccessGatedProvider(
+      policy([{ principal: 'P1', workspaceIds: ['ws-1'] }]),
+      provider,
+    );
+    const search = await gated.invoke(op('rag', 'ragSearch', { text: 'q' }, P1));
+    expect(search.ok).toBe(true);
+    if (!search.ok) return;
+    expect(search.data).toHaveLength(2);
+  });
+
+  it('turns a non-array result into an empty result instead of passing it through', async () => {
+    const { provider } = recordingProvider();
+    (provider as unknown as { invoke: () => Promise<unknown> }).invoke = async () => ({
+      ok: true,
+      requestId: 'r-1',
+      data: { results: ['not', 'an', 'array'] },
+    });
+    const gated = createContentAccessGatedProvider(
+      policy([{ principal: 'P1', workspaceIds: ['ws-1'] }], { failClosed: true }),
+      provider,
+    );
+    const search = await gated.invoke(op('rag', 'ragSearch', { text: 'q' }, P1));
+    expect(search.ok).toBe(true);
+    if (!search.ok) return;
+    expect(search.data).toEqual([]);
+  });
+
+  it('denies when freshness is required but observedAt is missing', async () => {
+    const { provider, calls } = recordingProvider();
+    const gated = createContentAccessGatedProvider(
+      policy([{ principal: 'P1', workspaceIds: ['ws-1'] }], { failClosed: true, freshnessMs: 60_000 }),
+      provider,
+    );
+    const search = await gated.invoke(op('rag', 'ragSearch', { text: 'q' }, P1));
+    expect(search.ok).toBe(false);
+    if (search.ok) return;
+    expect(search.code).toBe('POLICY_REJECTED');
+    expect(search.message).toMatch(/no observedAt/);
+    expect(calls).toHaveLength(0);
+  });
+});
+
 describe('revocation-without-cleanup (RFC-007 §3.5)', () => {
   it('denies one principal without touching the workspace or other principals', async () => {
     const { provider, calls } = recordingProvider();

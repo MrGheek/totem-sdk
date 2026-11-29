@@ -334,7 +334,18 @@ describe('RFC-077 Slice 0 — records and zero-GPU lifecycle', () => {
     const observation = await trainer.port.inspect(started.jobRef);
     expect(observation.status).toBe('failed');
     expect(observation.adapterRef).toBeUndefined();
-    expect((await trainer.port.capabilities()).checkpointResume).toBe(false);
+
+    const capabilities = await trainer.port.capabilities();
+    expect(capabilities.checkpointResume).toBe(false);
+    // The report describes what this backend can actually do, not a generic
+    // operation list; the fixture must not claim real-model capability.
+    expect(capabilities.adapters).toEqual(['lora']);
+    expect(capabilities.modelFormats).toEqual(['fixture-jsonl']);
+    expect(capabilities.requiresAccelerator).toBe(false);
+    expect(capabilities.cancellation).toBe('cooperative');
+    expect(capabilities.checkpoint).toEqual({ save: false, resume: false, evidence: 'none' });
+    expect(capabilities.limitations?.[0]).toMatch(/regression fixture/);
+    expect(capabilities.outputFormats).not.toContain('gguf');
   });
 
   it('excludes disputed training labels from the frozen training split', async () => {

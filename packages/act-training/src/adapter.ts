@@ -110,8 +110,12 @@ function reconcileObservation(observation: TrainingObservation, jobRef: string) 
       };
     case 'accepted':
     case 'running':
+    // act-core's OperationProgress has no cancelling/reconciling status; both
+    // are non-terminal, so surface the phase in the progress detail instead.
+    case 'cancelling':
+    case 'reconciling':
       return {
-        status: observation.status,
+        status: (observation.status === 'accepted' ? 'accepted' : 'running') as 'accepted' | 'running',
         handle: jobRef,
         progress: {
           ...(observation.progress !== undefined ? { fraction: observation.progress } : {}),

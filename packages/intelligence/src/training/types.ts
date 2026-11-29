@@ -175,10 +175,45 @@ export interface TrainingRunTerminalV1 {
   readonly completedAt: number;
 }
 
+/** Adaptation technique a backend actually implements (not merely documents). */
+export type TrainingAdapterKind = 'lora' | 'qlora' | 'full' | 'other';
+
+export type TrainingCancellationMode = 'targeted' | 'cooperative' | 'none';
+
+export type TrainingProgressMode = 'stream' | 'poll' | 'none';
+
+export type TrainingCheckpointEvidence = 'verified' | 'documented' | 'none';
+
+/**
+ * Truthful description of a training backend. `supports` names the operations
+ * the port implements; the optional capability fields describe what the
+ * backend can actually train. Omitted fields mean *unknown*, never "none" or
+ * "supported" — callers must fail closed when a field they require is absent.
+ */
 export interface TrainingCapabilityReport {
   readonly providerId: string;
   readonly supports: readonly string[];
   readonly checkpointResume: boolean;
+  /** Model families/architectures accepted, e.g. `llama.cpp-gguf`. */
+  readonly modelFormats?: readonly string[];
+  /** Quantizations the backend can train, e.g. `Q4_0`, `F16`. */
+  readonly quantizations?: readonly string[];
+  /** Adaptation techniques actually implemented. */
+  readonly adapters?: readonly TrainingAdapterKind[];
+  /** Adapter/artifact formats the backend can export, e.g. `gguf`. */
+  readonly outputFormats?: readonly string[];
+  readonly requiresAccelerator?: boolean;
+  /** Hardware classes actually qualified, e.g. `apple-m3`, `cuda-sm86`. */
+  readonly acceleratorClasses?: readonly string[];
+  readonly cancellation?: TrainingCancellationMode;
+  readonly progress?: TrainingProgressMode;
+  readonly checkpoint?: {
+    readonly save: boolean;
+    readonly resume: boolean;
+    readonly evidence: TrainingCheckpointEvidence;
+  };
+  /** Candid limits of the backend; omitted means unknown, not "unlimited". */
+  readonly limitations?: readonly string[];
 }
 
 export interface TrainingRequest {
@@ -203,7 +238,15 @@ export type TrainingStartOutcome =
   | { readonly status: 'rejected'; readonly reason: string };
 
 export interface TrainingObservation {
-  readonly status: 'accepted' | 'running' | 'confirmed' | 'failed' | 'cancelled' | 'unknown';
+  readonly status:
+    | 'accepted'
+    | 'running'
+    | 'cancelling'
+    | 'reconciling'
+    | 'confirmed'
+    | 'failed'
+    | 'cancelled'
+    | 'unknown';
   readonly progress?: number;
   readonly adapterRef?: TrainingArtifactRef;
   readonly error?: string;
@@ -214,7 +257,15 @@ export interface TrainingCancelAcknowledgement {
 }
 
 export interface TrainingProgressEvent {
-  readonly status: 'accepted' | 'running' | 'confirmed' | 'failed' | 'cancelled' | 'unknown';
+  readonly status:
+    | 'accepted'
+    | 'running'
+    | 'cancelling'
+    | 'reconciling'
+    | 'confirmed'
+    | 'failed'
+    | 'cancelled'
+    | 'unknown';
   readonly fraction?: number;
   readonly detail?: string;
 }

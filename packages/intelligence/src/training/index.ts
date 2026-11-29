@@ -16,6 +16,10 @@ export type {
   TrainingRunStatus,
   TrainingRunTerminalV1,
   TrainingCapabilityReport,
+  TrainingAdapterKind,
+  TrainingCancellationMode,
+  TrainingProgressMode,
+  TrainingCheckpointEvidence,
   TrainingRequest,
   PreparedTrainingJob,
   TrainingStartOutcome,
@@ -52,6 +56,9 @@ export {
 } from './canonical.js';
 export type { CanonicalDigest } from './canonical.js';
 
+// Regression fixtures. These are deprecated here (see each symbol) and are
+// available from the dedicated `@totemsdk/intelligence/training/fixtures`
+// subpath. They are not the production training API.
 export {
   createSyntheticExampleSource,
   createFakeTrainer,

@@ -85,6 +85,13 @@ export interface ContentAccessPolicy {
    * ops are denied (fail-closed while offline/stale).
    */
   freshnessMs?: number;
+  /**
+   * Governed mode: fail closed on content provenance that cannot be proven —
+   * non-array search results, hits without workspace metadata, and a missing
+   * `observedAt` when `freshnessMs` is set. Default false (lenient) to preserve
+   * general-purpose behaviour; commercial/governed profiles set true.
+   */
+  failClosed?: boolean;
   /** Injectable clock (defaults to `Date.now`). */
   now?: () => number;
   /** Diagnostic hook invoked on every denial. */
@@ -143,6 +150,10 @@ export function evaluateContentAccess(
   const principal = principalOf(context);
   if (principal === undefined) {
     return deny(policy, principal, op, `content access requires a principal in op.context.principal`);
+  }
+
+  if (policy.failClosed === true && policy.freshnessMs !== undefined && policy.observedAt === undefined) {
+    return deny(policy, principal, op, 'entitlement snapshot has no observedAt — cannot prove freshness (failing closed)');
   }
 
   if (policy.freshnessMs !== undefined && policy.freshnessMs >= 0 && now - observedAt > policy.freshnessMs) {
@@ -247,7 +258,7 @@ export function createContentAccessGatedProvider(
       if (outcome.ok && op.op === 'ragSearch') {
         return {
           ...outcome,
-          data: filterSearchResults(outcome.data, decision.workspaceId),
+          data: filterSearchResults(outcome.data, decision.workspaceId, policy.failClosed === true),
         };
       }
       return outcome;
@@ -280,8 +291,8 @@ export function createContentAccessGatedProvider(
  * is the workspace-scoped request; this guards against a provider that
  * returns cross-workspace records.
  */
-function filterSearchResults<T>(data: T, entitledWorkspaceId: string | undefined): T {
-  if (!Array.isArray(data)) return data;
+function filterSearchResults<T>(data: T, entitledWorkspaceId: string | undefined, failClosed = false): T {
+  if (!Array.isArray(data)) return failClosed ? ([] as unknown as T) : data;
   if (entitledWorkspaceId === undefined) return data;
   const kept = (data as unknown[]).filter((result) => {
     const doc = (result as { doc?: unknown } | null)?.doc;
@@ -295,7 +306,8 @@ function filterSearchResults<T>(data: T, entitledWorkspaceId: string | undefined
       : typeof meta?.workspaceId === 'string'
         ? meta.workspaceId
         : undefined;
-    return claimed === undefined || claimed === entitledWorkspaceId;
+    // Governed mode rejects records whose workspace provenance is missing.
+    return claimed === entitledWorkspaceId || (!failClosed && claimed === undefined);
   });
   return kept as T;
 }
