@@ -165,7 +165,7 @@ The current 0.24 wrappers stay callable until the compatibility adapter lands. C
 
 **V0 — Freeze and vectors (this RFC).** Ratify the backend interface, chunking policy, id allocation, snapshot/ref shape, workspace isolation rule and test vectors. No code.
 
-**V1 — Vector client.** Vendored 0.25 vector types; `@totemsdk/qvac/vector` with injected SDK, handle registry, targeted cancel and `disposeAll`; tests with a fake handle (add/search/remove/write/load/restart).
+**V1 — Vector client.** Vendored 0.25 vector types; `@totemsdk/qvac/vector` with injected SDK, handle registry, targeted cancel and `disposeAll`; tests with a fake handle (add/search/remove/write/load/restart). *Status (2026-11-29): implemented — `@totemsdk/qvac/vector` + `vendor/qvac-vector.ts` + fake-handle tests; the inference snapshot remains on 0.24.2 until V3/V4.*
 
 **V2 — Totem retrieval backend.** `RagIndexBackend` in `@totemsdk/intelligence`; deterministic chunker; `id → docRef` map and snapshot refs in Storage; `embedBatch` ingestion; workspace registry.
 

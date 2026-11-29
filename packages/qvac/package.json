@@ -35,6 +35,16 @@
         "default": "./dist/cjs/training.js"
       }
     },
+    "./vector": {
+      "import": {
+        "types": "./dist/vector.d.ts",
+        "default": "./dist/vector.js"
+      },
+      "require": {
+        "types": "./dist/cjs/vector.d.ts",
+        "default": "./dist/cjs/vector.js"
+      }
+    },
     "./raw": {
       "import": {
         "types": "./dist/raw.d.ts",
