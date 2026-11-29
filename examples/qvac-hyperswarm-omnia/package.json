@@ -1,0 +1,11 @@
+{
+  "name": "@totemsdk/example-qvac-hyperswarm-omnia",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "TTI-009 — combined QVAC + Hyperswarm (p2p-hub) + Omnia settlement reference app",
+  "scripts": {
+    "demo": "node src/app.mjs",
+    "demo:live": "node src/app.mjs --live-hyperswarm"
+  }
+}

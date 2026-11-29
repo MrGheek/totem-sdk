@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "note": "TTI-005 — executable native-platform qualification targets. A target is qualified only when its command runs successfully on this machine AND every declared artifact exists. The runner fails closed unless --best-effort is passed.",
+  "targets": [
+    {
+      "id": "bare",
+      "required": true,
+      "command": "bare",
+      "args": ["--version"],
+      "artifacts": ["scripts/bare-core-smoke.mjs"],
+      "description": "Bare runtime binary able to execute the published ESM smoke test"
+    },
+    {
+      "id": "pear",
+      "required": true,
+      "command": "pear",
+      "args": ["--version"],
+      "artifacts": [
+        "extensions/totem-pear-android-starter/pear.json",
+        "extensions/totem-pear-android-starter/app.js"
+      ],
+      "description": "Pear runtime able to install/run the Android starter bundle"
+    },
+    {
+      "id": "android",
+      "required": false,
+      "command": "adb",
+      "args": ["version"],
+      "requiresDevice": true,
+      "artifacts": ["extensions/totem-pear-android-starter/README.md"],
+      "description": "Android device reachable over adb for on-device qualification"
+    }
+  ]
+}
