@@ -6,6 +6,11 @@
  * control origin, and the Episode commitment.
  */
 
+import { createJournal, MemoryStore } from '@totemsdk/storage';
+import type { Journal, JournalOptions } from '@totemsdk/storage';
+
+import type { ExperienceActivity } from './types.js';
+
 export type {
   ControlOrigin,
   EnvironmentMode,
@@ -33,3 +38,19 @@ export {
   verifyEpisodeEntries,
 } from './episode.js';
 export type { SealEpisodeInput, EpisodeVerification } from './episode.js';
+
+export type { Journal, JournalEntry, JournalOptions } from '@totemsdk/storage';
+export { JOURNAL_RECORD_VERSION } from '@totemsdk/storage';
+
+/**
+ * Convenience for tests/examples: an in-memory Journal over `MemoryStore`.
+ * Production callers MUST supply their own durable adapter.
+ */
+export function createMemoryJournal(
+  options: JournalOptions<ExperienceActivity> = {},
+): Journal<ExperienceActivity> {
+  return createJournal<ExperienceActivity>(new MemoryStore(), {
+    requireAckMode: 'volatile',
+    ...options,
+  });
+}

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0] — 2026-11-29
+
+### Added
+
+- `createMemoryJournal()` convenience — an in-memory `Journal` over `@totemsdk/storage` `MemoryStore` (tests/examples; production callers must supply a durable adapter).
+- Re-export `Journal`, `JournalEntry`, `JournalOptions`, `JOURNAL_RECORD_VERSION` from `@totemsdk/storage`, so consumers have a single import surface.
+
 ## [0.2.0] — 2026-11-29
 
 ### Added
