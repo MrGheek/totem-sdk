@@ -2485,7 +2485,7 @@
     },
     {
       "name": "@totemsdk/experience",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "description": "Experience Spine (Phase 1) — typed activity, control origin, clock domains and independently verifiable Episode commitments over the Storage Journal",
       "domain": "experience",
       "keywords": [

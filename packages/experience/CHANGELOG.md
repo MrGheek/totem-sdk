@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.2.0] — 2026-11-29
+
+### Added
+
+- `ActorDisclosure` (`disclosed` | `pseudonymous` | `none`) on `ExperienceEpisode`; `sealEpisode` derives it from the records or accepts it explicitly. Builders may compose activity **without any Entity linkage** for privacy.
+- `deriveActorDisclosure(entries)`.
+
+### Changed
+
+- `computeEpisodeId` and the Episode id commitment include `actorDisclosure`.
+- Verification rejects `actorDisclosure: 'none'` when a record still carries an `actorRef` (`ACTOR_DISCLOSURE_CONTRADICTION`).
+
 ## [0.1.0] — 2026-11-29
 
 ### Added

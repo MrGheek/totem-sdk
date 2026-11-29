@@ -18,6 +18,12 @@ export type ControlOrigin =
 
 export type EnvironmentMode = 'real' | 'simulated' | 'hybrid' | 'unknown';
 
+/**
+ * How the actor is disclosed in an Episode. Builders may choose `none` to
+ * compose activity without any entity linkage (absence != invalid, RFC-056).
+ */
+export type ActorDisclosure = 'disclosed' | 'pseudonymous' | 'none';
+
 /** RFC-047 §7 — an identifier is not canonical just because it is called `id`. */
 export interface ExperienceRef {
   owner: string;
@@ -106,6 +112,7 @@ export interface ExperienceEpisode {
   intervalDigest: string;
   controlOrigin: ControlOrigin;
   environment: EnvironmentMode;
+  actorDisclosure: ActorDisclosure;
   completeness: EpisodeCompleteness;
   clockDomains: ClockDomain[];
   sealedAt: number;

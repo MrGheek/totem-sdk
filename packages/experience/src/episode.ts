@@ -15,6 +15,7 @@ import { hashCanonicalStrict } from '@totemsdk/core';
 import type { Journal, JournalEntry } from '@totemsdk/storage';
 
 import type {
+  ActorDisclosure,
   ClockDomain,
   ControlOrigin,
   EnvironmentMode,
@@ -55,6 +56,7 @@ export function computeEpisodeId(
   intervalDigest: string,
   controlOrigin: ControlOrigin,
   environment: EnvironmentMode,
+  actorDisclosure: ActorDisclosure,
 ): string {
   return (
     'totem:episode:' +
@@ -64,8 +66,16 @@ export function computeEpisodeId(
       intervalDigest,
       controlOrigin,
       environment,
+      actorDisclosure,
     })
   );
+}
+
+/** Derive disclosure from the records: any actorRef means `disclosed`. */
+export function deriveActorDisclosure(
+  entries: readonly JournalEntry<ExperienceActivity>[],
+): ActorDisclosure {
+  return entries.some((entry) => entry.record.actorRef !== undefined) ? 'disclosed' : 'none';
 }
 
 export interface SealEpisodeInput {
@@ -77,6 +87,8 @@ export interface SealEpisodeInput {
   environment: EnvironmentMode;
   clockDomains: ClockDomain[];
   completeness?: EpisodeCompleteness;
+  /** Defaults from the records; pass `none` to assert no actor linkage. */
+  actorDisclosure?: ActorDisclosure;
   sealedAt?: number;
 }
 
@@ -97,12 +109,14 @@ export async function sealEpisode(
   }
 
   const intervalDigest = computeIntervalDigest(input.journalId, entries);
+  const actorDisclosure = input.actorDisclosure ?? deriveActorDisclosure(entries);
   const episodeId = computeEpisodeId(
     input.sessionId,
     input.journalId,
     intervalDigest,
     input.controlOrigin,
     input.environment,
+    actorDisclosure,
   );
 
   return {
@@ -120,6 +134,7 @@ export async function sealEpisode(
     intervalDigest,
     controlOrigin: input.controlOrigin,
     environment: input.environment,
+    actorDisclosure,
     completeness: input.completeness ?? { complete: true, gaps: [] },
     clockDomains: input.clockDomains,
     sealedAt: input.sealedAt ?? Date.now(),
@@ -152,11 +167,19 @@ export function verifyEpisodeEntries(
     intervalDigest,
     episode.controlOrigin,
     episode.environment,
+    episode.actorDisclosure,
   );
   if (episodeId !== episode.episodeId) reasons.push('EPISODE_ID_MISMATCH');
 
   if (episode.completeness.complete && episode.completeness.gaps.length > 0) {
     reasons.push('COMPLETENESS_CONTRADICTION');
+  }
+
+  if (
+    episode.actorDisclosure === 'none' &&
+    entries.some((entry) => entry.record.actorRef !== undefined)
+  ) {
+    reasons.push('ACTOR_DISCLOSURE_CONTRADICTION');
   }
 
   return { valid: reasons.length === 0, reasons };

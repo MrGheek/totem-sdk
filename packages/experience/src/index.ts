@@ -9,6 +9,7 @@
 export type {
   ControlOrigin,
   EnvironmentMode,
+  ActorDisclosure,
   ExperienceRef,
   ExperienceScopedId,
   ClockDomain,
@@ -26,6 +27,7 @@ export {
   computeActivityDigest,
   computeIntervalDigest,
   computeEpisodeId,
+  deriveActorDisclosure,
   sealEpisode,
   verifyEpisode,
   verifyEpisodeEntries,

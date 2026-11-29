@@ -121,6 +121,58 @@ describe('Experience Episode', () => {
     expect(result.reasons).toContain('INTERVAL_DIGEST_MISMATCH');
   });
 
+  it('composes without an actor (actorDisclosure none)', async () => {
+    const journal = makeJournal('exp.anon');
+    await journal.append({
+      kind: 'observation',
+      clock: { clockDomainId: 'clock.wall', at: NOW },
+      controlOrigin: 'autonomous',
+      environment: 'real',
+    });
+
+    const episode = await sealEpisode(journal, {
+      journalId: 'exp.anon',
+      sessionId: 'session-1',
+      fromSeq: 1,
+      toSeq: 1,
+      controlOrigin: 'autonomous',
+      environment: 'real',
+      clockDomains: [CLOCK],
+      actorDisclosure: 'none',
+      sealedAt: NOW + 1,
+    });
+
+    expect(episode.actorDisclosure).toBe('none');
+    expect((await verifyEpisode(journal, 'exp.anon', episode)).valid).toBe(true);
+  });
+
+  it('rejects an actorRef when actorDisclosure is none', async () => {
+    const journal = makeJournal('exp.anon2');
+    await journal.append({
+      kind: 'observation',
+      clock: { clockDomainId: 'clock.wall', at: NOW },
+      controlOrigin: 'autonomous',
+      environment: 'real',
+      actorRef: { owner: 'totem', namespace: 'entity', id: 'entity-1' },
+    });
+
+    const episode = await sealEpisode(journal, {
+      journalId: 'exp.anon2',
+      sessionId: 'session-1',
+      fromSeq: 1,
+      toSeq: 1,
+      controlOrigin: 'autonomous',
+      environment: 'real',
+      clockDomains: [CLOCK],
+      actorDisclosure: 'none',
+      sealedAt: NOW + 1,
+    });
+
+    const result = await verifyEpisode(journal, 'exp.anon2', episode);
+    expect(result.valid).toBe(false);
+    expect(result.reasons).toContain('ACTOR_DISCLOSURE_CONTRADICTION');
+  });
+
   it('keeps an incomplete interval explicitly incomplete', async () => {
     const journal = makeJournal('exp.gap');
     await journal.append(activity('observation', NOW));

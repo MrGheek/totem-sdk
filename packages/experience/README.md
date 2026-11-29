@@ -48,6 +48,16 @@ const result = await verifyEpisode(journal, 'session-1', episode);
 // { valid: true, reasons: [] }
 ```
 
+## Privacy: actor disclosure
+
+An Episode need not reference an Entity. `sealEpisode` takes an optional `actorDisclosure`:
+
+- `disclosed` — activity records carry an `actorRef` (an EntityRef-shaped value).
+- `pseudonymous` — records carry an opaque per-context pseudonym, not an entity id.
+- `none` — no actor linkage at all; the Episode composes activity without Entity.
+
+If omitted, it is derived from the records (any `actorRef` ⇒ `disclosed`). The mode is bound into the Episode id, and verification rejects `none` when a record still carries an `actorRef`. Absence of an actor is `none`/unknown, never invalid (RFC-056 §2.1).
+
 ## Phase-1 caveat
 
 The Episode commitment is defined over the **as-stored** journal representation. The Journal may forward-migrate an entry on read; a verifier must use a journal configured to preserve the committed form (or a future raw-entry read). This is recorded for the conformance track.
