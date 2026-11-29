@@ -94,9 +94,11 @@ vectors. Documents, workspace records, the id→document map and snapshot refs
 are Totem-owned. Digests are injected, so the package keeps zero runtime
 dependencies.
 
-The QVAC 0.25 adapter (`@totemsdk/qvac/vector`) is one implementation of
-`RagVectorPort`; the legacy `@totemsdk/qvac/rag` 0.24 surface is a compatibility
-adapter until RFC-088 V5.
+The QVAC 0.25 adapters are `@totemsdk/qvac/retrieval` (`RagEmbeddingPort` /
+`RagVectorPort` over `@totemsdk/qvac/vector`). A durable SQLite
+`RagDocumentStore` lives in `@totemsdk/storage/rag`, on the SDK's storage
+engine; `createMemoryRagDocumentStore` here is the test reference. The legacy
+`@totemsdk/qvac/rag` surface was removed with the 0.25 pin.
 
 ## License
 

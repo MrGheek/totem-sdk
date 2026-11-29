@@ -155,7 +155,7 @@
         "@totemsdk/intelligence": "^0.3.0",
         "@totemsdk/proof": "^1.0.4",
         "@totemsdk/replication": "^0.2.0",
-        "@totemsdk/storage": "^0.3.0"
+        "@totemsdk/storage": "^0.4.0"
       },
       "exports": {
         ".": "dist/index.{js,d.ts}",
@@ -361,7 +361,7 @@
         "@totemsdk/intelligence": "^0.3.0",
         "@totemsdk/manifest": "^2.2.0",
         "@totemsdk/replication": "^0.2.0",
-        "@totemsdk/storage": "^0.3.0",
+        "@totemsdk/storage": "^0.4.0",
         "@totemsdk/txpow": "^2.0.0"
       },
       "exports": {
@@ -397,7 +397,7 @@
         "@totemsdk/proof": "^1.0.4",
         "@totemsdk/pubsub-transport": "^0.2.1",
         "@totemsdk/root-identity": "^1.0.12",
-        "@totemsdk/storage": "^0.3.0",
+        "@totemsdk/storage": "^0.4.0",
         "@totemsdk/stream-transport": "^0.2.2"
       },
       "exports": {
@@ -583,7 +583,7 @@
       ],
       "dependencies": {
         "@totemsdk/edge": "^1.7.0",
-        "@totemsdk/storage": "^0.3.0"
+        "@totemsdk/storage": "^0.4.0"
       },
       "exports": {
         ".": "dist/index.{js,d.ts}"
@@ -697,7 +697,7 @@
         "@totemsdk/manifest": "^2.2.0",
         "@totemsdk/proof": "^1.0.4",
         "@totemsdk/pubsub-transport": "^0.2.1",
-        "@totemsdk/storage": "^0.3.0"
+        "@totemsdk/storage": "^0.4.0"
       },
       "exports": {
         ".": "dist/index.{js,d.ts}"
@@ -910,7 +910,7 @@
         "@totemsdk/identity": "^1.1.1",
         "@totemsdk/manifest": "^2.2.0",
         "@totemsdk/proof": "^1.0.4",
-        "@totemsdk/storage": "^0.3.0",
+        "@totemsdk/storage": "^0.4.0",
         "@totemsdk/wots-lease": "^1.1.0"
       },
       "exports": {
@@ -1080,7 +1080,7 @@
         "@totemsdk/chain-provider": "^0.6.0",
         "@totemsdk/core": "^1.8.0",
         "@totemsdk/omnia": "^3.0.0-rc.1",
-        "@totemsdk/storage": "^0.3.0",
+        "@totemsdk/storage": "^0.4.0",
         "@totemsdk/tx-builder": "^0.4.0",
         "@totemsdk/txpow": "^2.0.0",
         "@totemsdk/wots-lease": "^1.1.0"
@@ -1113,7 +1113,7 @@
       "dependencies": {
         "@totemsdk/core": "^1.8.0",
         "@totemsdk/omnia": "^3.0.0-rc.1",
-        "@totemsdk/storage": "^0.3.0"
+        "@totemsdk/storage": "^0.4.0"
       },
       "exports": {
         ".": "dist/index.{js,d.ts}"
@@ -1137,7 +1137,7 @@
       "dependencies": {
         "@totemsdk/core": "^1.8.0",
         "@totemsdk/omnia": "^3.0.0-rc.1",
-        "@totemsdk/storage": "^0.3.0",
+        "@totemsdk/storage": "^0.4.0",
         "@totemsdk/tx-builder": "^0.4.0",
         "@totemsdk/txpow": "^2.0.0",
         "@totemsdk/wots-lease": "^1.1.0"
@@ -1167,7 +1167,7 @@
         "@totemsdk/chain-provider": "^0.6.0",
         "@totemsdk/claim": "^0.1.0",
         "@totemsdk/core": "^1.8.0",
-        "@totemsdk/storage": "^0.3.0",
+        "@totemsdk/storage": "^0.4.0",
         "@totemsdk/tx-builder": "^0.4.0",
         "@totemsdk/txpow": "^2.0.0",
         "@totemsdk/wots-lease": "^1.1.0"
@@ -1230,7 +1230,7 @@
         "@totemsdk/manifest": "^2.2.0",
         "@totemsdk/replication": "^0.2.0",
         "@totemsdk/replication-holepunch": "^0.2.0",
-        "@totemsdk/storage": "^0.3.0",
+        "@totemsdk/storage": "^0.4.0",
         "@totemsdk/stream-transport": "^0.2.2"
       },
       "exports": {
@@ -1321,7 +1321,7 @@
         "@totemsdk/identity": "^1.1.1",
         "@totemsdk/manifest": "^2.2.0",
         "@totemsdk/proof": "^1.0.4",
-        "@totemsdk/storage": "^0.3.0"
+        "@totemsdk/storage": "^0.4.0"
       },
       "exports": {
         ".": "dist/index.{js,d.ts}"
@@ -1348,7 +1348,7 @@
         "@totemsdk/identity": "^1.1.1",
         "@totemsdk/manifest": "^2.2.0",
         "@totemsdk/proof": "^1.0.4",
-        "@totemsdk/storage": "^0.3.0"
+        "@totemsdk/storage": "^0.4.0"
       },
       "exports": {
         ".": "dist/index.{js,d.ts}"
@@ -1525,7 +1525,7 @@
         "@totemsdk/core": "^1.8.0",
         "@totemsdk/manifest": "^2.2.0",
         "@totemsdk/root-identity": "^1.0.12",
-        "@totemsdk/storage": "^0.3.0",
+        "@totemsdk/storage": "^0.4.0",
         "@totemsdk/wots-lease": "^1.1.0"
       },
       "exports": {
@@ -1552,7 +1552,7 @@
         "node-fetch": "^2.6.9",
         "ws": "^8.21.1",
         "@totemsdk/core": "^1.8.0",
-        "@totemsdk/storage": "^0.3.0",
+        "@totemsdk/storage": "^0.4.0",
         "@totemsdk/txpow": "^2.0.0"
       },
       "exports": {
@@ -1579,7 +1579,7 @@
       "dependencies": {
         "@totemsdk/chain-provider": "^0.6.0",
         "@totemsdk/core": "^1.8.0",
-        "@totemsdk/storage": "^0.3.0",
+        "@totemsdk/storage": "^0.4.0",
         "@totemsdk/tx-builder": "^0.4.0",
         "@totemsdk/txpow": "^2.0.0",
         "@totemsdk/wots-lease": "^1.1.0"
@@ -1717,7 +1717,7 @@
         "@totemsdk/core": "^1.8.0",
         "@totemsdk/lookup-protocol": "^0.3.0",
         "@totemsdk/replication": "^0.2.0",
-        "@totemsdk/storage": "^0.3.0",
+        "@totemsdk/storage": "^0.4.0",
         "@totemsdk/txpow": "^2.0.0"
       },
       "exports": {
@@ -1774,7 +1774,7 @@
         "@totemsdk/edge": "^1.7.0",
         "@totemsdk/proof": "^1.0.4",
         "@totemsdk/replication": "^0.2.0",
-        "@totemsdk/storage": "^0.3.0"
+        "@totemsdk/storage": "^0.4.0"
       },
       "exports": {
         ".": "dist/index.{js,d.ts}"
@@ -1861,7 +1861,7 @@
         "@totemsdk/omnia-router": "^0.7.0",
         "@totemsdk/omnia-splice": "^0.5.0",
         "@totemsdk/p2p-hub": "^0.1.1",
-        "@totemsdk/storage": "^0.3.0",
+        "@totemsdk/storage": "^0.4.0",
         "@totemsdk/tx-builder": "^0.4.0",
         "@totemsdk/vtxo": "^0.12.0",
         "@totemsdk/wots-lease": "^1.1.0"
@@ -2049,7 +2049,7 @@
         "@totemsdk/omnia-factory": "^0.11.0",
         "@totemsdk/omnia-router": "^0.7.0",
         "@totemsdk/omnia-splice": "^0.5.0",
-        "@totemsdk/storage": "^0.3.0",
+        "@totemsdk/storage": "^0.4.0",
         "@totemsdk/tx-builder": "^0.4.0",
         "@totemsdk/vtxo": "^0.12.0",
         "@totemsdk/wots-lease": "^1.1.0"
@@ -2263,7 +2263,7 @@
         "@totemsdk/core": "^1.8.0",
         "@totemsdk/intelligence": "^0.3.0",
         "@totemsdk/replication-holepunch": "^0.2.0",
-        "@totemsdk/storage": "^0.3.0"
+        "@totemsdk/storage": "^0.4.0"
       },
       "exports": {
         ".": "dist/index.{js,d.ts}",
@@ -2333,7 +2333,7 @@
     },
     {
       "name": "@totemsdk/storage",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "description": "Provider-neutral storage contracts and adapters — StorageError taxonomy, versioned codec, namespaces, transactions + CAS, artifact-boundary types with a pluggable ArtifactStoreBackend port",
       "domain": "storage",
       "keywords": [
@@ -2351,7 +2351,8 @@
         "provider-neutral"
       ],
       "dependencies": {
-        "@totemsdk/core": "^1.8.0"
+        "@totemsdk/core": "^1.8.0",
+        "@totemsdk/intelligence": "^0.3.0"
       },
       "exports": {
         ".": "dist/index.{js,d.ts}",
@@ -2369,6 +2370,16 @@
           "types": "./dist/persistence.d.ts",
           "require": "./dist/persistence.js",
           "import": "./dist/persistence.js"
+        },
+        "./rag": {
+          "import": {
+            "types": "./dist/rag/index.d.ts",
+            "default": "./dist/rag/index.js"
+          },
+          "require": {
+            "types": "./dist/cjs/rag/index.d.ts",
+            "default": "./dist/cjs/rag/index.js"
+          }
         },
         "./snapshot": "dist/snapshot.{js,d.ts}",
         "./sqlite": "dist/adapters/sqlite-store.{js,d.ts}",
@@ -2450,7 +2461,7 @@
       ],
       "dependencies": {
         "@totemsdk/core": "^1.8.0",
-        "@totemsdk/storage": "^0.3.0"
+        "@totemsdk/storage": "^0.4.0"
       },
       "exports": {
         ".": "dist/index.{js,d.ts}"
@@ -2479,7 +2490,7 @@
         "corestore": "^7.11.0",
         "@totemsdk/core": "^1.8.0",
         "@totemsdk/replication": "^0.2.0",
-        "@totemsdk/storage": "^0.3.0"
+        "@totemsdk/storage": "^0.4.0"
       },
       "exports": {
         ".": "dist/index.{js,d.ts}",
@@ -2518,7 +2529,7 @@
       ],
       "dependencies": {
         "@totemsdk/core": "^1.8.0",
-        "@totemsdk/storage": "^0.3.0"
+        "@totemsdk/storage": "^0.4.0"
       },
       "exports": {
         ".": "dist/index.{js,d.ts}"

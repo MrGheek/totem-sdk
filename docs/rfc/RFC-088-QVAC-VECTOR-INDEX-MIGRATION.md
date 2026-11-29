@@ -168,7 +168,7 @@ The SDK is prerelease: the old subpath is deleted in the same change as the new 
 
 **V2 — Totem retrieval backend.** `RagIndexBackend` in `@totemsdk/intelligence`; deterministic chunker; `id → docRef` map and snapshot refs in Storage; `embedBatch` ingestion; workspace registry. *Status (2026-11-29): implemented — `@totemsdk/intelligence/rag` with the `totem:chunking:v1` chunker, an in-memory `RagDocumentStore` reference and fake-vector tests; the QVAC 0.25 adapter wiring and SQLite store land with V3.*
 
-**V3 — Wire and delete.** Add the QVAC 0.25 ports (`embed`/`embedBatch` → `RagEmbeddingPort`; `@totemsdk/qvac/vector` → `RagVectorPort`) and a durable `RagDocumentStore`. Delete `@totemsdk/qvac/rag` and the `domains/rag.ts` wrappers outright; keep `filterSearchResults` / `failClosed` on the new backend path. *Status (2026-11-29): in progress.*
+**V3 — Wire and delete.** Add the QVAC 0.25 ports (`embed`/`embedBatch` → `RagEmbeddingPort`; `@totemsdk/qvac/vector` → `RagVectorPort`) and a durable `RagDocumentStore`. Delete `@totemsdk/qvac/rag` and the `domains/rag.ts` wrappers outright; keep `filterSearchResults` / `failClosed` on the new backend path. *Status (2026-11-29): implemented — `@totemsdk/qvac/retrieval`, the `0.25.0` pin, and `@totemsdk/storage/rag`'s SQLite `RagDocumentStore`.*
 
 **V4 — Pin move.** `QVAC_API_SNAPSHOT` → `0.25.0` (track `0.25`), remove the nine `rag*` ops from the audit, `--strict-drift` clean. Publish the minor releases.
 

@@ -1,6 +1,6 @@
 {
   "name": "@totemsdk/storage",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Provider-neutral storage contracts and adapters \u2014 StorageError taxonomy, versioned codec, namespaces, transactions + CAS, artifact-boundary types with a pluggable ArtifactStoreBackend port",
   "main": "dist/cjs/index.js",
   "types": "dist/cjs/index.d.ts",
@@ -53,6 +53,9 @@
       ],
       "types": [
         "./dist/cjs/types.d.ts"
+      ],
+      "rag": [
+        "./dist/cjs/rag/index.d.ts"
       ]
     }
   },
@@ -226,6 +229,16 @@
         "types": "./dist/cjs/types.d.ts",
         "default": "./dist/cjs/types.js"
       }
+    },
+    "./rag": {
+      "import": {
+        "types": "./dist/rag/index.d.ts",
+        "default": "./dist/rag/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/rag/index.d.ts",
+        "default": "./dist/cjs/rag/index.js"
+      }
     }
   },
   "scripts": {
@@ -243,6 +256,7 @@
   ],
   "dependencies": {
     "@totemsdk/core": "workspace:^",
+    "@totemsdk/intelligence": "workspace:^",
     "better-sqlite3": "^12.2.0"
   },
   "devDependencies": {

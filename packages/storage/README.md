@@ -43,6 +43,7 @@ nothing about QVAC, RAG workspaces, or inference.
 | `/memory` | `MemoryStore` |
 | `/artifacts` | `ArtifactStore`, artifact types |
 | `/artifacts/local-fs-backend` | `LocalFileBackend` |
+| `/rag` | `createSqliteRagDocumentStore` — durable `RagDocumentStore` for `@totemsdk/intelligence/rag`; documents, workspaces, id→vector map, atomic vector-id allocation |
 | `/codec` | `codec`, `CODEC_MAGIC`, `CODEC_VERSION` |
 | `/conformance` | `runCoreConformance`, `runBackendConformance` |
 | `/errors`, `/namespace`, `/transaction`, `/types` | scoped re-exports |

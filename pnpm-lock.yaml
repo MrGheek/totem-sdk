@@ -2287,6 +2287,9 @@ importers:
       '@totemsdk/core':
         specifier: workspace:^
         version: link:../core
+      '@totemsdk/intelligence':
+        specifier: workspace:^
+        version: link:../intelligence
       better-sqlite3:
         specifier: ^12.2.0
         version: 12.11.1
