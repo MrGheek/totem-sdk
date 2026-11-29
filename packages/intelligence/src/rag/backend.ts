@@ -1,5 +1,5 @@
 /**
- * RFC-088 V2 — provider-neutral retrieval backend.
+ * RFC-089 V2 — provider-neutral retrieval backend.
  *
  * Documents are Totem records; vectors live in the 0.25 vector index. Every
  * call is scoped to one (workspace, embedding model). The backend never

@@ -4,7 +4,7 @@
  * `@qvac/inference@0.25.0` `dist/schemas/vector-index.d.ts`.
  *
  * This is the *next* upstream line: the adapter's inference snapshot is still
- * pinned to 0.24.2, where the `rag*` ops exist. RFC-088 moves retrieval here.
+ * pinned to 0.24.2, where the `rag*` ops exist. RFC-089 moves retrieval here.
  * Keep this file separate so the 0.24 audit does not depend on 0.25 symbols.
  */
 

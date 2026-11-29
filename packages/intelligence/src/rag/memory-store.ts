@@ -1,5 +1,5 @@
 /**
- * RFC-088 V2 — in-memory `RagDocumentStore`.
+ * RFC-089 V2 — in-memory `RagDocumentStore`.
  *
  * Reference implementation for tests and the offline demo. A production store
  * (SQLite/Storage) must make `allocateVectorIds` + document/ref writes atomic;

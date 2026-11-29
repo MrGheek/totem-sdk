@@ -1,7 +1,7 @@
 /**
  * @module @totemsdk/storage/rag
  *
- * RFC-088 V3 — durable `RagDocumentStore` on the SDK's SQLite engine.
+ * RFC-089 V3 — durable `RagDocumentStore` on the SDK's SQLite engine.
  *
  * The retrieval backend in `@totemsdk/intelligence/rag` owns the contract; this
  * adapter owns the relational schema. It uses `SqliteStore.transactionalSync`

@@ -1,13 +1,13 @@
 /**
  * @module @totemsdk/qvac/vector
  *
- * RFC-088 V1 — host-only vector-index client for `@qvac/sdk@0.25.x`.
+ * RFC-089 V1 — host-only vector-index client for `@qvac/sdk@0.25.x`.
  *
  * 0.25 replaces the `rag*` functions with live `VectorIndex` handles. A handle
  * outlives one `invoke()`, so this module owns a registry keyed by `indexId`
  * and exposes validated add/search/remove/write/dispose wrappers. It is a
  * storage engine, not the retrieval domain: documents, workspace metadata and
- * rights stay in Totem (see RFC-088 §4).
+ * rights stay in Totem (see RFC-089 §4).
  *
  * The SDK is injected structurally, like the inference and training adapters.
  */

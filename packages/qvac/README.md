@@ -174,7 +174,7 @@ const training = createQvacTrainingPort({
 `false` until verified on a real worker. Training is **not** agent-reachable
 through this module — it is a host-only adapter used by `@totemsdk/act-training`.
 
-## Vector index (RFC-088 V1)
+## Vector index (RFC-089 V1)
 
 `@totemsdk/qvac/vector` wraps the 0.25 `createVectorIndex` / `loadVectorIndex`
 handle API behind a host-only registry. It validates u64 ids, batch
@@ -194,7 +194,7 @@ await vectors.write(index.indexId, { path: 'indexes/ws-1.qvi' });
 This is a **storage engine**, not a retrieval domain: documents, workspace
 metadata and rights stay in Totem. The `rag*` migration, workspace isolation
 and snapshot recovery are specified in
-[RFC-088](../../docs/rfc/RFC-088-QVAC-VECTOR-INDEX-MIGRATION.md).
+[RFC-089](../../docs/rfc/RFC-089-QVAC-VECTOR-INDEX-MIGRATION.md).
 
 ## Subpaths
 
@@ -202,7 +202,7 @@ and snapshot recovery are specified in
 |---------|---------|
 | `.` | `createQvacIntelligenceProvider` + provider types + domain adapters |
 | `/training` | `createQvacTrainingPort` — RFC-077 concrete `TrainingPort` (owns the long-running `FinetuneHandle`) |
-| `/vector` | `createQvacVectorClient` — RFC-088 0.25 vector-index handle registry + validation |
+| `/vector` | `createQvacVectorClient` — RFC-089 0.25 vector-index handle registry + validation |
 | `/retrieval` | `createQvacRagEmbeddingPort` / `createQvacRagVectorPort` — 0.25 ports for `@totemsdk/intelligence/rag` |
 | `/edge` | `createQvacEdgeIntelligencePort` (port shape) |
 | `/raw` | raw QVAC SDK surface — `createQvacRawClient` pass-through + types |
@@ -212,7 +212,7 @@ and snapshot recovery are specified in
 > Documents, chunking, workspaces and snapshots live in
 > [`@totemsdk/intelligence/rag`](../intelligence/README.md); this package
 > provides only the embedding/vector ports in `/retrieval`. See
-> [RFC-088](../../docs/rfc/RFC-088-QVAC-VECTOR-INDEX-MIGRATION.md).
+> [RFC-089](../../docs/rfc/RFC-089-QVAC-VECTOR-INDEX-MIGRATION.md).
 
 ## License
 

@@ -1,5 +1,5 @@
 /**
- * RFC-088 V1 — QVAC 0.25 vector-index client.
+ * RFC-089 V1 — QVAC 0.25 vector-index client.
  *
  * Proves the host-only registry/validation layer: ids and dimensions are
  * checked before the SDK sees them, handles are tracked and disposed, and a

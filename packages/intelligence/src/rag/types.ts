@@ -1,5 +1,5 @@
 /**
- * RFC-088 V2 — provider-neutral retrieval contracts.
+ * RFC-089 V2 — provider-neutral retrieval contracts.
  *
  * The QVAC 0.25 vector index is a storage engine: it holds vectors keyed by
  * u64 ids and nothing else. This module defines the retrieval layer Totem

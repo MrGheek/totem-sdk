@@ -53,7 +53,7 @@ export type {
 // Per-domain typed convenience adapters (also published as /<domain> subpaths).
 export * from './domains/llm.js';
 export * from './domains/embed.js';
-// Retrieval is no longer a QVAC domain (RFC-088): use
+// Retrieval is no longer a QVAC domain (RFC-089): use
 // @totemsdk/intelligence/rag with the vector/embedding ports.
 export * from './domains/asr.js';
 export * from './domains/translate.js';

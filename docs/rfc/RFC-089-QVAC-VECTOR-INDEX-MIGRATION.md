@@ -1,6 +1,6 @@
-# RFC-088 — QVAC 0.25 Vector-Index Migration (RAG Surface Removal)
+# RFC-089 — QVAC 0.25 Vector-Index Migration (RAG Surface Removal)
 
-**Status:** Draft — migration plan only; not implemented. `@totemsdk/qvac` stays pinned to the 0.24.x line until this lands.
+**Status:** Implemented (V1–V4) — `@qvac/sdk@0.25.0` pin, retrieval moved to `@totemsdk/intelligence/rag`, legacy `@totemsdk/qvac/rag` removed in the prerelease breaking change.
 **Created:** 2026-11-29
 **Scope:** `@totemsdk/qvac`, `@totemsdk/intelligence` (RAG contracts + content-access gate), `@totemsdk/storage`, `@totemsdk/agent-policy` (workspace entitlements)
 **Related:** RFC-006 (landed QVAC inference integration), RFC-007 (Storage), RFC-077 (adaptive intelligence lifecycle: training/release). This RFC is about the **retrieval** surface, not training.

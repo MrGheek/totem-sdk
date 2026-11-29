@@ -1,7 +1,7 @@
 /**
  * @module @totemsdk/qvac/retrieval
  *
- * RFC-088 V3 — QVAC 0.25 ports for `@totemsdk/intelligence/rag`.
+ * RFC-089 V3 — QVAC 0.25 ports for `@totemsdk/intelligence/rag`.
  *
  * Two adapters, no RAG domain:
  *  - embedding: `embed` / `embedBatch` → `RagEmbeddingPort`

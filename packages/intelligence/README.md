@@ -83,7 +83,7 @@ Slice 0 also ships deterministic fakes (`createFakeTrainer`,
 These are test harnesses, not production training or certification. Real QVAC
 training remains gated on its own evidence.
 
-## Retrieval contracts (RFC-088)
+## Retrieval contracts (RFC-089)
 
 `@totemsdk/intelligence/rag` is the provider-neutral retrieval layer that
 replaces QVAC's removed `rag*` helpers. It defines `RagIndexBackend`,

@@ -1,5 +1,5 @@
 /**
- * RFC-088 V2 — deterministic chunking (`totem:chunking:v1`).
+ * RFC-089 V2 — deterministic chunking (`totem:chunking:v1`).
  *
  * The upstream `ragChunk` helper was removed in QVAC 0.25, so chunk boundaries
  * are now a Totem-normative choice. This policy is deliberately simple and

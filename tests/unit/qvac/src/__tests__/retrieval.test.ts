@@ -1,5 +1,5 @@
 /**
- * RFC-088 V3 — QVAC 0.25 ports for the Totem retrieval backend.
+ * RFC-089 V3 — QVAC 0.25 ports for the Totem retrieval backend.
  *
  * Proves the wiring: embed/embedBatch → RagEmbeddingPort and the host-only
  * vector client → RagVectorPort, then a real ingest/search through

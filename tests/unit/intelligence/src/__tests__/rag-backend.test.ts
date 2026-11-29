@@ -1,5 +1,5 @@
 /**
- * RFC-088 V2 — provider-neutral retrieval backend.
+ * RFC-089 V2 — provider-neutral retrieval backend.
  *
  * Proves the Totem-owned layer over the surviving 0.25 primitives:
  * deterministic chunking, workspace isolation, document hydration, deletion,
@@ -148,7 +148,7 @@ function makeBackend(
   return { backend, vectors, store };
 }
 
-describe('RFC-088 chunking (totem:chunking:v1)', () => {
+describe('RFC-089 chunking (totem:chunking:v1)', () => {
   it('is deterministic and splits on sentence/paragraph boundaries', () => {
     const text =
       'First sentence. Second sentence! Third question?\n\nA new paragraph has more text.';
@@ -166,7 +166,7 @@ describe('RFC-088 chunking (totem:chunking:v1)', () => {
   });
 });
 
-describe('RFC-088 V2 — retrieval backend', () => {
+describe('RFC-089 V2 — retrieval backend', () => {
   it('ingests chunks, searches the workspace, and hydrates documents', async () => {
     const { backend } = makeBackend();
     const ingested = await backend.ingest({

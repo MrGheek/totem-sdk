@@ -1,5 +1,5 @@
 /**
- * RFC-088 V3 — durable retrieval store on the SDK's SQLite engine.
+ * RFC-089 V3 — durable retrieval store on the SDK's SQLite engine.
  *
  * The schema is relational, so vector-id allocation and the document/ref
  * writes can commit together. These tests exercise the `RagDocumentStore`

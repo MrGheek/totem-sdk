@@ -1,5 +1,5 @@
 /**
- * @totemsdk/intelligence/rag — RFC-088 V2 retrieval contracts and backend.
+ * @totemsdk/intelligence/rag — RFC-089 V2 retrieval contracts and backend.
  *
  * Provider-neutral: documents and workspace isolation are Totem-owned; the
  * vector index is a pluggable storage engine over the surviving 0.25
