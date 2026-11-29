@@ -111,7 +111,7 @@ Total: **78** publishable packages + **6** excluded entries = **84** workspace e
 | `@totemsdk/intelligence` | 0.3.0 | beta | outside | `packages/intelligence` |
 | `@totemsdk/qvac` | 0.3.0 | beta | outside | `packages/qvac` |
 | `@totemsdk/entity` | 0.2.0 | alpha | outside | `packages/entity` |
-| `@totemsdk/experience` | 0.2.0 | alpha | outside | `packages/experience` |
+| `@totemsdk/experience` | 0.3.0 | alpha | outside | `packages/experience` |
 | `@totemsdk/replication` | 0.2.0 | alpha | outside | `packages/replication` |
 | `@totemsdk/replication-holepunch` | 0.2.0 | alpha | outside | `packages/replication-holepunch` |
 | `@totem/sdk-tests` | 1.0.0 | excluded | excluded | `packages/sdk-tests` |
