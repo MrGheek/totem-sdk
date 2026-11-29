@@ -7855,6 +7855,11 @@
           "kind": "type",
           "signature": "export type EnvironmentMode = 'real' | 'simulated' | 'hybrid' | 'unknown'"
         },
+        "ActorDisclosure": {
+          "kind": "type",
+          "signature": "export type ActorDisclosure = 'disclosed' | 'pseudonymous' | 'none'",
+          "doc": "How the actor is disclosed in an Episode. Builders may choose `none` to\ncompose activity without any entity linkage (absence != invalid, RFC-056)."
+        },
         "ExperienceRef": {
           "kind": "interface",
           "signature": "export interface ExperienceRef",
@@ -7918,7 +7923,12 @@
         },
         "computeEpisodeId": {
           "kind": "function",
-          "signature": "computeEpisodeId(sessionId: string, journalId: string, intervalDigest: string, controlOrigin: ControlOrigin, environment: EnvironmentMode): string"
+          "signature": "computeEpisodeId(sessionId: string, journalId: string, intervalDigest: string, controlOrigin: ControlOrigin, environment: EnvironmentMode, actorDisclosure: ActorDisclosure): string"
+        },
+        "deriveActorDisclosure": {
+          "kind": "function",
+          "signature": "deriveActorDisclosure(entries: readonly JournalEntry<ExperienceActivity>[]): ActorDisclosure",
+          "doc": "Derive disclosure from the records: any actorRef means `disclosed`."
         },
         "sealEpisode": {
           "kind": "function",
