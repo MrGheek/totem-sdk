@@ -15212,7 +15212,7 @@
         "createWebSocketHubServer": {
           "kind": "function",
           "signature": "createWebSocketHubServer(options: WebSocketHubServerOptions): Promise<WebSocketHubServer>",
-          "doc": "Create a loopback WebSocket server in front of a hub. Defaults to 127.0.0.1;\nnon-loopback binds are the caller's explicit responsibility."
+          "doc": "Create a loopback WebSocket server in front of a hub.\n\nSecure by default: a non-loopback bind without a bearer token is refused.\nDefaults to 127.0.0.1; exposing the bridge beyond the machine is an explicit\nchoice that requires `token` (and, for browsers, `allowedOrigins`)."
         },
         "HubNetworkConnection": {
           "kind": "interface",
@@ -16450,7 +16450,7 @@
         "QVAC_OP_SHAPES": {
           "kind": "const",
           "signature": "QVAC_OP_SHAPES: Readonly<Record<string, QvacOpShape>> = { vlaPreprocessImage: { kind: 'positional', argKeys: ['pixels', 'width', 'height', 'options'] }, vlaPadState: { kind: 'positional', argKeys: ['s",
-          "doc": "Op-shape table for the 54-op"
+          "doc": "Op-shape table for the 54-op curated QVAC catalog (0.24.x line). Every op not listed\nhere defaults to `record` — positional/callback are the only deviations."
         },
         "qvacOpShape": {
           "kind": "function",
@@ -16469,7 +16469,7 @@
         "QvacOpShape": {
           "kind": "type",
           "signature": "export type QvacOpShape = | { readonly kind: 'record' } | { readonly kind: 'positional'",
-          "doc": "How a QVAC operation must be invoked on the SDK surface, because the\nupstream `@qvac/sdk@0.19.0` surface is not uniformly record-param:\n\n - `record`      — the default: `sdk[op](params, opts?)`.\n - `positional`  — exotic helpers that take positional args:\n                   `sdk[op](...argKeys.map(k => params[k]), opts?)`.\n                   e.g. `vlaPreprocessImage(pixels, width, height, options?)`\n                   and `vlaPadState(state, targetDim?)`.\n - `callback`    — event-subscription helpers that take a handler function\n                   and return a teardown:\n                   `sdk[op](params[paramKey])` → data becomes\n                   `{ unsubscribe }`. e.g. `subscribeServerLogs(handler)`.\n\nThe mapped op-shape catalog lives in {@link QVAC_OP_SHAPES} and is mirrored\nby the per-op `shape` field in `api-snapshot.ts`."
+          "doc": "How a QVAC operation must be invoked on the SDK surface, because the\nupstream `@qvac/sdk@0.24.2` surface is not uniformly record-param:\n\n - `record`      — the default: `sdk[op](params, opts?)`.\n - `positional`  — exotic helpers that take positional args:\n                   `sdk[op](...argKeys.map(k => params[k]), opts?)`.\n                   e.g. `vlaPreprocessImage(pixels, width, height, options?)`\n                   and `vlaPadState(state, targetDim?)`.\n - `callback`    — event-subscription helpers that take a handler function\n                   and return a teardown:\n                   `sdk[op](params[paramKey])` → data becomes\n                   `{ unsubscribe }`. e.g. `subscribeServerLogs(handler)`.\n\nThe mapped op-shape catalog lives in {@link QVAC_OP_SHAPES} and is mirrored\nby the per-op `shape` field in `api-snapshot.ts`."
         },
         "QvacProviderOptions": {
           "kind": "interface",
@@ -16488,12 +16488,12 @@
         },
         "QVAC_PROVIDER_VERIFIED_CLAIMS": {
           "kind": "const",
-          "signature": "QVAC_PROVIDER_VERIFIED_CLAIMS = { provider: 'qvac', level: 'provider-verified', boundary: 'Provider-retained crash/disk behavior (orphan-chunk reindexing, in-flight run ' + 'survival) is exercised aga"
+          "signature": "QVAC_PROVIDER_VERIFIED_CLAIMS = { provider: 'qvac', level: 'adapter-verified', boundary: 'Provider-retained crash/disk behavior (orphan-chunk reindexing, in-flight run ' + 'survival) is exercised agai"
         },
         "verifyQvacRuntimeBehavior": {
           "kind": "function",
           "signature": "verifyQvacRuntimeBehavior(input: VerifyQvacRuntimeBehaviorInput): Promise<QvacRuntimeVerificationMark>",
-          "doc": "Exercise the injected runtime against the three Phase 3a scenarios and\nreturn a `provider-verified` mark. Throws on any violation — a scenario\nthat the runtime fails is surfaced, never relabelled as an SDK guarantee."
+          "doc": "Exercise the injected runtime against the three Phase 3a scenarios and\nreturn a `adapter-verified` mark. Throws on any violation — a scenario\nthat the runtime fails is surfaced, never relabelled as an SDK guarantee."
         },
         "QvacRuntimeBehaviorScenario": {
           "kind": "type",
@@ -16510,6 +16510,45 @@
         "VerifyQvacRuntimeBehaviorInput": {
           "kind": "interface",
           "signature": "export interface VerifyQvacRuntimeBehaviorInput"
+        },
+        "assertNativeQualified": {
+          "kind": "function",
+          "signature": "assertNativeQualified(report: QvacNativeQualificationReport): void",
+          "doc": "Throws unless the report is a clean `native-qualified` result."
+        },
+        "qualifyQvacNativeRuntime": {
+          "kind": "function",
+          "signature": "qualifyQvacNativeRuntime(input: QualifyQvacNativeRuntimeInput): Promise<QvacNativeQualificationReport>",
+          "doc": "Run the native qualification probes and return a report. Failed probes are\nrecorded, never thrown: a caller that wants hard failure should use\n{@link assertNativeQualified}."
+        },
+        "QvacNativeCapability": {
+          "kind": "type",
+          "signature": "export type QvacNativeCapability = | 'completion' | 'streaming' | 'cancellation' | 'rag'"
+        },
+        "QvacNativeQualificationFailure": {
+          "kind": "interface",
+          "signature": "export interface QvacNativeQualificationFailure"
+        },
+        "QvacNativeQualificationProbe": {
+          "kind": "interface",
+          "signature": "export interface QvacNativeQualificationProbe"
+        },
+        "QvacNativeQualificationReport": {
+          "kind": "interface",
+          "signature": "export interface QvacNativeQualificationReport"
+        },
+        "QvacNativeRuntimeIdentity": {
+          "kind": "interface",
+          "signature": "export interface QvacNativeRuntimeIdentity",
+          "doc": "Caller-supplied description of the runtime being qualified. `kind` is the\nload-bearing field: only `native` is eligible for `native-qualified`."
+        },
+        "QvacNativeRuntimeKind": {
+          "kind": "type",
+          "signature": "export type QvacNativeRuntimeKind = 'native' | 'injected' | 'mock'"
+        },
+        "QualifyQvacNativeRuntimeInput": {
+          "kind": "interface",
+          "signature": "export interface QualifyQvacNativeRuntimeInput"
         },
         "llmAdapter": {
           "kind": "function",
@@ -16534,6 +16573,30 @@
         "FinetuneHandle": {
           "kind": "interface",
           "signature": "export interface FinetuneHandle"
+        },
+        "FinetuneRunParams": {
+          "kind": "interface",
+          "signature": "export interface FinetuneRunParams"
+        },
+        "FinetuneRunOptions": {
+          "kind": "interface",
+          "signature": "export interface FinetuneRunOptions"
+        },
+        "FinetuneValidation": {
+          "kind": "type",
+          "signature": "export type FinetuneValidation = | { type: 'none' } | { type: 'split'"
+        },
+        "FinetuneProgress": {
+          "kind": "interface",
+          "signature": "export interface FinetuneProgress"
+        },
+        "FinetuneResult": {
+          "kind": "interface",
+          "signature": "export interface FinetuneResult"
+        },
+        "FinetuneStatus": {
+          "kind": "type",
+          "signature": "export type FinetuneStatus = 'IDLE' | 'RUNNING' | 'PAUSED' | 'CANCELLED' | 'COMPLETED'"
         },
         "CompletionEvent": {
           "kind": "type",

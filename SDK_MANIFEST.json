@@ -2136,6 +2136,16 @@
         "./constants": "dist/constants.{js,d.ts}",
         "./errors": "dist/errors.{js,d.ts}",
         "./training": "dist/training/index.{js,d.ts}",
+        "./training/fixtures": {
+          "import": {
+            "types": "./dist/training/fixtures.d.ts",
+            "default": "./dist/training/fixtures.js"
+          },
+          "require": {
+            "types": "./dist/cjs/training/fixtures.d.ts",
+            "default": "./dist/cjs/training/fixtures.js"
+          }
+        },
         "./types": "dist/types.{js,d.ts}"
       },
       "exportsDescription": "IntelligenceProvider, IntelligenceOperation/Result/StreamChunk/Receipt, port contract (EdgeIntelligencePort, createEdgeIntelligencePort), domain/capability constants, error codes; ./training — RFC-077 Slice 0 TrainingExample/Collection/Run/Evaluation/Release contracts",
@@ -2264,6 +2274,16 @@
         "./rag": "dist/domains/rag.{js,d.ts}",
         "./raw": "dist/raw.{js,d.ts}",
         "./system": "dist/domains/system.{js,d.ts}",
+        "./training": {
+          "import": {
+            "types": "./dist/training.d.ts",
+            "default": "./dist/training.js"
+          },
+          "require": {
+            "types": "./dist/cjs/training.d.ts",
+            "default": "./dist/cjs/training.js"
+          }
+        },
         "./translate": "dist/domains/translate.{js,d.ts}",
         "./tts": "dist/domains/tts.{js,d.ts}",
         "./video": "dist/domains/video.{js,d.ts}",
