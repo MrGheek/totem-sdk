@@ -31,6 +31,61 @@ are a product-layer concern and are out of scope here.
 - `EefiExerciseCovenant` — the P-EXIT descriptor (condition + exact payout
   paths); the script is built by `@totemsdk/kissvm`.
 
+## Execution binding (RFC-087)
+
+`EefiExecutionBindingV1` ties a negotiated agreement to the exact enforcement
+profile that will execute it. `validateEefiExecutionBinding(binding, agreement)`
+fails closed on a mismatched terms hash, payout/recovery policy, asset, program
+manifest or condition policy, and on a missing nonce, expiry or mandate.
+
+```ts
+import { validateEefiExecutionBinding } from '@totemsdk/eefi';
+
+validateEefiExecutionBinding(binding, agreement); // throws on any mismatch
+```
+
+## Evidence-conditioned escrow (RFC-087 ESC-1)
+
+`createEefiEscrow` and `applyEefiEscrowObservation` form a pure state machine:
+each verified milestone releases `pricePerReleaseAtoms`, a disputed observation
+freezes, expiry refunds the remainder, and a duplicate observation id never
+double-releases. No money moves here; the caller turns the plan into an Omnia
+settlement instruction.
+
+```ts
+import { applyEefiEscrowObservation, createEefiEscrow } from '@totemsdk/eefi';
+
+const escrow = createEefiEscrow({
+  escrowId: 'escrow-1',
+  principalAtoms: '1000',
+  pricePerReleaseAtoms: '100',
+  payerId: 'buyer',
+  beneficiaryId: 'seller',
+  expiryBlock: '500',
+});
+
+const plan = applyEefiEscrowObservation({
+  state: escrow,
+  observation: { observationId: 'delivery-1', accepted: true },
+  currentBlock: 120n,
+});
+```
+
+## Same-asset netting (RFC-088)
+
+`planNetting` produces a deterministic multilateral netting **proposal**:
+integer atoms only, a single `(networkId, assetId, assetScale)` scope, canonical
+sorting, a sum-zero assertion and deterministic debtor/creditor pairing.
+Disputed, duplicate, already-discharged and no-consent obligations are excluded;
+mixed assets never cancel. It moves no money and is not proof of discharge.
+
+```ts
+import { planNetting } from '@totemsdk/eefi';
+
+const plan = planNetting({ networkId, assetId, obligations });
+// plan.netPositions, plan.transfers, plan.grossTotal, plan.netTotal
+```
+
 ## Digests
 
 All digests reuse `@totemsdk/core`'s canonical JSON and SHA3-256:

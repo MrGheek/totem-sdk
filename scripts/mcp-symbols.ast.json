@@ -7702,6 +7702,54 @@
         "EefiEscrowPlan": {
           "kind": "interface",
           "signature": "export interface EefiEscrowPlan"
+        },
+        "NettingError": {
+          "kind": "class",
+          "signature": "export class NettingError extends Error"
+        },
+        "pairPositions": {
+          "kind": "function",
+          "signature": "pairPositions(positions: ReadonlyMap<string, Atom> | readonly (readonly [string, Atom])[]): NettingTransfer[]",
+          "doc": "Deterministically pair negative and positive positions into transfers.\n\nDebtors (negative positions) and creditors (positive positions) are each\nsorted by canonical participant identity, then matched in order, allocating\n`min(debt, credit)` per transfer. Asserts conservation first (sum of all\npositions must be zero)."
+        },
+        "planNetting": {
+          "kind": "function",
+          "signature": "planNetting(input: NettingInput): NettingPlan",
+          "doc": "Plan same-asset netting for a batch of obligations (RFC-088 §2 N0)."
+        },
+        "Atom": {
+          "kind": "type",
+          "signature": "export type Atom = bigint",
+          "doc": "Non-negative integer amount in atoms (never a float)."
+        },
+        "ClearingObligation": {
+          "kind": "interface",
+          "signature": "export interface ClearingObligation",
+          "doc": "A single consented, collateralized obligation. Mirrors the RFC-088 §2\n`ClearingObligationV1` shape, with amounts held as `bigint` atoms and an\noptional asset scale for the \"unmatched asset scales\" filter."
+        },
+        "NettingErrorCode": {
+          "kind": "type",
+          "signature": "export type NettingErrorCode = | 'DUPLICATE_OBLIGATION' | 'MIXED_ASSET' | 'MIXED_NETWORK' | 'MIXED_SCALE' | 'NON_CONSERVING' | 'INSUFFICIENT_COLLATERAL' | 'INVALID_OBLIGATION'"
+        },
+        "NettingInput": {
+          "kind": "interface",
+          "signature": "export interface NettingInput",
+          "doc": "Netting-scope context: which obligations participate and what is enforced."
+        },
+        "NettingPlan": {
+          "kind": "interface",
+          "signature": "export interface NettingPlan",
+          "doc": "The deterministic N0 netting plan."
+        },
+        "NettingPosition": {
+          "kind": "interface",
+          "signature": "export interface NettingPosition",
+          "doc": "A single net position. `amount < 0` is a net debtor, `> 0` a net creditor."
+        },
+        "NettingTransfer": {
+          "kind": "interface",
+          "signature": "export interface NettingTransfer",
+          "doc": "A single planned settlement transfer of net principal."
         }
       }
     },
@@ -7846,6 +7894,11 @@
     },
     "@totemsdk/experience": {
       "symbols": {
+        "createMemoryJournal": {
+          "kind": "function",
+          "signature": "createMemoryJournal(options?: JournalOptions<ExperienceActivity>): Journal<ExperienceActivity>",
+          "doc": "Convenience for tests/examples: an in-memory Journal over `MemoryStore`.\nProduction callers MUST supply their own durable adapter."
+        },
         "ControlOrigin": {
           "kind": "type",
           "signature": "export type ControlOrigin = | 'human-demonstration' | 'human-teleoperation' | 'autonomous' | 'scripted' | 'simulation' | 'mixed' | 'unknown'",
@@ -7951,6 +8004,24 @@
         "EpisodeVerification": {
           "kind": "interface",
           "signature": "export interface EpisodeVerification"
+        },
+        "Journal": {
+          "kind": "interface",
+          "signature": "export interface Journal<T>"
+        },
+        "JournalEntry": {
+          "kind": "interface",
+          "signature": "export interface JournalEntry<T>",
+          "doc": "One immutable journal entry."
+        },
+        "JournalOptions": {
+          "kind": "interface",
+          "signature": "export interface JournalOptions<T>"
+        },
+        "JOURNAL_RECORD_VERSION": {
+          "kind": "const",
+          "signature": "JOURNAL_RECORD_VERSION = 2",
+          "doc": "Current entry format version. 1 is the 2026 initial journal layout; set to 2\nso that genuinely older journal formats can be demonstrated as\nforward-migratable on read (migration is opt-in via `JournalOptions.migrate`)."
         }
       }
     },

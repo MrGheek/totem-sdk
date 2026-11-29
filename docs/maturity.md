@@ -95,7 +95,7 @@ Total: **78** publishable packages + **6** excluded entries = **84** workspace e
 | `@totemsdk/edge-ocpp` | 0.2.0 | rc | outside | `packages/edge-ocpp` |
 | `@totemsdk/edge-opcua` | 0.2.2 | rc | outside | `packages/edge-opcua` |
 | `@totemsdk/edge-ros2` | 0.2.2 | rc | outside | `packages/edge-ros2` |
-| `@totemsdk/eefi` | 0.1.1 | rc | outside | `packages/eefi` |
+| `@totemsdk/eefi` | 0.2.0 | rc | outside | `packages/eefi` |
 | `@totemsdk/governance` | 0.3.0 | rc | outside | `packages/governance` |
 | `@totemsdk/mcp-server` | 0.6.0 | rc | outside | `packages/mcp-server` |
 | `@totemsdk/pear` | 0.3.0 | rc | outside | `packages/pear` |

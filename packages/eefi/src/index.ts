@@ -48,3 +48,16 @@ export type {
   EefiMilestoneObservation,
   EefiEscrowPlan,
 } from './escrow.js';
+
+// RFC-088 §2/§4 — deterministic same-asset netting planner. A proposal only:
+// it never moves money or fabricates a discharge receipt.
+export { NettingError, pairPositions, planNetting } from './netting.js';
+export type {
+  Atom,
+  ClearingObligation,
+  NettingErrorCode,
+  NettingInput,
+  NettingPlan,
+  NettingPosition,
+  NettingTransfer,
+} from './netting.js';
