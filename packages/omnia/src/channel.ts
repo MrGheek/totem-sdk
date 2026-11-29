@@ -14,8 +14,9 @@ import type {
   ChannelLogEntry,
   SignedClosePackage,
   ApplyProgramTransitionParams,
+  OmniaTxDraft,
 } from './types.js';
-import { buildAndHashEltooScript, scriptAddress, ELTOO_CONTEST_DELAY_BLOCKS } from './script.js';
+import { buildAndHashEltooScript, deriveChannelDomain, scriptAddress, ELTOO_CONTEST_DELAY_BLOCKS } from './script.js';
 import {
   buildFundingTx,
   computeOmniaTxDigest,
@@ -83,6 +84,8 @@ function logEntry(
 export interface ChannelOpeningPlan {
   channel: OmniaChannel;
   proposal: ChannelProposal;
+  /** The funding draft, including the channel coin's initial state. */
+  fundingDraft: OmniaTxDraft;
   fundingTxBytes: Uint8Array;
   fundingDigest: Uint8Array;
   inputCoinId: string;
@@ -162,7 +165,11 @@ export async function buildChannelOpening(
     [params.fundingCoinId],
     [coinAmountAtoms(fundingCoin) * 10n ** BigInt(tokenScale)],
     [fundingCoin.address],
-    [{ port: STATE_DOMAIN_PORT, value: channelId, type: 'hex' }],
+    // The script pins `deriveChannelDomain(channelId)` and every continuation
+    // (update/settlement) writes that derived value. The funding coin must store
+    // the same value, otherwise the first on-chain spend fails
+    // `ASSERT DOMAIN EQ PREVDOMAIN` (P0 v2 settlement regression).
+    [{ port: STATE_DOMAIN_PORT, value: deriveChannelDomain(channelId), type: 'hex' }],
     [{ storeState: fundingCoin.storestate === true, stateVariables: [] }],
   );
   const fundingTxBytes = omniaDraftToCanonicalMinimaBytes(fundingDraft);
@@ -231,6 +238,7 @@ export async function buildChannelOpening(
   return {
     channel,
     proposal,
+    fundingDraft,
     fundingTxBytes,
     fundingDigest,
     inputCoinId: params.fundingCoinId,

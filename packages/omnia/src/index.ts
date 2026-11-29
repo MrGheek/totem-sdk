@@ -55,6 +55,7 @@ export {
 
 export {
   buildEltooScript,
+  deriveChannelDomain,
   normalizeScript,
   scriptAddress,
   buildAndHashEltooScript,

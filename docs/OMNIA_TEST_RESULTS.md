@@ -724,6 +724,14 @@ scheduled it, so blocks were advanced on demand with an empty TxPoW
 (`txncreate id:N` + `txnpost id:N mine:true`, one block per post). The LSP and
 S4 harnesses now wait for **both** hosts to report active (15 minutes).
 
+**2026-11-29 — root cause found and fixed in source.** The funding coin stored
+the raw channel id in `STATE(103)`, while the eltoo v2 script pins
+`deriveChannelDomain(channelId)`; the first on-chain spend therefore failed
+`ASSERT DOMAIN EQ PREVDOMAIN`. See
+[the audit](audits/omnia-v2-settlement-domain-2026-11.md). v2 channels funded
+before the fix must be re-funded; re-run the AWS A/B settlement on the patched
+release.
+
 ## Run log
 
 | Date | Stage | Transport | SDK commit | Result | Evidence |

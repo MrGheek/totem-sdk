@@ -1,6 +1,6 @@
 {
   "note": "Per-package exported-symbol counts + total, used by scripts/verify-mcp-index.mjs to catch a package silently losing exports. Regenerate with: node scripts/verify-mcp-index.mjs --update",
-  "totalSymbols": 4851,
+  "totalSymbols": 4852,
   "packages": {
     "@totemsdk/act-core": 174,
     "@totemsdk/act-training": 7,
@@ -46,7 +46,7 @@
     "@totemsdk/manifest": 71,
     "@totemsdk/mcp-server": 2,
     "@totemsdk/minima-rpc": 37,
-    "@totemsdk/omnia": 353,
+    "@totemsdk/omnia": 354,
     "@totemsdk/omnia-factory": 100,
     "@totemsdk/omnia-host": 90,
     "@totemsdk/omnia-lsp": 53,

@@ -1,6 +1,6 @@
 {
   "name": "@totemsdk/omnia",
-  "version": "3.0.0-rc.1",
+  "version": "3.0.0-rc.2",
   "description": "Omnia eltoo payment channel state machine — transport-agnostic, WOTS-safe, HTLC-ready",
   "main": "dist/cjs/index.js",
   "types": "dist/cjs/index.d.ts",

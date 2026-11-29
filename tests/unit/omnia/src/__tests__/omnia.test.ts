@@ -32,6 +32,7 @@ jest.mock('@totemsdk/core', () => {
 
 import {
   createChannel,
+  buildChannelOpening,
   acceptChannel,
   updateState,
   applyProgramTransition,
@@ -76,6 +77,7 @@ import {
   minimaOutputCoinIdsForDraft,
   stateCommitmentV2Matches,
   STATE_COMMITMENT_V2_PORT,
+  STATE_DOMAIN_PORT,
   serializeTxDraft,
   deserializeTxDraft,
   toRawMinima,
@@ -793,6 +795,43 @@ describe('@totemsdk/omnia — createChannel', () => {
     expect(proposal.fundingTxId).toMatch(/^0xtxpow/);
     expect(channel.stateLog).toHaveLength(1);
     expect(channel.stateLog[0].event).toBe('open');
+  });
+
+  it('OMN-097/P0: the funding coin stores the derived channel domain, not the raw channel id', async () => {
+    const chainProvider = makeMockChainProvider();
+    const plan = await buildChannelOpening({
+      localParty: alice,
+      remoteParty: bob,
+      localAmount: 600n,
+      remoteAmount: 400n,
+      tokenId: '0x00',
+      fundingCoinId: '0x' + 'aa'.repeat(32),
+    }, chainProvider as any);
+
+    const domain = plan.fundingDraft.stateVariables.find((sv) => sv.port === STATE_DOMAIN_PORT);
+    expect(domain).toBeDefined();
+    const stored = String(domain!.value).toUpperCase();
+    expect(stored).toBe(deriveChannelDomain(plan.channel.channelId).toUpperCase());
+    expect(stored).not.toBe(plan.channel.channelId.toUpperCase());
+
+    // The first on-chain spend must write the same value or the v2 script
+    // fails `ASSERT DOMAIN EQ PREVDOMAIN` on settlement.
+    const settlement = buildSettlementTx(
+      plan.channel,
+      {
+        sequence: 0,
+        balances: { alice: 600n, bob: 400n },
+        pendingHTLCs: [],
+        stateVariables: [],
+        transactionHex: '',
+        signatures: {},
+        signingIndices: {},
+      },
+      { alice: ALICE_SETTLEMENT, bob: BOB_SETTLEMENT },
+    );
+    const settlementDomain = settlement.stateVariables.find((sv) => sv.port === STATE_DOMAIN_PORT);
+    expect(settlementDomain).toBeDefined();
+    expect(String(settlementDomain!.value).toUpperCase()).toBe(stored);
   });
 
   it('fails closed without serialized funding witness bytes', async () => {

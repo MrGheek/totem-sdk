@@ -47,7 +47,7 @@ await coreWasmMod.default(readFileSync(CORE_WASM_BG));
 
 const { evaluateScript, toWasmWitness } = await load('packages/kissvm/dist/index.js');
 const { TreeKey, toNodeScript } = await load('packages/core/dist/index.js');
-const { buildEltooScript, ELTOO_CONTEST_DELAY_BLOCKS } = await load('packages/omnia/dist/index.js');
+const { buildEltooScript, deriveChannelDomain, ELTOO_CONTEST_DELAY_BLOCKS } = await load('packages/omnia/dist/index.js');
 
 let failures = 0;
 function check(name, cond, detail = '') {
@@ -129,6 +129,40 @@ function spend({ settlement, sequence, prevSequence, coinage = 0, block = BLOCK 
   };
 }
 
+// OMN-097 v2: the script also pins the immutable channel domain (STATE(103)).
+// The funding coin must store `deriveChannelDomain(channelId)`; storing the raw
+// channel id is the P0 v2 settlement regression reproduced below.
+const CHANNEL_ID = '0x' + '11'.repeat(16);
+const DOMAIN = deriveChannelDomain(CHANNEL_ID);
+const scriptV2 = buildEltooScript(parties, undefined, { domainId: CHANNEL_ID });
+
+function spendV2({ settlement, sequence, prevSequence, coinage = 0, domain, prevDomain, block = BLOCK }) {
+  const state = { 100: settlement ? '1' : '0', 101: String(sequence) };
+  const prevState = { 100: '0', 101: String(prevSequence) };
+  if (domain !== undefined) state[103] = domain;
+  if (prevDomain !== undefined) prevState[103] = prevDomain;
+  return {
+    block,
+    txDigest: DIGEST,
+    inputs: [{
+      coinId: CHANNEL,
+      address: CHANNEL,
+      amount: AMOUNT,
+      tokenId: '0x00',
+      keepState: true,
+      coinCreatedBlock: block - coinage,
+    }],
+    outputs: [{
+      address: CHANNEL,
+      amount: AMOUNT,
+      tokenId: '0x00',
+      keepState: true,
+    }],
+    state,
+    prevState,
+  };
+}
+
 console.log('RFC-054 Gate 0: Eltoo channel update/settlement (real MULTISIG(2), Rust/WASM vs TS)');
 console.log(`  script:\n${script.split('\n').map((l) => '    ' + l).join('\n')}`);
 
@@ -160,6 +194,20 @@ both('settlement: single signature is rejected', script, signWith([bobKey]),
   spend({ settlement: true, sequence: 5, prevSequence: 5, coinage: CONTEST }), false);
 both('settlement: replayed stale settlement is rejected', script, both3(),
   spend({ settlement: true, sequence: 4, prevSequence: 5, coinage: CONTEST }), false);
+
+// ── v2 domain branch (OMN-097): STATE(103) must equal PREVSTATE(103) ────────
+both('v2 settlement: derived domain on both states', scriptV2, both3(),
+  spendV2({ settlement: true, sequence: 5, prevSequence: 5, coinage: CONTEST, domain: DOMAIN, prevDomain: DOMAIN }), true);
+both('v2 settlement: raw channel id in the funding coin is rejected (P0 regression)', scriptV2, both3(),
+  spendV2({ settlement: true, sequence: 5, prevSequence: 5, coinage: CONTEST, domain: DOMAIN, prevDomain: CHANNEL_ID }), false);
+both('v2 settlement: missing previous domain is rejected', scriptV2, both3(),
+  spendV2({ settlement: true, sequence: 5, prevSequence: 5, coinage: CONTEST, domain: DOMAIN }), false);
+both('v2 settlement: missing current domain is rejected', scriptV2, both3(),
+  spendV2({ settlement: true, sequence: 5, prevSequence: 5, coinage: CONTEST, prevDomain: DOMAIN }), false);
+both('v2 update: derived domain, sequence advances', scriptV2, both3(),
+  spendV2({ settlement: false, sequence: 5, prevSequence: 4, domain: DOMAIN, prevDomain: DOMAIN }), true);
+both('v2 update: raw channel id in the funding coin is rejected', scriptV2, both3(),
+  spendV2({ settlement: false, sequence: 5, prevSequence: 4, domain: DOMAIN, prevDomain: CHANNEL_ID }), false);
 
 // ── Cross-branch attempts ───────────────────────────────────────────────────
 both('settlement flag cannot be used to raise the sequence', script, both3(),

@@ -232,7 +232,7 @@
         "@totemsdk/chain-provider": "^0.6.0",
         "@totemsdk/kissvm": "^1.4.2",
         "@totemsdk/lookup-client": "^0.4.2",
-        "@totemsdk/omnia": "^3.0.0-rc.1",
+        "@totemsdk/omnia": "^3.0.0-rc.2",
         "@totemsdk/omnia-factory": "^0.11.0",
         "@totemsdk/omnia-router": "^0.7.0",
         "@totemsdk/omnia-splice": "^0.5.0",
@@ -1029,7 +1029,7 @@
     },
     {
       "name": "@totemsdk/omnia",
-      "version": "3.0.0-rc.1",
+      "version": "3.0.0-rc.2",
       "description": "Omnia eltoo payment channel state machine — transport-agnostic, WOTS-safe, HTLC-ready",
       "domain": "payment-network",
       "keywords": [
@@ -1079,7 +1079,7 @@
       "dependencies": {
         "@totemsdk/chain-provider": "^0.6.0",
         "@totemsdk/core": "^1.8.0",
-        "@totemsdk/omnia": "^3.0.0-rc.1",
+        "@totemsdk/omnia": "^3.0.0-rc.2",
         "@totemsdk/storage": "^0.4.0",
         "@totemsdk/tx-builder": "^0.4.0",
         "@totemsdk/txpow": "^2.0.0",
@@ -1112,7 +1112,7 @@
       ],
       "dependencies": {
         "@totemsdk/core": "^1.8.0",
-        "@totemsdk/omnia": "^3.0.0-rc.1",
+        "@totemsdk/omnia": "^3.0.0-rc.2",
         "@totemsdk/storage": "^0.4.0"
       },
       "exports": {
@@ -1136,7 +1136,7 @@
       ],
       "dependencies": {
         "@totemsdk/core": "^1.8.0",
-        "@totemsdk/omnia": "^3.0.0-rc.1",
+        "@totemsdk/omnia": "^3.0.0-rc.2",
         "@totemsdk/storage": "^0.4.0",
         "@totemsdk/tx-builder": "^0.4.0",
         "@totemsdk/txpow": "^2.0.0",
@@ -1855,7 +1855,7 @@
         "@totemsdk/liquidity-bond": "^0.5.0",
         "@totemsdk/manifest": "^2.2.0",
         "@totemsdk/minima-rpc": "^0.5.1",
-        "@totemsdk/omnia": "^3.0.0-rc.1",
+        "@totemsdk/omnia": "^3.0.0-rc.2",
         "@totemsdk/omnia-factory": "^0.11.0",
         "@totemsdk/omnia-pool": "^0.8.0",
         "@totemsdk/omnia-router": "^0.7.0",
@@ -2045,7 +2045,7 @@
         "@totemsdk/chain-provider": "^0.6.0",
         "@totemsdk/core": "^1.8.0",
         "@totemsdk/liquidity-bond": "^0.5.0",
-        "@totemsdk/omnia": "^3.0.0-rc.1",
+        "@totemsdk/omnia": "^3.0.0-rc.2",
         "@totemsdk/omnia-factory": "^0.11.0",
         "@totemsdk/omnia-router": "^0.7.0",
         "@totemsdk/omnia-splice": "^0.5.0",
@@ -2089,7 +2089,7 @@
         "@totemsdk/chain-provider": "^0.6.0",
         "@totemsdk/core": "^1.8.0",
         "@totemsdk/identity": "^1.1.1",
-        "@totemsdk/omnia": "^3.0.0-rc.1",
+        "@totemsdk/omnia": "^3.0.0-rc.2",
         "@totemsdk/omnia-factory": "^0.11.0",
         "@totemsdk/omnia-router": "^0.7.0",
         "@totemsdk/omnia-splice": "^0.5.0",
