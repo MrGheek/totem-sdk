@@ -45,7 +45,6 @@ function nativeSdk(): QvacSdkLike {
       }
       return { text: 'ok' };
     },
-    ragSearch: async () => ({ results: [] }),
   };
 }
 
@@ -54,12 +53,12 @@ describe('@totemsdk/qvac — native qualification (TTI-001)', () => {
     const report = await qualifyQvacNativeRuntime({
       sdk: nativeSdk(),
       identity: NATIVE_IDENTITY,
-      requiredCapabilities: ['completion', 'streaming', 'cancellation', 'rag'],
+      requiredCapabilities: ['completion', 'streaming', 'cancellation'],
     });
     expect(report.level).toBe('native-qualified');
     expect(report.provider).toBe('qvac');
     expect(report.failed).toEqual([]);
-    expect(report.passed).toEqual(['completion', 'streaming', 'cancellation', 'rag']);
+    expect(report.passed).toEqual(['completion', 'streaming', 'cancellation']);
     expect(report.identity.evidence).toEqual({ build: 'sha256:deadbeef' });
     expect(() => assertNativeQualified(report)).not.toThrow();
   });

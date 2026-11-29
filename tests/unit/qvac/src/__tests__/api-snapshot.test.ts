@@ -14,10 +14,12 @@ import type { QvacOpShape } from '../qvac-sdk.js';
 import { INTELLIGENCE_OPS } from '@totemsdk/intelligence';
 
 describe('QVAC API snapshot', () => {
-  it('catalogs the pinned 0.24.x operation surface', () => {
-    expect(QVAC_API_SNAPSHOT.version).toBe('0.24.2');
-    expect(QVAC_API_SNAPSHOT.track).toBe('0.24');
-    expect(QVAC_API_OP_COUNT).toBe(54);
+  it('catalogs the pinned 0.25 operation surface', () => {
+    expect(QVAC_API_SNAPSHOT.version).toBe('0.25.0');
+    expect(QVAC_API_SNAPSHOT.track).toBe('0.25');
+    expect(QVAC_API_OP_COUNT).toBe(45);
+    // The nine 0.24 rag* helpers are gone in 0.25 and must not be audited.
+    expect(QVAC_API_SNAPSHOT.ops.some((entry) => entry.op.startsWith('rag'))).toBe(false);
   });
 
   it('marks stream-capable ops across every stream surface', () => {
@@ -52,9 +54,9 @@ describe('QVAC API snapshot', () => {
   it('maps every snapshot op into a provider domain', () => {
     const domains = new Set(QVAC_API_SNAPSHOT.ops.map(o => o.domain));
     expect(domains).toContain('llm');
-    expect(domains).toContain('rag');
     expect(domains).toContain('asr');
     expect(domains).toContain('vla');
+    expect(domains).not.toContain('rag');
   });
 
   it('does not drift from the well-known op catalog', () => {

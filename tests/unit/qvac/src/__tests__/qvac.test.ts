@@ -28,7 +28,6 @@ import type { IntelligenceDomain, IntelligenceProvider } from '@totemsdk/intelli
 
 import { llmAdapter, llmDomain } from '../domains/llm.js';
 import { embedAdapter } from '../domains/embed.js';
-import { ragAdapter, ragDomain } from '../domains/rag.js';
 import { asrAdapter } from '../domains/asr.js';
 import { translateAdapter } from '../domains/translate.js';
 import { ttsAdapter } from '../domains/tts.js';
@@ -156,21 +155,12 @@ describe('@totemsdk/qvac', () => {
       }
     });
 
-    it('routes rag ops to the rag callables', async () => {
-      const provider = createQvacIntelligenceProvider({ sdk: createMockQvacSdk() });
-      const search = await provider.invoke({ domain: 'rag', op: 'ragSearch', params: { text: 'q' } });
-      expect(search.ok).toBe(true);
-      const ingest = await provider.invoke({ domain: 'rag', op: 'ragIngest', params: { documents: [] } });
-      expect(ingest.ok).toBe(true);
-    });
-
     it('routes all canonical domains to callables when present', async () => {
       const sdk = createMockQvacSdk();
       const provider = createQvacIntelligenceProvider({ sdk });
       const cases = [
         ['llm', 'completion'],
         ['embed', 'embed'],
-        ['rag', 'ragSearch'],
         ['asr', 'transcribe'],
         ['translate', 'translate'],
         ['tts', 'textToSpeech'],
@@ -501,27 +491,20 @@ describe('@totemsdk/qvac', () => {
       }
     });
 
-    it('embeds a domain adapter into the IntelligenceProvider contract', async () => {
-      const { ragSearch } = ragAdapter(provider);
-      const result = await ragSearch({ embeddingModelId: 'embed-1', text: 'documents' });
-      expect(result.ok).toBe(true);
-    });
-
     it('keeps the canonical domain set discoverable as constants', () => {
       expect(llmDomain).toBe('llm');
-      expect(ragDomain).toBe('rag');
       expect(audiogenDomain).toBe('audiogen');
     });
 
     it('exposes a bound op for every canonical domain', async () => {
       const adapters = [
-        llmAdapter, embedAdapter, ragAdapter, asrAdapter, translateAdapter,
+        llmAdapter, embedAdapter, asrAdapter, translateAdapter,
         ttsAdapter, diffusionAdapter, ocrAdapter, classifyAdapter, audiogenAdapter,
         videoAdapter, vlaAdapter, worldAdapter, modelsAdapter, systemAdapter,
         pluginsAdapter,
       ];
       const domains = [
-        'llm', 'embed', 'rag', 'asr', 'translate', 'tts', 'diffusion', 'ocr',
+        'llm', 'embed', 'asr', 'translate', 'tts', 'diffusion', 'ocr',
         'classify', 'audiogen', 'video', 'vla', 'world', 'models', 'system',
         'plugins',
       ];

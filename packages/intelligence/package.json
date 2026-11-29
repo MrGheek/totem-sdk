@@ -1,6 +1,6 @@
 {
   "name": "@totemsdk/intelligence",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Provider-neutral intelligence contracts \u2014 capabilities, operations, receipts, errors for local self-hosted AI inference",
   "main": "dist/cjs/index.js",
   "types": "dist/cjs/index.d.ts",
@@ -140,6 +140,9 @@
       ],
       "training": [
         "./dist/cjs/training/index.d.ts"
+      ],
+      "rag": [
+        "./dist/cjs/rag/index.d.ts"
       ]
     }
   }

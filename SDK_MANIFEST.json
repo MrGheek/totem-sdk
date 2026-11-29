@@ -152,7 +152,7 @@
         "@protobuf-ts/runtime": "^2.11.1",
         "@totemsdk/authority": "^1.0.2",
         "@totemsdk/core": "^1.8.0",
-        "@totemsdk/intelligence": "^0.2.1",
+        "@totemsdk/intelligence": "^0.3.0",
         "@totemsdk/proof": "^1.0.4",
         "@totemsdk/replication": "^0.2.0",
         "@totemsdk/storage": "^0.3.0"
@@ -358,7 +358,7 @@
         "@totemsdk/core": "^1.8.0",
         "@totemsdk/decision": "^0.3.2",
         "@totemsdk/identity": "^1.1.1",
-        "@totemsdk/intelligence": "^0.2.1",
+        "@totemsdk/intelligence": "^0.3.0",
         "@totemsdk/manifest": "^2.2.0",
         "@totemsdk/replication": "^0.2.0",
         "@totemsdk/storage": "^0.3.0",
@@ -1801,7 +1801,7 @@
         "@totemsdk/act-core": "^0.6.0",
         "@totemsdk/agent-policy": "^0.6.0",
         "@totemsdk/edge": "^1.7.0",
-        "@totemsdk/intelligence": "^0.2.1"
+        "@totemsdk/intelligence": "^0.3.0"
       },
       "exports": {
         ".": "dist/index.{js,d.ts}"
@@ -2117,7 +2117,7 @@
     },
     {
       "name": "@totemsdk/intelligence",
-      "version": "0.2.1",
+      "version": "0.3.0",
       "description": "Provider-neutral intelligence contracts — capabilities, operations, receipts, errors for local self-hosted AI inference",
       "domain": "intelligence",
       "keywords": [
@@ -2188,7 +2188,7 @@
       ],
       "dependencies": {
         "@totemsdk/core": "^1.8.0",
-        "@totemsdk/intelligence": "^0.2.1",
+        "@totemsdk/intelligence": "^0.3.0",
         "@totemsdk/replication": "^0.2.0"
       },
       "exports": {
@@ -2241,7 +2241,7 @@
     },
     {
       "name": "@totemsdk/qvac",
-      "version": "0.2.1",
+      "version": "0.3.0",
       "description": "QVAC intelligence adapter — wraps @qvac/sdk into @totemsdk/intelligence provider-neutral contracts (with /edge and /raw subpaths)",
       "domain": "intelligence",
       "keywords": [
@@ -2261,7 +2261,7 @@
       ],
       "dependencies": {
         "@totemsdk/core": "^1.8.0",
-        "@totemsdk/intelligence": "^0.2.1",
+        "@totemsdk/intelligence": "^0.3.0",
         "@totemsdk/replication-holepunch": "^0.2.0",
         "@totemsdk/storage": "^0.3.0"
       },
@@ -2287,8 +2287,17 @@
         "./models": "dist/domains/models.{js,d.ts}",
         "./ocr": "dist/domains/ocr.{js,d.ts}",
         "./plugins": "dist/domains/plugins.{js,d.ts}",
-        "./rag": "dist/domains/rag.{js,d.ts}",
         "./raw": "dist/raw.{js,d.ts}",
+        "./retrieval": {
+          "import": {
+            "types": "./dist/retrieval.d.ts",
+            "default": "./dist/retrieval.js"
+          },
+          "require": {
+            "types": "./dist/cjs/retrieval.d.ts",
+            "default": "./dist/cjs/retrieval.js"
+          }
+        },
         "./system": "dist/domains/system.{js,d.ts}",
         "./training": {
           "import": {

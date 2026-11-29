@@ -1,6 +1,6 @@
 {
   "name": "@totemsdk/qvac",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "QVAC intelligence adapter \u2014 wraps @qvac/sdk into @totemsdk/intelligence's provider-neutral contracts",
   "main": "dist/cjs/index.js",
   "types": "dist/cjs/index.d.ts",
@@ -45,6 +45,16 @@
         "default": "./dist/cjs/vector.js"
       }
     },
+    "./retrieval": {
+      "import": {
+        "types": "./dist/retrieval.d.ts",
+        "default": "./dist/retrieval.js"
+      },
+      "require": {
+        "types": "./dist/cjs/retrieval.d.ts",
+        "default": "./dist/cjs/retrieval.js"
+      }
+    },
     "./raw": {
       "import": {
         "types": "./dist/raw.d.ts",
@@ -73,16 +83,6 @@
       "require": {
         "types": "./dist/cjs/domains/embed.d.ts",
         "default": "./dist/cjs/domains/embed.js"
-      }
-    },
-    "./rag": {
-      "import": {
-        "types": "./dist/domains/rag.d.ts",
-        "default": "./dist/domains/rag.js"
-      },
-      "require": {
-        "types": "./dist/cjs/domains/rag.d.ts",
-        "default": "./dist/cjs/domains/rag.js"
       }
     },
     "./asr": {

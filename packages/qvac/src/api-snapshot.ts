@@ -20,11 +20,7 @@ export type QvacSnapshotOpShape = 'record' | 'positional' | 'callback';
 export interface QvacApiSnapshot {
   readonly provider: 'qvac';
   readonly version: string;
-  /**
-   * Supported upstream line. Upstream 0.25 removes the `rag*` surface that
-   * `@totemsdk/intelligence`'s RAG contracts still expose; 0.24.x is therefore
-   * the deliberate compatibility line until that migration lands.
-   */
+  /** Supported upstream line, e.g. `0.25`. */
   readonly track: string;
   readonly ops: readonly {
     readonly op: string;
@@ -35,28 +31,24 @@ export interface QvacApiSnapshot {
   }[];
 }
 
-/** Canonical snapshot of the @qvac/sdk@0.24.2 surface we wrap. */
+/**
+ * Canonical snapshot of the @qvac/sdk@0.25.0 surface we wrap.
+ *
+ * The nine `rag*` helpers were removed upstream in 0.25; retrieval now lives in
+ * `@totemsdk/intelligence/rag` over `embed`/`embedBatch` + the vector index.
+ */
 export const QVAC_API_SNAPSHOT: QvacApiSnapshot = {
   provider: 'qvac',
-  version: '0.24.2',
-  track: '0.24',
+  version: '0.25.0',
+  track: '0.25',
   ops: [
     { op: 'completion', domain: 'llm', streamCapable: true, kind: 'function', shape: 'record' },
     { op: 'batchCompletion', domain: 'llm', streamCapable: false, kind: 'function', shape: 'record' },
-    // 0.24 finetune returns a handle with `progressStream` + `requestId`; the
+    // 0.24+ finetune returns a handle with `progressStream` + `requestId`; the
     // dedicated @totemsdk/qvac/training port owns it. This flag records the
     // upstream shape; it does not route training through invokeStream.
     { op: 'finetune', domain: 'llm', streamCapable: true, kind: 'function', shape: 'record' },
     { op: 'embed', domain: 'embed', streamCapable: false, kind: 'function', shape: 'record' },
-    { op: 'ragChunk', domain: 'rag', streamCapable: false, kind: 'function', shape: 'record' },
-    { op: 'ragIngest', domain: 'rag', streamCapable: false, kind: 'function', shape: 'record' },
-    { op: 'ragSearch', domain: 'rag', streamCapable: false, kind: 'function', shape: 'record' },
-    { op: 'ragSaveEmbeddings', domain: 'rag', streamCapable: false, kind: 'function', shape: 'record' },
-    { op: 'ragDeleteEmbeddings', domain: 'rag', streamCapable: false, kind: 'function', shape: 'record' },
-    { op: 'ragReindex', domain: 'rag', streamCapable: false, kind: 'function', shape: 'record' },
-    { op: 'ragListWorkspaces', domain: 'rag', streamCapable: false, kind: 'function', shape: 'record' },
-    { op: 'ragCloseWorkspace', domain: 'rag', streamCapable: false, kind: 'function', shape: 'record' },
-    { op: 'ragDeleteWorkspace', domain: 'rag', streamCapable: false, kind: 'function', shape: 'record' },
     { op: 'transcribe', domain: 'asr', streamCapable: false, kind: 'function', shape: 'record' },
     { op: 'transcribeStream', domain: 'asr', streamCapable: true, kind: 'function', shape: 'record' },
     { op: 'bciTranscribe', domain: 'asr', streamCapable: false, kind: 'function', shape: 'record' },

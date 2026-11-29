@@ -9,7 +9,7 @@
  * (RFC-007 §3.5): the SDK records what the runtime actually does — it never
  * asserts a durability claim on the runtime's behalf.
  *
- * The three exercised scenarios:
+ * The two exercised scenarios:
  *
  *  - `in-flight-runs-die-with-runtime` — a completion interrupted by runtime
  *    death surfaces as a soft failure; it is never recorded as completed.
@@ -17,10 +17,6 @@
  *    runtime knows nothing about the previous instance's in-flight runs; it
  *    never resumes, re-runs, or re-completes them, and a new dispatch is only
  *    ever a new request.
- *  - `orphan-chunk-reindexing` — chunks orphaned by a crash that interrupted a
- *    `ragReindex` are repaired only if the *injected runtime* decides to; the
- *    adapter never triggers reindexing implicitly. This is observed, not
- *    promised.
  *
  * Totem-owned durability (usage/execution journals) remains an SDK guarantee
  * and lives in @totemsdk/storage / the edge accounting wrapper — never here.
@@ -33,8 +29,8 @@ export const QVAC_PROVIDER_VERIFIED_CLAIMS = {
   provider: 'qvac',
   level: 'adapter-verified',
   boundary:
-    'Provider-retained crash/disk behavior (orphan-chunk reindexing, in-flight run ' +
-    'survival) is exercised against the injected runtime and labelled ' +
+    'Provider-retained crash/disk behavior (in-flight run survival across a ' +
+    'runtime restart) is exercised against the injected runtime and labelled ' +
     'adapter-verified — it is the injected runtime\u2019s behavior, not an ' +
     '@totemsdk SDK guarantee. Totem-owned durability (usage/execution journals) ' +
     'remains an SDK guarantee in @totemsdk/storage.',
@@ -42,8 +38,7 @@ export const QVAC_PROVIDER_VERIFIED_CLAIMS = {
 
 export type QvacRuntimeBehaviorScenario =
   | 'in-flight-runs-die-with-runtime'
-  | 'restart-does-not-resume'
-  | 'orphan-chunk-reindexing';
+  | 'restart-does-not-resume';
 
 export interface QvacRuntimeObservation {
   readonly scenario: QvacRuntimeBehaviorScenario;
@@ -63,7 +58,7 @@ export interface VerifyQvacRuntimeBehaviorInput {
 }
 
 /**
- * Exercise the injected runtime against the three Phase 3a scenarios and
+ * Exercise the injected runtime against the two Phase 3a scenarios and
  * return a `adapter-verified` mark. Throws on any violation — a scenario
  * that the runtime fails is surfaced, never relabelled as an SDK guarantee.
  */
@@ -75,16 +70,11 @@ export async function verifyQvacRuntimeBehavior(
 
   await verifyInFlightRunsDieWithRuntime(sdk, details);
   await verifyRestartDoesNotResume(sdk, details);
-  await verifyOrphanChunkReindexing(sdk, details);
 
   return {
     level: 'adapter-verified',
     provider: 'qvac',
-    exercised: [
-      'in-flight-runs-die-with-runtime',
-      'restart-does-not-resume',
-      'orphan-chunk-reindexing',
-    ],
+    exercised: ['in-flight-runs-die-with-runtime', 'restart-does-not-resume'],
     details,
   };
 }
@@ -208,57 +198,3 @@ async function verifyRestartDoesNotResume(
   });
 }
 
-async function verifyOrphanChunkReindexing(
-  sdk: QvacSdkLike,
-  details: QvacRuntimeObservation[],
-): Promise<void> {
-  const called: string[] = [];
-
-  // Exercise the *injected* runtime's own callables, wrapped only to observe
-  // which references actually get invoked. When the injected surface lacks RAG
-  // ops, fall back to a crash-interrupted-reindex simulation so the scenario
-  // still runs.
-  const injectedSearch = typeof sdk.ragSearch === 'function'
-    ? sdk.ragSearch
-    : async () => ({ results: [{ chunkId: 'c-17', text: 'orphaned chunk payload', orphanedAfterCrash: true }] });
-  const injectedReindex = typeof sdk.ragReindex === 'function'
-    ? sdk.ragReindex
-    : async () => ({ reindexed: true });
-
-  const runtime = Object.create(sdk) as QvacSdkLike;
-  (runtime as Record<string, unknown>).ragSearch = async (params: unknown, opts: unknown) => {
-    called.push('ragSearch');
-    return (injectedSearch as (p: unknown, o: unknown) => Promise<unknown>)(params, opts);
-  };
-  (runtime as Record<string, unknown>).ragReindex = async (params: unknown, opts: unknown) => {
-    called.push('ragReindex');
-    return (injectedReindex as (p: unknown, o: unknown) => Promise<unknown>)(params, opts);
-  };
-
-  const provider = createQvacIntelligenceProvider({ sdk: runtime });
-  const result = await provider.invoke({
-    domain: 'rag',
-    op: 'ragSearch',
-    params: { query: 'totem' },
-    requestId: 'search-orphan',
-  });
-
-  if (result.ok === false) {
-    throw new Error('ragSearch through the provider failed');
-  }
-  if (called.includes('ragReindex')) {
-    throw new Error(
-      'the adapter triggered a reindex implicitly — orphan repair is the runtime\u2019s decision, never adapter-initiated',
-    );
-  }
-  const data = result.data as { results?: Array<Record<string, unknown>> };
-  const rows = data.results ?? [];
-  if ((rows[0] as Record<string, unknown> | undefined)?.chunkId !== 'c-17') {
-    throw new Error('ragSearch did not pass through the runtime\u2019s own (degraded) result');
-  }
-
-  details.push({
-    scenario: 'orphan-chunk-reindexing',
-    verifies: 'orphaned-chunk repair is the injected runtime\u2019s decision; the adapter never triggers ragReindex implicitly',
-  });
-}

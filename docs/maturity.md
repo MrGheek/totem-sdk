@@ -19,7 +19,7 @@
 | v1 | 13 |
 | rc | 53 |
 | beta | 4 |
-| alpha | 7 |
+| alpha | 8 |
 | excluded | 6 |
 
 | Support tier | Packages |
@@ -27,10 +27,10 @@
 | Tier 0 | 3 |
 | Tier 1 | 10 |
 | Tier 2 | 24 |
-| Outside production surface | 40 |
+| Outside production surface | 41 |
 | Excluded | 6 |
 
-Total: **77** publishable packages + **6** excluded entries = **83** workspace entries.
+Total: **78** publishable packages + **6** excluded entries = **84** workspace entries.
 
 ## Matrix
 
@@ -108,9 +108,10 @@ Total: **77** publishable packages + **6** excluded entries = **83** workspace e
 | `@totemsdk/wallet-adapter` | 2.0.3 | rc | outside | `packages/wallet-adapter` |
 | `@totemsdk/decision` | 0.3.2 | beta | outside | `packages/decision` |
 | `@totemsdk/edge-mesh` | 0.2.0 | beta | outside | `packages/edge-mesh` |
-| `@totemsdk/intelligence` | 0.2.1 | beta | outside | `packages/intelligence` |
-| `@totemsdk/qvac` | 0.2.1 | beta | outside | `packages/qvac` |
+| `@totemsdk/intelligence` | 0.3.0 | beta | outside | `packages/intelligence` |
+| `@totemsdk/qvac` | 0.3.0 | beta | outside | `packages/qvac` |
 | `@totemsdk/entity` | 0.2.0 | alpha | outside | `packages/entity` |
+| `@totemsdk/experience` | 0.2.0 | alpha | outside | `packages/experience` |
 | `@totemsdk/replication` | 0.2.0 | alpha | outside | `packages/replication` |
 | `@totemsdk/replication-holepunch` | 0.2.0 | alpha | outside | `packages/replication-holepunch` |
 | `@totem/sdk-tests` | 1.0.0 | excluded | excluded | `packages/sdk-tests` |

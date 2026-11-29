@@ -17,7 +17,7 @@ Three decisions are final for this RFC:
 2. **Workspace isolation is structural, not advisory.** Each workspace gets its own index handle (or a clearly partitioned index family). A shared index with a metadata filter is **not** acceptable as the sole isolation mechanism; `filterSearchResults` remains defense-in-depth, never the boundary.
 3. **`@totemsdk/qvac/vector` is stateful and host-only.** It is not a generic provider op: a `VectorIndex` is a live worker handle that outlives one `invoke()`. The adapter owns a handle registry; agents never reach it directly.
 
-`@totemsdk/qvac/rag` becomes a **compatibility adapter** over the new backend for one minor, then is removed in the next major.
+Because the SDK is prerelease, `@totemsdk/qvac/rag` is **removed in the same change** as the new backend lands. There is no compatibility adapter and no deprecation window: retrieval lives only in `@totemsdk/intelligence/rag`.
 
 ## 2. Why now
 
@@ -155,11 +155,10 @@ The migration MUST preserve these properties:
 | Change | Version |
 |---|---|
 | New `@totemsdk/qvac/vector` subpath; new `RagIndexBackend` type; chunker | `@totemsdk/qvac` minor (`0.3.0`), `@totemsdk/intelligence` minor (`0.3.0`) — 0.x breaking changes use minor per release policy |
-| `@totemsdk/qvac/rag` compatibility adapter (deprecated, one minor) | same minor |
+| Delete `@totemsdk/qvac/rag` and its `rag*` domain wrappers | `@totemsdk/qvac` minor (prerelease breaking) |
 | Snapshot bump to 0.25.0; remove `rag*` from the audit catalog | `@totemsdk/qvac` minor |
-| Delete the `/rag` subpath and the 0.24 shim | next major |
 
-The current 0.24 wrappers stay callable until the compatibility adapter lands. Consumers get a deprecation note and a migration table, not a silent removal.
+The SDK is prerelease: the old subpath is deleted in the same change as the new backend. Consumers migrate to `@totemsdk/intelligence/rag`; there is no shim.
 
 ## 8. Delivery stages
 
@@ -169,11 +168,9 @@ The current 0.24 wrappers stay callable until the compatibility adapter lands. C
 
 **V2 — Totem retrieval backend.** `RagIndexBackend` in `@totemsdk/intelligence`; deterministic chunker; `id → docRef` map and snapshot refs in Storage; `embedBatch` ingestion; workspace registry. *Status (2026-11-29): implemented — `@totemsdk/intelligence/rag` with the `totem:chunking:v1` chunker, an in-memory `RagDocumentStore` reference and fake-vector tests; the QVAC 0.25 adapter wiring and SQLite store land with V3.*
 
-**V3 — Compatibility adapter.** Reimplement `@totemsdk/qvac/rag` over `RagIndexBackend`, keeping the 0.24 op names and result shapes; mark deprecated; keep `filterSearchResults` and `failClosed` behavior unchanged.
+**V3 — Wire and delete.** Add the QVAC 0.25 ports (`embed`/`embedBatch` → `RagEmbeddingPort`; `@totemsdk/qvac/vector` → `RagVectorPort`) and a durable `RagDocumentStore`. Delete `@totemsdk/qvac/rag` and the `domains/rag.ts` wrappers outright; keep `filterSearchResults` / `failClosed` on the new backend path. *Status (2026-11-29): in progress.*
 
 **V4 — Pin move.** `QVAC_API_SNAPSHOT` → `0.25.0` (track `0.25`), remove the nine `rag*` ops from the audit, `--strict-drift` clean. Publish the minor releases.
-
-**V5 — Removal.** Delete the `/rag` subpath and the 0.24 shim in the next major after a deprecation window.
 
 ## 9. Mandatory test vectors
 
@@ -188,7 +185,7 @@ The current 0.24 wrappers stay callable until the compatibility adapter lands. C
 9. A long `add`/`search` can be cancelled by its `requestId`; cancellation does not corrupt the index.
 10. `deleteWorkspace` removes docs, snapshots and the index; historical artifact digests/tombstones remain.
 11. Embedding-dimension mismatch (`add` vs `create`) rejects and does not partially write.
-12. The 0.24 compatibility adapter produces the same `RagSearchResult` shape as the old op for the same fixture.
+12. The legacy `/rag` subpath and every `rag*` provider op are absent from the package exports and the drift catalog.
 
 ## 10. Open questions
 
@@ -199,4 +196,4 @@ The current 0.24 wrappers stay callable until the compatibility adapter lands. C
 5. **Model upgrade:** when the embedding model changes, re-embed everything, or keep per-model indexes and route by model id?
 6. **`ragChunk` compatibility:** should the chunker live in `@totemsdk/intelligence` or a separate retrieval package to avoid growing the core?
 
-**Decision rule:** do not move the pin to 0.25 until V1–V3 land and the isolation/restart vectors pass. The 0.24 pin is a deliberate, tested compatibility line, not an accident.
+**Decision rule:** do not move the pin to 0.25 until V1–V3 land and the isolation/restart vectors pass. Because the SDK is prerelease, the legacy `/rag` surface is deleted in the same change rather than carried as a shim.

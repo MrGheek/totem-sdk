@@ -24,11 +24,7 @@
 import type { QvacSdkLike } from './qvac-sdk.js';
 import { createQvacIntelligenceProvider } from './provider.js';
 
-export type QvacNativeCapability =
-  | 'completion'
-  | 'streaming'
-  | 'cancellation'
-  | 'rag';
+export type QvacNativeCapability = 'completion' | 'streaming' | 'cancellation';
 
 export type QvacNativeRuntimeKind = 'native' | 'injected' | 'mock';
 
@@ -206,19 +202,6 @@ async function invokeCancellation(sdk: QvacSdkLike): Promise<void> {
   }
 }
 
-async function invokeRag(sdk: QvacSdkLike): Promise<void> {
-  const provider = createQvacIntelligenceProvider({ sdk, defaultTimeoutMs: 30_000 });
-  const result = await provider.invoke({
-    domain: 'rag',
-    op: 'ragSearch',
-    params: { query: 'native-qualification' },
-    requestId: 'native-qualify-rag',
-  });
-  if (result.ok !== true) {
-    throw new Error(`rag probe failed: ${result.code ?? 'unknown'} ${result.message ?? ''}`.trim());
-  }
-}
-
 async function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -237,5 +220,4 @@ const BUILTIN_PROBES: readonly QvacNativeQualificationProbe[] = [
   { capability: 'completion', run: invokeCompletion },
   { capability: 'streaming', run: invokeStreaming },
   { capability: 'cancellation', run: invokeCancellation },
-  { capability: 'rag', run: invokeRag },
 ];

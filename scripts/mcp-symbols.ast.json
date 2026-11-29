@@ -16560,7 +16560,7 @@
         "QVAC_OP_SHAPES": {
           "kind": "const",
           "signature": "QVAC_OP_SHAPES: Readonly<Record<string, QvacOpShape>> = { vlaPreprocessImage: { kind: 'positional', argKeys: ['pixels', 'width', 'height', 'options'] }, vlaPadState: { kind: 'positional', argKeys: ['s",
-          "doc": "Op-shape table for the 54-op curated QVAC catalog (0.24.x line). Every op not listed\nhere defaults to `record` — positional/callback are the only deviations."
+          "doc": "Op-shape table for the 45-op curated QVAC catalog (0.25 line). Every op not listed\nhere defaults to `record` — positional/callback are the only deviations."
         },
         "qvacOpShape": {
           "kind": "function",
@@ -16579,7 +16579,7 @@
         "QvacOpShape": {
           "kind": "type",
           "signature": "export type QvacOpShape = | { readonly kind: 'record' } | { readonly kind: 'positional'",
-          "doc": "How a QVAC operation must be invoked on the SDK surface, because the\nupstream `@qvac/sdk@0.24.2` surface is not uniformly record-param:\n\n - `record`      — the default: `sdk[op](params, opts?)`.\n - `positional`  — exotic helpers that take positional args:\n                   `sdk[op](...argKeys.map(k => params[k]), opts?)`.\n                   e.g. `vlaPreprocessImage(pixels, width, height, options?)`\n                   and `vlaPadState(state, targetDim?)`.\n - `callback`    — event-subscription helpers that take a handler function\n                   and return a teardown:\n                   `sdk[op](params[paramKey])` → data becomes\n                   `{ unsubscribe }`. e.g. `subscribeServerLogs(handler)`.\n\nThe mapped op-shape catalog lives in {@link QVAC_OP_SHAPES} and is mirrored\nby the per-op `shape` field in `api-snapshot.ts`."
+          "doc": "How a QVAC operation must be invoked on the SDK surface, because the\nupstream `@qvac/sdk@0.25.0` surface is not uniformly record-param:\n\n - `record`      — the default: `sdk[op](params, opts?)`.\n - `positional`  — exotic helpers that take positional args:\n                   `sdk[op](...argKeys.map(k => params[k]), opts?)`.\n                   e.g. `vlaPreprocessImage(pixels, width, height, options?)`\n                   and `vlaPadState(state, targetDim?)`.\n - `callback`    — event-subscription helpers that take a handler function\n                   and return a teardown:\n                   `sdk[op](params[paramKey])` → data becomes\n                   `{ unsubscribe }`. e.g. `subscribeServerLogs(handler)`.\n\nThe mapped op-shape catalog lives in {@link QVAC_OP_SHAPES} and is mirrored\nby the per-op `shape` field in `api-snapshot.ts`."
         },
         "QvacProviderOptions": {
           "kind": "interface",
@@ -16598,16 +16598,16 @@
         },
         "QVAC_PROVIDER_VERIFIED_CLAIMS": {
           "kind": "const",
-          "signature": "QVAC_PROVIDER_VERIFIED_CLAIMS = { provider: 'qvac', level: 'adapter-verified', boundary: 'Provider-retained crash/disk behavior (orphan-chunk reindexing, in-flight run ' + 'survival) is exercised agai"
+          "signature": "QVAC_PROVIDER_VERIFIED_CLAIMS = { provider: 'qvac', level: 'adapter-verified', boundary: 'Provider-retained crash/disk behavior (in-flight run survival across a ' + 'runtime restart) is exercised agai"
         },
         "verifyQvacRuntimeBehavior": {
           "kind": "function",
           "signature": "verifyQvacRuntimeBehavior(input: VerifyQvacRuntimeBehaviorInput): Promise<QvacRuntimeVerificationMark>",
-          "doc": "Exercise the injected runtime against the three Phase 3a scenarios and\nreturn a `adapter-verified` mark. Throws on any violation — a scenario\nthat the runtime fails is surfaced, never relabelled as an SDK guarantee."
+          "doc": "Exercise the injected runtime against the two Phase 3a scenarios and\nreturn a `adapter-verified` mark. Throws on any violation — a scenario\nthat the runtime fails is surfaced, never relabelled as an SDK guarantee."
         },
         "QvacRuntimeBehaviorScenario": {
           "kind": "type",
-          "signature": "export type QvacRuntimeBehaviorScenario = | 'in-flight-runs-die-with-runtime' | 'restart-does-not-resume' | 'orphan-chunk-reindexing'"
+          "signature": "export type QvacRuntimeBehaviorScenario = | 'in-flight-runs-die-with-runtime' | 'restart-does-not-resume'"
         },
         "QvacRuntimeObservation": {
           "kind": "interface",
@@ -16633,7 +16633,7 @@
         },
         "QvacNativeCapability": {
           "kind": "type",
-          "signature": "export type QvacNativeCapability = | 'completion' | 'streaming' | 'cancellation' | 'rag'"
+          "signature": "export type QvacNativeCapability = 'completion' | 'streaming' | 'cancellation'"
         },
         "QvacNativeQualificationFailure": {
           "kind": "interface",
@@ -16751,112 +16751,6 @@
         "QvacEmbedOps": {
           "kind": "interface",
           "signature": "export interface QvacEmbedOps"
-        },
-        "ragAdapter": {
-          "kind": "function",
-          "signature": "ragAdapter(provider: IntelligenceProvider): QvacRagOps"
-        },
-        "RAG_WORKSPACE_OPS": {
-          "kind": "const",
-          "signature": "RAG_WORKSPACE_OPS: readonly [\"ragSearch\", \"ragIngest\", \"ragSaveEmbeddings\", \"ragDeleteEmbeddings\", \"ragReindex\", \"ragListWorkspaces\", \"ragCloseWorkspace\", \"ragDeleteWorkspace\"]",
-          "doc": "Workspace-scoped RAG operations the content gate governs."
-        },
-        "RAG_DESTRUCTIVE_OPS": {
-          "kind": "const",
-          "signature": "RAG_DESTRUCTIVE_OPS: readonly [\"ragDeleteEmbeddings\", \"ragDeleteWorkspace\", \"ragCloseWorkspace\", \"ragReindex\"]",
-          "doc": "Delete-family ops — revoked entitlements must never trigger these."
-        },
-        "CONTENT_DENY_CODE": {
-          "kind": "const",
-          "signature": "CONTENT_DENY_CODE: IntelligenceErrorCode",
-          "doc": "Code for content-access denials."
-        },
-        "evaluateContentAccess": {
-          "kind": "function",
-          "signature": "evaluateContentAccess(policy: ContentAccessPolicy, domain: string, op: string, params: Record<string, unknown>, context: IntelligenceContext | undefined): ContentAccessDecision",
-          "doc": "Decide whether a RAG operation may proceed for the calling principal.\n\nPurely a policy function — no provider interaction. Returns the effective\nparams (with `workspaceId` rewritten when the caller left it unset and has\nexactly one entitled workspace, so the provider never sees an un-scoped\nretrieval) or a denial."
-        },
-        "createContentAccessGatedProvider": {
-          "kind": "function",
-          "signature": "createContentAccessGatedProvider(policy: ContentAccessPolicy, provider: IntelligenceProvider): IntelligenceProvider",
-          "doc": "Wrap a provider with workspace-scoped content gating (RFC-007 §5).\n\nThe returned provider keeps the host provider's id/capabilities/cancel/close\nand forwards only gated RAG operations. Denials are returned as\n`POLICY_REJECTED` results — never by touching provider storage."
-        },
-        "ContentWorkspaceEntitlement": {
-          "kind": "interface",
-          "signature": "export interface ContentWorkspaceEntitlement",
-          "doc": "A principal's entitlement to content. Content is addressed by workspace:\na principal may search/ingest/lifecycle exactly the workspaces listed, and\nnothing else."
-        },
-        "ContentAccessPolicy": {
-          "kind": "interface",
-          "signature": "export interface ContentAccessPolicy"
-        },
-        "ContentAccessDecision": {
-          "kind": "interface",
-          "signature": "export interface ContentAccessDecision"
-        },
-        "RagWorkspaceOp": {
-          "kind": "type",
-          "signature": "export type RagWorkspaceOp = (typeof RAG_WORKSPACE_OPS)[number]"
-        },
-        "ragDomain": {
-          "kind": "const",
-          "signature": "ragDomain = 'rag' as const"
-        },
-        "RagChunkParams": {
-          "kind": "interface",
-          "signature": "export interface RagChunkParams"
-        },
-        "RagDoc": {
-          "kind": "interface",
-          "signature": "export interface RagDoc"
-        },
-        "RagEmbeddedDoc": {
-          "kind": "interface",
-          "signature": "export interface RagEmbeddedDoc"
-        },
-        "RagSaveEmbeddingsResult": {
-          "kind": "interface",
-          "signature": "export interface RagSaveEmbeddingsResult"
-        },
-        "RagSearchParams": {
-          "kind": "interface",
-          "signature": "export interface RagSearchParams"
-        },
-        "RagSearchResult": {
-          "kind": "interface",
-          "signature": "export interface RagSearchResult"
-        },
-        "RagReindexParams": {
-          "kind": "interface",
-          "signature": "export interface RagReindexParams"
-        },
-        "RagWorkspaceInfo": {
-          "kind": "interface",
-          "signature": "export interface RagWorkspaceInfo"
-        },
-        "RagIngestParams": {
-          "kind": "interface",
-          "signature": "export interface RagIngestParams"
-        },
-        "RagSaveEmbeddingsParams": {
-          "kind": "interface",
-          "signature": "export interface RagSaveEmbeddingsParams"
-        },
-        "RagDeleteEmbeddingsParams": {
-          "kind": "type",
-          "signature": "export type RagDeleteEmbeddingsParams = { id?: string | string[]"
-        },
-        "RagCloseWorkspaceParams": {
-          "kind": "interface",
-          "signature": "export interface RagCloseWorkspaceParams"
-        },
-        "RagDeleteWorkspaceParams": {
-          "kind": "interface",
-          "signature": "export interface RagDeleteWorkspaceParams"
-        },
-        "QvacRagOps": {
-          "kind": "interface",
-          "signature": "export interface QvacRagOps"
         },
         "asrAdapter": {
           "kind": "function",

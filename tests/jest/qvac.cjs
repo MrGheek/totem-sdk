@@ -12,6 +12,7 @@ module.exports = {
   moduleNameMapper: {
     '^@totemsdk/intelligence$': '<rootDir>/packages/intelligence/src/index.ts',
     '^@totemsdk/intelligence/training$': '<rootDir>/packages/intelligence/src/training/index.ts',
+    '^@totemsdk/intelligence/rag$': '<rootDir>/packages/intelligence/src/rag/index.ts',
     '^@totemsdk/intelligence/constants$': '<rootDir>/packages/intelligence/src/constants.ts',
     '^@totemsdk/intelligence/errors$': '<rootDir>/packages/intelligence/src/errors.ts',
     '^@totemsdk/intelligence/types$': '<rootDir>/packages/intelligence/src/types.ts',

@@ -1,22 +1,22 @@
 /**
- * Vendored type surface of `@qvac/sdk@0.24.2` — reconstructed faithfully from
+ * Vendored type surface of `@qvac/sdk@0.25.0` — reconstructed faithfully from
  * the real package declarations (see below) so `@totemsdk/qvac` source can
  * typecheck against genuine upstream signatures WITHOUT installing the heavy
  * `@qvac/sdk` runtime (native/bare worker binaries) into this workspace.
  *
  * Provenance / transcription:
  *   - Functional signatures transcribed verbatim from
- *     `@qvac/sdk@0.24.2` `dist/src/client/api/*.d.ts` (npm tarball).
+ *     `@qvac/sdk@0.25.0` `dist/src/client/api/*.d.ts` (npm tarball).
  *   - The training surface (`FinetuneRunParams`, `FinetuneProgress`,
  *     `FinetuneResult`, handle overloads) is transcribed from
- *     `@qvac/inference@0.24.2` `dist/schemas/finetune.d.ts`.
+ *     `@qvac/inference@0.25.0` `dist/schemas/finetune.d.ts`.
  *   - Remaining structural types are the earlier `@qvac/inference@0.19.1`
  *     shapes that still exist in the 0.24.x line the adapter targets.
  *   - This is a curated subset covering exactly the surface the adapter
  *     catalog (QVAC_API_SNAPSHOT) consumes, NOT the entire upstream API.
  *
  * Drift guard: `scripts/verify-qvac-api-drift.mjs` (CI step
- * `validate:qvac-drift`) installs the REAL `@qvac/sdk@0.24.2` in a scratch
+ * `validate:qvac-drift`) installs the REAL `@qvac/sdk@0.25.0` in a scratch
  * dir and compares its actual export surface against the snapshot, so a
  * rename/removal upstream fails CI even though the types below age gracefully.
  *
@@ -29,8 +29,8 @@
 /**
  * A promise-like value that carries an upstream requestId synchronously on the
  * promise object itself (real QVAC decorated promises: `loadModel`,
- * `downloadAsset`, `embed`, `transcribe`, `bciTranscribe`, `ragIngest`,
- * `ragSaveEmbeddings`, `ragReindex`, `translate`'s result object, `finetune`).
+ * `downloadAsset`, `embed`, `transcribe`, `bciTranscribe`, `translate`'s
+ * result object, `finetune`).
  */
 export interface RequestIdDecoratedPromise<T> extends Promise<T> {
   readonly requestId: string;
@@ -239,104 +239,6 @@ export declare function embed(
   params: { modelId: string; text: string[] },
   options?: unknown,
 ): RequestIdDecoratedPromise<{ embedding: number[][]; stats?: EmbedStats }>;
-
-// ---------------------------------------------------------------------------
-// RAG
-// ---------------------------------------------------------------------------
-export interface RagDoc {
-  id?: string;
-  content: string;
-  metadata?: unknown;
-  embedding?: unknown;
-}
-export interface RagEmbeddedDoc {
-  id: string;
-  content: string;
-  metadata?: unknown;
-}
-export interface RagSearchResult {
-  doc: unknown;
-  score: number;
-  details?: unknown;
-}
-export interface RagWorkspaceInfo {
-  id: string;
-  name?: string;
-  open: boolean;
-  documents?: number;
-}
-export interface RagChunkParams {
-  content: string;
-  chunkSize?: number;
-  chunkOverlap?: number;
-  chunkStrategy?: string;
-  splitStrategy?: string;
-  [key: string]: unknown;
-}
-export interface RagIngestParams {
-  documents: unknown[];
-  embeddingModelId: string;
-  workspaceId?: string;
-  chunkOpts?: Record<string, unknown>;
-  [key: string]: unknown;
-}
-export interface RagSaveEmbeddingsParams {
-  chunks: RagEmbeddedDoc[];
-  embeddingModelId: string;
-  workspaceId?: string;
-  [key: string]: unknown;
-}
-export interface RagSearchParams {
-  text: string;
-  embeddingModelId: string;
-  workspaceId?: string;
-  topK?: number;
-  [key: string]: unknown;
-}
-export interface RagReindexParams {
-  workspaceId?: string;
-  [key: string]: unknown;
-}
-export interface RagDeleteEmbeddingsParams {
-  id?: string | string[];
-  workspaceId?: string;
-  [key: string]: unknown;
-}
-export interface RagCloseWorkspaceParams {
-  workspaceId: string;
-  deleteOnClose?: boolean;
-}
-export interface RagDeleteWorkspaceParams {
-  workspaceId: string;
-}
-export interface RagSaveEmbeddingsResult {
-  id: string;
-  status: 'ok' | 'error';
-  error?: unknown;
-}
-export interface RagReindexResult {
-  reindexed: boolean;
-  [key: string]: unknown;
-}
-
-export declare function ragChunk(params: RagChunkParams, options?: unknown): Promise<RagDoc[]>;
-export declare function ragIngest(
-  params: RagIngestParams,
-  options?: unknown,
-): RequestIdDecoratedPromise<{ processed: RagSaveEmbeddingsResult[]; droppedIndices: number[] }>;
-export declare function ragSaveEmbeddings(
-  params: RagSaveEmbeddingsParams,
-  options?: unknown,
-): RequestIdDecoratedPromise<RagSaveEmbeddingsResult[]>;
-export declare function ragSearch(params: RagSearchParams, options?: unknown): Promise<RagSearchResult[]>;
-export declare function ragDeleteEmbeddings(params: RagDeleteEmbeddingsParams, options?: unknown): Promise<void>;
-export declare function ragReindex(
-  params: RagReindexParams,
-  options?: unknown,
-): RequestIdDecoratedPromise<RagReindexResult>;
-export declare function ragListWorkspaces(options?: unknown): Promise<RagWorkspaceInfo[]>;
-export declare function ragCloseWorkspace(params?: RagCloseWorkspaceParams, options?: unknown): Promise<void>;
-export declare function ragDeleteWorkspace(params: RagDeleteWorkspaceParams, options?: unknown): Promise<void>;
 
 // ---------------------------------------------------------------------------
 // ASR — transcribe / transcribeStream / bciTranscribe / bciTranscribeStream
@@ -845,7 +747,7 @@ export declare function subscribeServerLogs(handler: ServerLogHandler): () => vo
 export type CancelKind =
   | 'completion' | 'batchCompletion' | 'embeddings' | 'transcribe' | 'translate'
   | 'diffusion' | 'world' | 'audiogen' | 'tts' | 'ocr' | 'vla' | 'finetune'
-  | 'loadModel' | 'downloadAsset' | 'rag';
+  | 'loadModel' | 'downloadAsset';
 export type CancelClientInput =
   | { requestId: string; clearCache?: boolean }
   | { operation: 'request'; requestId: string; clearCache?: boolean }

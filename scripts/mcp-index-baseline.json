@@ -1,6 +1,6 @@
 {
   "note": "Per-package exported-symbol counts + total, used by scripts/verify-mcp-index.mjs to catch a package silently losing exports. Regenerate with: node scripts/verify-mcp-index.mjs --update",
-  "totalSymbols": 4840,
+  "totalSymbols": 4824,
   "packages": {
     "@totemsdk/act-core": 174,
     "@totemsdk/act-training": 7,
@@ -62,7 +62,7 @@
     "@totemsdk/proofgraph": 66,
     "@totemsdk/provider-bond": 92,
     "@totemsdk/pubsub-transport": 15,
-    "@totemsdk/qvac": 178,
+    "@totemsdk/qvac": 153,
     "@totemsdk/raster-proof": 54,
     "@totemsdk/realtime": 24,
     "@totemsdk/recursive-mast": 205,

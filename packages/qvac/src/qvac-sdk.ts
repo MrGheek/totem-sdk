@@ -29,7 +29,7 @@ export interface QvacCallResult {
 
 /**
  * How a QVAC operation must be invoked on the SDK surface, because the
- * upstream `@qvac/sdk@0.24.2` surface is not uniformly record-param:
+ * upstream `@qvac/sdk@0.25.0` surface is not uniformly record-param:
  *
  *  - `record`      — the default: `sdk[op](params, opts?)`.
  *  - `positional`  — exotic helpers that take positional args:
@@ -50,7 +50,7 @@ export type QvacOpShape =
   | { readonly kind: 'callback'; readonly paramKey: string };
 
 /**
- * Op-shape table for the 54-op curated QVAC catalog (0.24.x line). Every op not listed
+ * Op-shape table for the 45-op curated QVAC catalog (0.25 line). Every op not listed
  * here defaults to `record` — positional/callback are the only deviations.
  */
 export const QVAC_OP_SHAPES: Readonly<Record<string, QvacOpShape>> = {
@@ -98,7 +98,7 @@ export interface QvacSdkLike {
   readonly version?: string;
   /**
    * Canonical op callables, keyed by op name (e.g. `completion`, `embed`,
-   * `ragSearch`). The default handler resolves `sdk[op]` when present and
+   * `transcribe`). The default handler resolves `sdk[op]` when present and
    * throws NOT_IMPLEMENTED otherwise.
    */
   readonly [op: string]: unknown;

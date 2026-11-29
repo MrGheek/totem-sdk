@@ -14,7 +14,7 @@ pnpm add @totemsdk/qvac @qvac/sdk
 
 `@qvac/sdk` is consumed at runtime only: the adapter has **no manifest peer on
 the heavy native SDK**. Its type surface is vendored from the real
-`@qvac/sdk@0.24.2` declarations and made ambient at build time, so the package
+`@qvac/sdk@0.25.0` declarations and made ambient at build time, so the package
 typechecks against genuine upstream signatures (real `CompletionParams`,
 stream/run/session shapes, adapter param types) without dragging the QVAC
 native binaries into the install. A CI drift audit
@@ -56,12 +56,12 @@ stays QVAC-free.
 While the SDK is unresolved the provider advertises the full canonical domain
 set. Once an SDK is injected, loaded via `sdkLoader`, or lazily required,
 `provider.capabilities` reflects which domains actually have at least one
-callable operation on the SDK — a runtime without the RAG plugin stops
-advertising `intelligence:rag`.
+callable operation on the SDK — a runtime without the embedding plugin stops
+advertising `intelligence:embed`.
 
 ```ts
 const provider = createQvacIntelligenceProvider({ sdk: qvac });
-provider.capabilities; // e.g. ['intelligence:llm', 'intelligence:rag', …]
+provider.capabilities; // e.g. ['intelligence:llm', 'intelligence:embed', …]
 provider.discoverCapabilities(); // same, explicit re-derivation
 ```
 
@@ -72,16 +72,19 @@ provider. They are thin: dispatch, usage extraction, cancellation, and error
 mapping all stay in the shared provider.
 
 ```ts
-import { createQvacIntelligenceProvider, llmAdapter, ragAdapter } from '@totemsdk/qvac';
+import { createQvacIntelligenceProvider, llmAdapter, embedAdapter } from '@totemsdk/qvac';
 
 const provider = createQvacIntelligenceProvider({ sdk: qvac });
 
 const completion = llmAdapter(provider).completion;
 const result = await completion({ modelId: 'qvac-llm', history: [{ role: 'user', content: 'Summarize this invoice' }] });
 
-const { ragSearch } = ragAdapter(provider);
-const hits = await ragSearch({ embeddingModelId: 'qvac-embed', text: 'invoice 42', topK: 5 });
+const { embed } = embedAdapter(provider);
+const vector = await embed({ modelId: 'qvac-embed', text: 'invoice 42' });
 ```
+
+Retrieval is no longer a QVAC domain. See `@totemsdk/intelligence/rag` plus
+`@totemsdk/qvac/retrieval` for the 0.25 embedding/vector ports.
 
 ## Security & trust
 
@@ -118,12 +121,11 @@ The module must export `{ identity, sdk }`; see
 
 `pnpm validate:qvac-drift` is fail-closed by default: it refuses to run when it
 cannot resolve upstream, then audits the pinned snapshot (`api-snapshot.ts`)
-against the real package. The snapshot is pinned to the **0.24.x line**
-(`@qvac/sdk@0.24.2`); upstream 0.25.0 is newer but removes the `rag*` surface
-that `@totemsdk/intelligence` still exposes, so the gate reports that as a
-separate migration note rather than a stale snapshot. Pass `--strict-drift` to
-fail on any version difference, and `--best-effort` to downgrade network
-failures for discovery runs. The CI workflow runs the gate with `--strict`.
+against the real package. The snapshot is pinned to **`@qvac/sdk@0.25.0`**
+(track `0.25`) and audits the 45-op curated catalog; the nine `rag*` helpers
+removed upstream are not part of it. Pass `--strict-drift` to fail on any
+version difference, and `--best-effort` to downgrade network failures for
+discovery runs. The CI workflow runs the gate with `--strict`.
 
 ## Shapes & upstream parity
 
@@ -201,14 +203,16 @@ and snapshot recovery are specified in
 | `.` | `createQvacIntelligenceProvider` + provider types + domain adapters |
 | `/training` | `createQvacTrainingPort` — RFC-077 concrete `TrainingPort` (owns the long-running `FinetuneHandle`) |
 | `/vector` | `createQvacVectorClient` — RFC-088 0.25 vector-index handle registry + validation |
+| `/retrieval` | `createQvacRagEmbeddingPort` / `createQvacRagVectorPort` — 0.25 ports for `@totemsdk/intelligence/rag` |
 | `/edge` | `createQvacEdgeIntelligencePort` (port shape) |
 | `/raw` | raw QVAC SDK surface — `createQvacRawClient` pass-through + types |
-| `/llm`, `/embed`, `/rag`, `/asr`, `/translate`, `/tts`, `/diffusion`, `/ocr`, `/classify`, `/audiogen`, `/video`, `/vla`, `/world`, `/models`, `/system`, `/plugins` | Typed per-domain adapter modules |
+| `/llm`, `/embed`, `/asr`, `/translate`, `/tts`, `/diffusion`, `/ocr`, `/classify`, `/audiogen`, `/video`, `/vla`, `/world`, `/models`, `/system`, `/plugins` | Typed per-domain adapter modules |
 
-> **Retrieval migration:** the `/rag` domain wraps the 0.24 `rag*` surface.
-> Upstream 0.25 removes it in favour of `createVectorIndex` / `loadVectorIndex`;
-> see [RFC-088](../../docs/rfc/RFC-088-QVAC-VECTOR-INDEX-MIGRATION.md). The
-> adapter stays pinned to the 0.24.x line until that migration lands.
+> **Retrieval:** the `/rag` domain was removed with QVAC 0.25's `rag*` helpers.
+> Documents, chunking, workspaces and snapshots live in
+> [`@totemsdk/intelligence/rag`](../intelligence/README.md); this package
+> provides only the embedding/vector ports in `/retrieval`. See
+> [RFC-088](../../docs/rfc/RFC-088-QVAC-VECTOR-INDEX-MIGRATION.md).
 
 ## License
 
