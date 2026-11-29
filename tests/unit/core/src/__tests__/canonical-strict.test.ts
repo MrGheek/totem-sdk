@@ -47,6 +47,38 @@ describe('canonicalJsonStrict — encoding (RFC 8785 JCS subset)', () => {
     cyclic.self = cyclic;
     expect(() => canonicalJsonStrict(cyclic)).toThrow(/cyclic/);
   });
+
+  it('rejects sparse arrays instead of silently emitting holes', () => {
+    const sparse = [1];
+    sparse[2] = 3;
+    expect(() => canonicalJsonStrict(sparse)).toThrow(/sparse array hole/);
+    expect(() => hashCanonicalStrict('D', sparse)).toThrow(/sparse array hole/);
+  });
+
+  it('rejects non-plain objects (Date, Map, class instances)', () => {
+    expect(() => canonicalJsonStrict(new Date(0))).toThrow(/non-plain object \(Date\)/);
+    expect(() => canonicalJsonStrict(new Map([['a', 1]]))).toThrow(/non-plain object \(Map\)/);
+    class Box {
+      constructor(readonly value = 1) {}
+    }
+    expect(() => canonicalJsonStrict(new Box())).toThrow(/non-plain object \(Box\)/);
+  });
+
+  it('accepts null-prototype objects but rejects lone surrogates', () => {
+    const bare = Object.create(null) as Record<string, unknown>;
+    bare.a = 1;
+    expect(canonicalJsonStrict(bare)).toBe('{"a":1}');
+
+    expect(() => canonicalJsonStrict('\ud800')).toThrow(/lone high surrogate/);
+    expect(() => canonicalJsonStrict({ ['\udc00']: 1 })).toThrow(/lone low surrogate/);
+    // A valid surrogate pair is well-formed and must still encode.
+    expect(canonicalJsonStrict('😀')).toBe('"😀"');
+  });
+
+  it('rejects integers beyond the safe range', () => {
+    expect(() => canonicalJsonStrict({ n: Number.MAX_SAFE_INTEGER + 1 }))
+      .toThrow(/unsafe integer/);
+  });
 });
 
 describe('hashCanonicalStrict — golden digests', () => {
