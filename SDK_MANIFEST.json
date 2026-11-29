@@ -4,7 +4,7 @@
   "description": "Machine-readable index of all @totemsdk packages — for AI agents, tooling, and developers. Updated 2026-10-20.",
   "license": "Apache-2.0",
   "org": "@totemsdk",
-  "total": 77,
+  "total": 78,
   "domains": {
     "cryptographic-foundation": {
       "description": "WOTS signatures, TreeKey hierarchy, MMR proofs, KISSVM, MAST, TxPoW",
@@ -126,6 +126,12 @@
       "description": "Eefi generic contracts — capital, market, risk and exercise agreements over MASH-authorized Omnia execution",
       "packages": [
         "@totemsdk/eefi"
+      ]
+    },
+    "experience": {
+      "description": "Experience Spine — typed activity, control origin and independently verifiable Episode commitments over the Storage Journal",
+      "packages": [
+        "@totemsdk/experience"
       ]
     }
   },
@@ -2286,6 +2292,16 @@
         },
         "./translate": "dist/domains/translate.{js,d.ts}",
         "./tts": "dist/domains/tts.{js,d.ts}",
+        "./vector": {
+          "import": {
+            "types": "./dist/vector.d.ts",
+            "default": "./dist/vector.js"
+          },
+          "require": {
+            "types": "./dist/cjs/vector.d.ts",
+            "default": "./dist/cjs/vector.js"
+          }
+        },
         "./video": "dist/domains/video.{js,d.ts}",
         "./vla": "dist/domains/vla.{js,d.ts}",
         "./world": "dist/domains/world.{js,d.ts}"
@@ -2465,6 +2481,33 @@
       "custody": {
         "classification": "non-custodial",
         "reason": "Holepunch replication adapters — hold no on-chain value"
+      }
+    },
+    {
+      "name": "@totemsdk/experience",
+      "version": "0.1.0",
+      "description": "Experience Spine (Phase 1) — typed activity, control origin, clock domains and independently verifiable Episode commitments over the Storage Journal",
+      "domain": "experience",
+      "keywords": [
+        "experience",
+        "episode",
+        "activity",
+        "control-origin",
+        "provenance",
+        "journal",
+        "types"
+      ],
+      "dependencies": {
+        "@totemsdk/core": "^1.8.0",
+        "@totemsdk/storage": "^0.3.0"
+      },
+      "exports": {
+        ".": "dist/index.{js,d.ts}"
+      },
+      "exportsDescription": "ExperienceEpisode, ExperienceActivity, sealEpisode(), verifyEpisode(), control origin, clock domains and interval commitments",
+      "custody": {
+        "classification": "non-custodial",
+        "reason": "activity/episode library — holds no on-chain value"
       }
     }
   ]

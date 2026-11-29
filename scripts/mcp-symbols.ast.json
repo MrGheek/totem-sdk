@@ -7844,6 +7844,106 @@
         }
       }
     },
+    "@totemsdk/experience": {
+      "symbols": {
+        "ControlOrigin": {
+          "kind": "type",
+          "signature": "export type ControlOrigin = | 'human-demonstration' | 'human-teleoperation' | 'autonomous' | 'scripted' | 'simulation' | 'mixed' | 'unknown'",
+          "doc": "`@totemsdk/experience` — Phase 1 thin Experience Spine (RFC-047).\n\nOwns only the domain semantics the existing packages do not provide:\ntyped activity, physical time alignment, control origin, and an Episode\ncommitment over a bounded Storage Journal interval. It does not implement a\nrecorder, graph, artifact store, authority, or decision receipt."
+        },
+        "EnvironmentMode": {
+          "kind": "type",
+          "signature": "export type EnvironmentMode = 'real' | 'simulated' | 'hybrid' | 'unknown'"
+        },
+        "ExperienceRef": {
+          "kind": "interface",
+          "signature": "export interface ExperienceRef",
+          "doc": "RFC-047 §7 — an identifier is not canonical just because it is called `id`."
+        },
+        "ExperienceScopedId": {
+          "kind": "interface",
+          "signature": "export interface ExperienceScopedId"
+        },
+        "ClockDomain": {
+          "kind": "interface",
+          "signature": "export interface ClockDomain",
+          "doc": "RFC-047 §17 — physical time is distinct from recording time."
+        },
+        "TimeAlignment": {
+          "kind": "interface",
+          "signature": "export interface TimeAlignment"
+        },
+        "ActivityKind": {
+          "kind": "type",
+          "signature": "export type ActivityKind = | 'observation' | 'human-control-input' | 'inference-reference' | 'decision-reference' | 'authorization-reference' | 'action-state-transition' | 'verification-reference' | '",
+          "doc": "RFC-047 §5 and §26.1 — typed activity."
+        },
+        "ExperienceActivity": {
+          "kind": "interface",
+          "signature": "export interface ExperienceActivity",
+          "doc": "The record stored in the Storage Journal as the journal entry's `record`."
+        },
+        "ExperienceSession": {
+          "kind": "interface",
+          "signature": "export interface ExperienceSession",
+          "doc": "RFC-047 §8 — a bounded recording session."
+        },
+        "EpisodeInterval": {
+          "kind": "interface",
+          "signature": "export interface EpisodeInterval",
+          "doc": "RFC-047 §9.2 / §10 — a bounded journal interval."
+        },
+        "EpisodeCompleteness": {
+          "kind": "interface",
+          "signature": "export interface EpisodeCompleteness"
+        },
+        "ExperienceEpisode": {
+          "kind": "interface",
+          "signature": "export interface ExperienceEpisode",
+          "doc": "RFC-047 §9.2 — the independently verifiable Episode commitment."
+        },
+        "EXPERIENCE_EPISODE_VERSION": {
+          "kind": "const",
+          "signature": "EXPERIENCE_EPISODE_VERSION = 1"
+        },
+        "computeActivityDigest": {
+          "kind": "function",
+          "signature": "computeActivityDigest(entry: JournalEntry<ExperienceActivity>): string",
+          "doc": "Content digest of one journal entry's as-stored record."
+        },
+        "computeIntervalDigest": {
+          "kind": "function",
+          "signature": "computeIntervalDigest(journalId: string, entries: readonly JournalEntry<ExperienceActivity>[]): string",
+          "doc": "Commitment to a bounded interval, binding the journal identity."
+        },
+        "computeEpisodeId": {
+          "kind": "function",
+          "signature": "computeEpisodeId(sessionId: string, journalId: string, intervalDigest: string, controlOrigin: ControlOrigin, environment: EnvironmentMode): string"
+        },
+        "sealEpisode": {
+          "kind": "function",
+          "signature": "sealEpisode(journal: Journal<ExperienceActivity>, input: SealEpisodeInput): Promise<ExperienceEpisode>"
+        },
+        "verifyEpisode": {
+          "kind": "function",
+          "signature": "verifyEpisode(journal: Journal<ExperienceActivity>, journalId: string, episode: ExperienceEpisode): Promise<EpisodeVerification>",
+          "doc": "Verify an Episode against a live journal."
+        },
+        "verifyEpisodeEntries": {
+          "kind": "function",
+          "signature": "verifyEpisodeEntries(journalId: string, entries: readonly JournalEntry<ExperienceActivity>[], episode: ExperienceEpisode): EpisodeVerification",
+          "doc": "Verify from as-stored entries (used by portable evidence bundles)."
+        },
+        "SealEpisodeInput": {
+          "kind": "interface",
+          "signature": "export interface SealEpisodeInput"
+        },
+        "EpisodeVerification": {
+          "kind": "interface",
+          "signature": "export interface EpisodeVerification"
+        }
+      }
+    },
     "@totemsdk/governance": {
       "symbols": {
         "ProposalStatus": {

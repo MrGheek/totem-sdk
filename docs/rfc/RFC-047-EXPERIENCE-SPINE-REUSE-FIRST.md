@@ -1,6 +1,6 @@
 # RFC-047 — Experience Spine (Reuse-First)
 
-Status: Approved for Phase-0 research only — no `@totemsdk/experience` package is authorised yet
+Status: Phase 1 (thin) authorised — `@totemsdk/experience@0.1.0` created 2026-11-29 per owner decision (Amendment C); the Phase-0 scope in §22 remains the basis for later phases and the broader domain
 Created: 2026-10-16
 Authors: Totem SDK Contributors
 Depends on: RFC-007 (Storage), RFC-017 (Decision Receipt Graph), RFC-019 (Governed Commerce), RFC-021–030 (Decision/Industrial runtime)
@@ -977,3 +977,19 @@ permission to view the referenced material.
   (added the environment⊥control-origin invariant).
 - **Unchanged** — §1–§25 reuse rules, package-boundary constraints and the Phase-0-only
   authorisation. No production implementation is authorised by this amendment.
+
+---
+
+## 32. Amendment C — Phase 1 authorisation (2026-11-29)
+
+The owner authorises a **thin Phase-1 `@totemsdk/experience` package** (Outcome A) under the
+§23 Phase-1 scope: typed activity, control origin, clock domains, Session/Episode composition,
+interval sealing and independent verification, reusing `@totemsdk/storage` Journal and
+`@totemsdk/core` canonical hashing.
+
+It introduces no recorder, graph, artifact store, authority, decision receipt, or
+training/evaluation engine. Episode verification remains ProofGraph-free.
+
+This supersedes the "not yet authorised" clause in §25 for the thin package only. §22 Phase-0
+remains the basis for later phases and the broader domain; Outcome B/C remains available if the
+thin package proves duplicative.

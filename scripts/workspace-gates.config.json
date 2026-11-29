@@ -907,6 +907,15 @@
         "classification": "non-custodial",
         "reason": "library; holds no on-chain value"
       }
+    },
+    "packages/experience": {
+      "status": "publishable",
+      "maturity": "alpha",
+      "supportTier": "outside",
+      "custody": {
+        "classification": "non-custodial",
+        "reason": "activity/episode library — holds no on-chain value"
+      }
     }
   }
 }
