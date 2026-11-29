@@ -1,6 +1,6 @@
 {
   "name": "@totemsdk/eefi",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Eefi generic contracts \u2014 neutral capital, market, risk and exercise agreement schemas with canonical digests",
   "main": "dist/cjs/index.js",
   "types": "dist/cjs/index.d.ts",

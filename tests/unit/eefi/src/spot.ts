@@ -1,0 +1,1 @@
+../../../../packages/eefi/src/spot.ts

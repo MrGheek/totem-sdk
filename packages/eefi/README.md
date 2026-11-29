@@ -71,6 +71,44 @@ const plan = applyEefiEscrowObservation({
 });
 ```
 
+## Verified spot exchange (RFC-054 v1)
+
+`createEefiSpotAcceptance`, `createEefiSpotReservation` and
+`createEefiSpotSwap` bind a taker's acceptance and both exclusive reservations
+to a signed quote. `applyEefiSpotEvent` runs the atomic two-leg state machine:
+claims require the shared hashlock and verified evidence (`confirmed`,
+`offchain-final` or `reconciled`); after a leg's timelock only the refund path
+is valid; a claim on one leg and a refund on the other is surfaced as
+`PARTIAL_SETTLEMENT`. No money moves here — Omnia/edge/kissvm execute what this
+validates.
+
+```ts
+import {
+  applyEefiSpotEvent,
+  createEefiSpotAcceptance,
+  createEefiSpotSwap,
+  eefiSpotHashlock,
+} from '@totemsdk/eefi';
+
+const acceptance = createEefiSpotAcceptance(quote, {
+  takerId: quote.takerId,
+  domain: quote.domain,
+  signatureRef: quote.signatureRef,
+  acceptedAtBlock: '100',
+});
+const swap = createEefiSpotSwap({
+  quote,
+  acceptance,
+  terms: { /* baseAmountAtoms, quoteAmountAtoms, ... */ },
+  reservations,
+  hashlock: eefiSpotHashlock(secret),
+  baseTimelockBlock: '300',
+  quoteTimelockBlock: '350',
+  currentBlock: '100',
+});
+const locked = applyEefiSpotEvent(swap, { type: 'lock', leg: 'base' }, '100');
+```
+
 ## Same-asset netting (RFC-088)
 
 `planNetting` produces a deterministic multilateral netting **proposal**:

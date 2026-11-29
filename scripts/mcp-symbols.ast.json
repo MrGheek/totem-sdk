@@ -7703,6 +7703,73 @@
           "kind": "interface",
           "signature": "export interface EefiEscrowPlan"
         },
+        "EefiSpotError": {
+          "kind": "class",
+          "signature": "export class EefiSpotError extends Error"
+        },
+        "applyEefiSpotEvent": {
+          "kind": "function",
+          "signature": "applyEefiSpotEvent(state: EefiSpotSwapV1, event: EefiSpotEvent, currentBlock: string): EefiSpotSwapV1",
+          "doc": "Apply one protocol event and return the next immutable swap state."
+        },
+        "createEefiSpotAcceptance": {
+          "kind": "function",
+          "signature": "createEefiSpotAcceptance(quote: EefiMarketAgreement, params: { takerId: string; domain: string; signatureRef: EefiHex; acceptedAtBlock: string; }): EefiSpotAcceptanceV1"
+        },
+        "createEefiSpotReservation": {
+          "kind": "function",
+          "signature": "createEefiSpotReservation(quote: EefiMarketAgreement, params: { reservationId: string; partyId: string; assetId: EefiHex; amountAtoms: EefiAtomAmount; expiresAtBlock: string; }): EefiSpotReservationV1"
+        },
+        "createEefiSpotSwap": {
+          "kind": "function",
+          "signature": "createEefiSpotSwap(params: { quote: EefiMarketAgreement; acceptance: EefiSpotAcceptanceV1; terms: EefiSpotTermsV1; reservations: readonly EefiSpotReservationV1[]; hashlock: EefiHex; baseTimelockBlock: string; quoteTimelockBlock: string; currentBlock: string; }): EefiSpotSwapV1"
+        },
+        "eefiSpotHashlock": {
+          "kind": "function",
+          "signature": "eefiSpotHashlock(secret: EefiHex): EefiHex",
+          "doc": "Domain-separated SHA3-256 commitment used as the shared HTLC hashlock."
+        },
+        "EefiSpotAcceptanceV1": {
+          "kind": "interface",
+          "signature": "export interface EefiSpotAcceptanceV1"
+        },
+        "EefiSpotErrorCode": {
+          "kind": "type",
+          "signature": "export type EefiSpotErrorCode = | 'QUOTE_EXPIRED' | 'QUOTE_TAMPERED' | 'DOMAIN_MISMATCH' | 'TAKER_MISMATCH' | 'SIGNATURE_MISMATCH' | 'NONCE_REPLAY' | 'RESERVATION_CONFLICT' | 'RESERVATION_EXPIRED' | '"
+        },
+        "EefiSpotEvent": {
+          "kind": "type",
+          "signature": "export type EefiSpotEvent = | { readonly type: 'lock'"
+        },
+        "EefiSpotEvidenceState": {
+          "kind": "type",
+          "signature": "export type EefiSpotEvidenceState = | 'prepared' | 'authorized' | 'broadcast' | 'confirmed' | 'offchain-final' | 'reconciled'"
+        },
+        "EefiSpotEvidenceV1": {
+          "kind": "interface",
+          "signature": "export interface EefiSpotEvidenceV1"
+        },
+        "EefiSpotLeg": {
+          "kind": "type",
+          "signature": "export type EefiSpotLeg = 'base' | 'quote'"
+        },
+        "EefiSpotLegStateV1": {
+          "kind": "interface",
+          "signature": "export interface EefiSpotLegStateV1"
+        },
+        "EefiSpotReservationV1": {
+          "kind": "interface",
+          "signature": "export interface EefiSpotReservationV1"
+        },
+        "EefiSpotSwapV1": {
+          "kind": "interface",
+          "signature": "export interface EefiSpotSwapV1"
+        },
+        "EefiSpotTermsV1": {
+          "kind": "interface",
+          "signature": "export interface EefiSpotTermsV1",
+          "doc": "Explicit leg amounts derived from the quote by the caller."
+        },
         "NettingError": {
           "kind": "class",
           "signature": "export class NettingError extends Error"

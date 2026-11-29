@@ -1,6 +1,6 @@
 # RFC-054 — Eefi Protocol 0.1: Verified Private Spot Exchange
 
-Status: Draft — proposed; implementation authorised for the **bilateral spot-exchange profile (v1)** only; **not started**
+Status: Draft — v1 **protocol core implemented** in `@totemsdk/eefi` (quote acceptance, exclusive reservations, atomic two-leg state machine, evidence gating); Omnia/edge/KISSVM execution wiring and Gate 0 real-node evidence remain open
 Created: 2026-10-20
 Authors: Totem SDK Contributors
 Depends on: RFC-036 (Settlement Verification), RFC-048 (Omnia Primitive Completeness), RFC-050 (Eefi Product Architecture), RFC-053 (Eefi Generic Contracts)

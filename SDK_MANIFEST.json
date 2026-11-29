@@ -2423,7 +2423,7 @@
     },
     {
       "name": "@totemsdk/eefi",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "description": "Neutral Eefi generic contracts — capital, market, risk and exercise agreement schemas with canonical digests",
       "domain": "programmable-capital",
       "keywords": [

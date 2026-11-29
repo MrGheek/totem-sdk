@@ -49,6 +49,28 @@ export type {
   EefiEscrowPlan,
 } from './escrow.js';
 
+// RFC-054 v1 — bilateral verified spot exchange (pure protocol core).
+export {
+  EefiSpotError,
+  applyEefiSpotEvent,
+  createEefiSpotAcceptance,
+  createEefiSpotReservation,
+  createEefiSpotSwap,
+  eefiSpotHashlock,
+} from './spot.js';
+export type {
+  EefiSpotAcceptanceV1,
+  EefiSpotErrorCode,
+  EefiSpotEvent,
+  EefiSpotEvidenceState,
+  EefiSpotEvidenceV1,
+  EefiSpotLeg,
+  EefiSpotLegStateV1,
+  EefiSpotReservationV1,
+  EefiSpotSwapV1,
+  EefiSpotTermsV1,
+} from './spot.js';
+
 // RFC-088 §2/§4 — deterministic same-asset netting planner. A proposal only:
 // it never moves money or fabricates a discharge receipt.
 export { NettingError, pairPositions, planNetting } from './netting.js';
