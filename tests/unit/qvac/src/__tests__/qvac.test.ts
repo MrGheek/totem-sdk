@@ -2,7 +2,7 @@
  * Tests for @totemsdk/qvac — provider factory, dispatch, usage extraction,
  * streaming, cancellation, and error mapping.
  *
- * The mock QVAC SDK (`mock-qvac.ts`) is faithful to @qvac/sdk@0.19.0 shapes:
+ * The mock QVAC SDK (`mock-qvac.ts`) is faithful to @qvac/sdk@0.24.2 shapes:
  * completion returns a live CompletionRun, embed/loadModel/transcribe return
  * decorated promises carrying a sync requestId, TTS returns
  * TextToSpeechStreamResult, and positional/callback ops keep their real

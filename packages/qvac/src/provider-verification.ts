@@ -5,7 +5,7 @@
  *
  * Provider-retained crash/disk behavior is NOT an @totemsdk SDK guarantee:
  * the QVAC runtime owns its workspace/index/database. This module *exercises*
- * the injected runtime's behavior and labels the outcome `provider-verified`
+ * the injected runtime's behavior and labels the outcome `adapter-verified`
  * (RFC-007 §3.5): the SDK records what the runtime actually does — it never
  * asserts a durability claim on the runtime's behalf.
  *
@@ -31,11 +31,11 @@ import { createQvacIntelligenceProvider } from './provider.js';
 
 export const QVAC_PROVIDER_VERIFIED_CLAIMS = {
   provider: 'qvac',
-  level: 'provider-verified',
+  level: 'adapter-verified',
   boundary:
     'Provider-retained crash/disk behavior (orphan-chunk reindexing, in-flight run ' +
     'survival) is exercised against the injected runtime and labelled ' +
-    'provider-verified — it is the injected runtime\u2019s behavior, not an ' +
+    'adapter-verified — it is the injected runtime\u2019s behavior, not an ' +
     '@totemsdk SDK guarantee. Totem-owned durability (usage/execution journals) ' +
     'remains an SDK guarantee in @totemsdk/storage.',
 } as const;
@@ -51,7 +51,7 @@ export interface QvacRuntimeObservation {
 }
 
 export interface QvacRuntimeVerificationMark {
-  readonly level: 'provider-verified';
+  readonly level: 'adapter-verified';
   readonly provider: 'qvac';
   readonly exercised: readonly QvacRuntimeBehaviorScenario[];
   readonly details: readonly QvacRuntimeObservation[];
@@ -64,7 +64,7 @@ export interface VerifyQvacRuntimeBehaviorInput {
 
 /**
  * Exercise the injected runtime against the three Phase 3a scenarios and
- * return a `provider-verified` mark. Throws on any violation — a scenario
+ * return a `adapter-verified` mark. Throws on any violation — a scenario
  * that the runtime fails is surfaced, never relabelled as an SDK guarantee.
  */
 export async function verifyQvacRuntimeBehavior(
@@ -78,7 +78,7 @@ export async function verifyQvacRuntimeBehavior(
   await verifyOrphanChunkReindexing(sdk, details);
 
   return {
-    level: 'provider-verified',
+    level: 'adapter-verified',
     provider: 'qvac',
     exercised: [
       'in-flight-runs-die-with-runtime',

@@ -1,7 +1,7 @@
 /**
  * @totemsdk/qvac/asr — Speech recognition domain adapter (transcribe + streams).
  *
- * Result types reflect the real `@qvac/sdk@0.19.0`: `transcribe` resolves to a
+ * Result types reflect the real `@qvac/sdk@0.24.2`: `transcribe` resolves to a
  * transcript string (or segments with `metadata: true`), `transcribeStream` is
  * an async generator, and the bci variants resolve sessions.
  */

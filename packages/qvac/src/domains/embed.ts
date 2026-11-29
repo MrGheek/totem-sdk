@@ -1,7 +1,7 @@
 /**
  * @totemsdk/qvac/embed — Embedding domain adapter (embed).
  *
- * Result type mirrors the real `@qvac/sdk@0.19.0` `embed` overloads:
+ * Result type mirrors the real `@qvac/sdk@0.24.2` `embed` overloads:
  * single string → `{ embedding: number[] }`, string[] → `{ embedding: number[][] }`.
  */
 

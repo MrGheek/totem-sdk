@@ -1,7 +1,7 @@
 /**
  * @totemsdk/qvac/llm — LLM domain adapter (completion / batchCompletion / finetune).
  *
- * Params and results are the genuine `@qvac/sdk@0.19.0` shapes (see
+ * Params and results are the genuine `@qvac/sdk@0.24.2` shapes (see
  * `src/vendor/qvac-sdk.d.ts`): completion returns a live `CompletionRun`
  * (requestId + `events` + `final`), not a flattened `{ text }`.
  */
@@ -15,6 +15,7 @@ import type {
   CompletionParams,
   CompletionRun,
   FinetuneHandle,
+  FinetuneRunParams,
 } from '../vendor/qvac-sdk.js';
 
 export const llmDomain = 'llm' as const;
@@ -24,6 +25,12 @@ export type {
   CompletionParams,
   CompletionRun,
   FinetuneHandle,
+  FinetuneRunParams,
+  FinetuneRunOptions,
+  FinetuneValidation,
+  FinetuneProgress,
+  FinetuneResult,
+  FinetuneStatus,
   CompletionEvent,
   CompletionFinal,
   CompletionStats,
@@ -33,7 +40,7 @@ export type {
 export interface QvacLlmOps {
   completion: QvacOp<CompletionParams, CompletionRun>;
   batchCompletion: QvacOp<Record<string, unknown>, BatchCompletionRun>;
-  finetune: QvacOp<Record<string, unknown>, FinetuneHandle>;
+  finetune: QvacOp<FinetuneRunParams, FinetuneHandle>;
 }
 
 export function llmAdapter(provider: IntelligenceProvider): QvacLlmOps {

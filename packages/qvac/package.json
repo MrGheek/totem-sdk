@@ -25,6 +25,16 @@
         "default": "./dist/cjs/edge-adapter.js"
       }
     },
+    "./training": {
+      "import": {
+        "types": "./dist/training.d.ts",
+        "default": "./dist/training.js"
+      },
+      "require": {
+        "types": "./dist/cjs/training.d.ts",
+        "default": "./dist/cjs/training.js"
+      }
+    },
     "./raw": {
       "import": {
         "types": "./dist/raw.d.ts",

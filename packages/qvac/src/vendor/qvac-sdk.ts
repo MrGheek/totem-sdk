@@ -1,19 +1,22 @@
 /**
- * Vendored type surface of `@qvac/sdk@0.19.0` — reconstructed faithfully from
+ * Vendored type surface of `@qvac/sdk@0.24.2` — reconstructed faithfully from
  * the real package declarations (see below) so `@totemsdk/qvac` source can
  * typecheck against genuine upstream signatures WITHOUT installing the heavy
  * `@qvac/sdk` runtime (native/bare worker binaries) into this workspace.
  *
  * Provenance / transcription:
  *   - Functional signatures transcribed verbatim from
- *     `@qvac/sdk@0.19.0` `dist/src/client/api/*.d.ts` (npm tarball).
- *   - Structural types transcribed from `@qvac/inference@0.19.1`
- *     `dist/schemas/*.d.ts` (zod-schema-inferred shapes typed out manually).
+ *     `@qvac/sdk@0.24.2` `dist/src/client/api/*.d.ts` (npm tarball).
+ *   - The training surface (`FinetuneRunParams`, `FinetuneProgress`,
+ *     `FinetuneResult`, handle overloads) is transcribed from
+ *     `@qvac/inference@0.24.2` `dist/schemas/finetune.d.ts`.
+ *   - Remaining structural types are the earlier `@qvac/inference@0.19.1`
+ *     shapes that still exist in the 0.24.x line the adapter targets.
  *   - This is a curated subset covering exactly the surface the adapter
  *     catalog (QVAC_API_SNAPSHOT) consumes, NOT the entire upstream API.
  *
  * Drift guard: `scripts/verify-qvac-api-drift.mjs` (CI step
- * `validate:qvac-drift`) installs the REAL `@qvac/sdk@0.19.0` in a scratch
+ * `validate:qvac-drift`) installs the REAL `@qvac/sdk@0.24.2` in a scratch
  * dir and compares its actual export surface against the snapshot, so a
  * rename/removal upstream fails CI even though the types below age gracefully.
  *
@@ -136,12 +139,91 @@ export interface BatchCompletionRun {
 }
 export declare function batchCompletion(params: unknown): BatchCompletionRun;
 
+/** @qvac/sdk 0.24.x finetune surface (verbatim shapes from @qvac/inference). */
+export type FinetuneValidation =
+  | { type: 'none' }
+  | { type: 'split'; fraction?: number }
+  | { type: 'dataset'; path: string };
+
+export interface FinetuneRunOptions {
+  trainDatasetDir: string;
+  validation: FinetuneValidation;
+  outputParametersDir: string;
+  numberOfEpochs?: number;
+  learningRate?: number;
+  contextLength?: number;
+  batchSize?: number;
+  microBatchSize?: number;
+  assistantLossOnly?: boolean;
+  loraRank?: number;
+  loraAlpha?: number;
+  loraInitStd?: number;
+  loraSeed?: number;
+  loraModules?: string;
+  checkpointSaveDir?: string;
+  checkpointSaveSteps?: number;
+  chatTemplatePath?: string;
+  lrScheduler?: 'constant' | 'cosine' | 'linear';
+  lrMin?: number;
+  warmupRatio?: number;
+  warmupRatioSet?: boolean;
+  warmupSteps?: number;
+  warmupStepsSet?: boolean;
+  weightDecay?: number;
+}
+
+export interface FinetuneRunParams {
+  modelId: string;
+  options: FinetuneRunOptions;
+  /** Omit to let the runtime choose start-vs-resume. */
+  operation?: 'start' | 'resume';
+}
+
+export interface FinetuneStopParams {
+  modelId: string;
+  operation: 'pause' | 'cancel';
+}
+
+export interface FinetuneGetStateParams {
+  modelId: string;
+  options: FinetuneRunOptions;
+  operation: 'getState';
+}
+
+export type FinetuneStatus = 'IDLE' | 'RUNNING' | 'PAUSED' | 'CANCELLED' | 'COMPLETED';
+
+export interface FinetuneProgress {
+  is_train: boolean;
+  loss: number | null;
+  loss_uncertainty: number | null;
+  accuracy: number | null;
+  accuracy_uncertainty: number | null;
+  global_steps: number;
+  current_epoch: number;
+  current_batch: number;
+  total_batches: number;
+  elapsed_ms: number;
+  eta_ms: number;
+}
+
+export interface FinetuneResult {
+  type: 'finetune';
+  status: FinetuneStatus;
+  stats?: Record<string, unknown>;
+}
+
 export interface FinetuneHandle {
-  progressStream: AsyncGenerator<unknown>;
-  result: Promise<unknown>;
+  progressStream: AsyncGenerator<FinetuneProgress>;
+  result: Promise<FinetuneResult>;
+  /** Stable id for this run; pass to `cancel({ requestId })` to stop it. */
   requestId: string;
 }
-export declare function finetune(params: unknown): FinetuneHandle;
+
+export declare function finetune(params: FinetuneRunParams, rpcOptions?: unknown): FinetuneHandle;
+export declare function finetune(
+  params: FinetuneStopParams | FinetuneGetStateParams,
+  rpcOptions?: unknown,
+): Promise<FinetuneResult>;
 
 // ---------------------------------------------------------------------------
 // Embedding

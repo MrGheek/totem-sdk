@@ -352,8 +352,14 @@ export function createQvacIntelligenceProvider(
         upstreamRequestIds.set(requestId, bridge.upstream);
       }
 
-      const result = timeout ? await Promise.race([call, timeout]) : await call;
-      if (timer) clearTimeout(timer);
+      let result: QvacCallResult;
+      try {
+        result = timeout ? await Promise.race([call, timeout]) : await call;
+      } finally {
+        // Clear the operation timer on success *and* rejection: a rejected
+        // handler call used to leave the default timeout pending.
+        if (timer) clearTimeout(timer);
+      }
 
       if (result.upstreamRequestId) {
         upstreamRequestIds.set(requestId, result.upstreamRequestId);
@@ -387,7 +393,7 @@ export function createQvacIntelligenceProvider(
     id: 'qvac',
     displayName: 'QVAC In-situ Inference',
     get version(): string {
-      return sdkRef.current?.version ?? '0.19.0';
+      return sdkRef.current?.version ?? '0.24.2';
     },
     get capabilities(): IntelligenceCapability[] {
       return deriveCapabilities(sdkRef.current);

@@ -2,7 +2,7 @@
  * RFC-007 Phase 3a — QVAC provider-verification gate.
  *
  * Crash/disk behavior is exercised against the *injected runtime* and labelled
- * `provider-verified` — never an @totemsdk SDK guarantee. Includes the RFC
+ * `adapter-verified` — never an @totemsdk SDK guarantee. Includes the RFC
  * `provider-restart-does-not-resume-inference` assertion.
  */
 
@@ -17,23 +17,23 @@ import type { QvacSdkLike } from '../qvac-sdk.js';
 /** Minimal healthy runtime used as the base surface for the crash scenarios. */
 function baseSdk(): QvacSdkLike {
   return {
-    version: '0.19.0',
+    version: '0.24.2',
     completion: async () => ({ text: 'ok' }),
   };
 }
 
 describe('@totemsdk/qvac — provider-verification gate (Phase 3a)', () => {
-  it('labels the boundary: provider-verified, not an SDK guarantee', () => {
+  it('labels the boundary: adapter-verified, not an SDK guarantee', () => {
     expect(QVAC_PROVIDER_VERIFIED_CLAIMS.provider).toBe('qvac');
-    expect(QVAC_PROVIDER_VERIFIED_CLAIMS.level).toBe('provider-verified');
-    expect(QVAC_PROVIDER_VERIFIED_CLAIMS.boundary).toContain('provider-verified');
+    expect(QVAC_PROVIDER_VERIFIED_CLAIMS.level).toBe('adapter-verified');
+    expect(QVAC_PROVIDER_VERIFIED_CLAIMS.boundary).toContain('adapter-verified');
     expect(QVAC_PROVIDER_VERIFIED_CLAIMS.boundary).toContain('not an @totemsdk SDK guarantee');
     expect(QVAC_PROVIDER_VERIFIED_CLAIMS.boundary).toContain('@totemsdk/storage');
   });
 
-  it('verifies all three scenarios against the injected runtime and returns a provider-verified mark', async () => {
+  it('verifies all three scenarios against the injected runtime and returns a adapter-verified mark', async () => {
     const mark: QvacRuntimeVerificationMark = await verifyQvacRuntimeBehavior({ sdk: baseSdk() });
-    expect(mark.level).toBe('provider-verified');
+    expect(mark.level).toBe('adapter-verified');
     expect(mark.provider).toBe('qvac');
     expect(mark.exercised).toEqual([
       'in-flight-runs-die-with-runtime',

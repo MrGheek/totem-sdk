@@ -20,6 +20,12 @@ export type QvacSnapshotOpShape = 'record' | 'positional' | 'callback';
 export interface QvacApiSnapshot {
   readonly provider: 'qvac';
   readonly version: string;
+  /**
+   * Supported upstream line. Upstream 0.25 removes the `rag*` surface that
+   * `@totemsdk/intelligence`'s RAG contracts still expose; 0.24.x is therefore
+   * the deliberate compatibility line until that migration lands.
+   */
+  readonly track: string;
   readonly ops: readonly {
     readonly op: string;
     readonly domain: string;
@@ -29,14 +35,18 @@ export interface QvacApiSnapshot {
   }[];
 }
 
-/** Canonical snapshot of the @qvac/sdk@0.19.0 surface we wrap. */
+/** Canonical snapshot of the @qvac/sdk@0.24.2 surface we wrap. */
 export const QVAC_API_SNAPSHOT: QvacApiSnapshot = {
   provider: 'qvac',
-  version: '0.19.0',
+  version: '0.24.2',
+  track: '0.24',
   ops: [
     { op: 'completion', domain: 'llm', streamCapable: true, kind: 'function', shape: 'record' },
     { op: 'batchCompletion', domain: 'llm', streamCapable: false, kind: 'function', shape: 'record' },
-    { op: 'finetune', domain: 'llm', streamCapable: false, kind: 'function', shape: 'record' },
+    // 0.24 finetune returns a handle with `progressStream` + `requestId`; the
+    // dedicated @totemsdk/qvac/training port owns it. This flag records the
+    // upstream shape; it does not route training through invokeStream.
+    { op: 'finetune', domain: 'llm', streamCapable: true, kind: 'function', shape: 'record' },
     { op: 'embed', domain: 'embed', streamCapable: false, kind: 'function', shape: 'record' },
     { op: 'ragChunk', domain: 'rag', streamCapable: false, kind: 'function', shape: 'record' },
     { op: 'ragIngest', domain: 'rag', streamCapable: false, kind: 'function', shape: 'record' },

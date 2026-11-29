@@ -17,11 +17,18 @@ export interface DownloadQvacModelAssetOptions {
   store: ArtifactStore;
   namespace: string;
   expectedRef?: ArtifactRef;
+  /** Governed/production: refuse to download without a trusted expectedRef. */
+  requireAuthenticity?: boolean;
 }
 
 export async function downloadQvacModelAsset(
   options: DownloadQvacModelAssetOptions,
 ): Promise<DownloadedModelAsset> {
+  if (options.requireAuthenticity === true && options.expectedRef === undefined) {
+    throw new Error(
+      'qvac/artifacts: requireAuthenticity is set but no expectedRef was provided — refusing an unauthenticated model download',
+    );
+  }
   return downloadModelAsset({
     download: async () => {
       const outcome = await options.models.downloadAsset(options.request);

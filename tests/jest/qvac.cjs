@@ -11,6 +11,7 @@ module.exports = {
   modulePaths: ['<rootDir>/packages/qvac/node_modules', '<rootDir>/packages/replication-holepunch/node_modules'],
   moduleNameMapper: {
     '^@totemsdk/intelligence$': '<rootDir>/packages/intelligence/src/index.ts',
+    '^@totemsdk/intelligence/training$': '<rootDir>/packages/intelligence/src/training/index.ts',
     '^@totemsdk/intelligence/constants$': '<rootDir>/packages/intelligence/src/constants.ts',
     '^@totemsdk/intelligence/errors$': '<rootDir>/packages/intelligence/src/errors.ts',
     '^@totemsdk/intelligence/types$': '<rootDir>/packages/intelligence/src/types.ts',

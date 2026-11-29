@@ -10,12 +10,13 @@
  * without making the heavy native SDK a workspace dependency.
  *
  * Usage:
- *   node scripts/verify-qvac-api-drift.mjs           # best-effort (network)
- *   node scripts/verify-qvac-api-drift.mjs --strict  # fail CI on any issue
+ *   node scripts/verify-qvac-api-drift.mjs               # fail-closed (default)
+ *   node scripts/verify-qvac-api-drift.mjs --best-effort # tolerate network/skip
  *
- * Errors: missing/out-of-order build output, version mismatch, or a snapshot
- * op absent from the real SDK -> exit 1 (always). Network failure to fetch the
- * package -> exit 0 with a warning unless --strict.
+ * Errors: missing/out-of-order build output, a stale snapshot (latest
+ * `@qvac/sdk` differs from the pinned version), or a snapshot op absent from
+ * the real SDK -> exit 1. Network failure -> exit 1 in the default
+ * (fail-closed) mode; `--best-effort` downgrades it to a warning.
  */
 
 import { execFileSync } from 'node:child_process';
@@ -25,7 +26,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const strict = process.argv.includes('--strict');
+const strict = !process.argv.includes('--best-effort');
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..');
 const requireRoot = createRequire(join(root, 'package.json'));
@@ -104,6 +105,18 @@ function exportedFunctionNames(pkgDir) {
   return names;
 }
 
+function latestUpstreamVersion() {
+  try {
+    const out = execFileSync('npm', ['view', '@qvac/sdk', 'version'], {
+      encoding: 'utf8',
+      timeout: 60000,
+    }).trim();
+    return out || null;
+  } catch {
+    return null;
+  }
+}
+
 function installSdk(scratch, spec) {
   const dest = join(scratch, 'tgz');
   mkdirSync(dest, { recursive: true });
@@ -129,6 +142,29 @@ async function main() {
   const snapshot = await loadSnapshot();
   if (!snapshot) return;
 
+  // Drift against the LATEST upstream, not just the pinned version. A stale
+  // snapshot means the wrapper may already be out of date; fail closed.
+  const latest = latestUpstreamVersion();
+  if (latest === null) {
+    if (strict) {
+      fail('could not resolve the latest @qvac/sdk version from the registry — failing closed');
+      return;
+    }
+    info('best-effort: latest @qvac/sdk version unavailable; continuing against the pinned snapshot');
+  } else if (latest !== snapshot.version) {
+    const track = snapshot.track ?? snapshot.version.split('.').slice(0, 2).join('.');
+    const sameLine = latest.startsWith(`${track}.`);
+    const detail = sameLine
+      ? `pinned line ${track} has a newer release ${latest} (snapshot ${snapshot.version})`
+      : `newer upstream line ${latest} is available; the adapter is pinned to ${snapshot.version} (track ${track}). ` +
+        '0.25 removes the rag* surface that @totemsdk/intelligence still exposes — review that migration separately';
+    if (process.argv.includes('--strict-drift')) {
+      fail(`${detail} — refresh QVAC_API_SNAPSHOT or pass --bump-track`);
+      return;
+    }
+    info(`NOTE: ${detail}. The pinned snapshot is audited below; pass --strict-drift to fail on this difference.`);
+  }
+
   const spec = `@qvac/sdk@${snapshot.version}`;
   info(`targeting ${spec} (snapshot version)`);
   info(`snapshot ops: ${snapshot.ops.length} (${snapshot.ops.length} of kind function)`);
@@ -153,7 +189,10 @@ async function main() {
       pkgVersion = snapshot.version;
     }
     try {
-      const sdk = requireScratch('@qvac/sdk');
+      // Load the *real* extracted package (was an undefined `requireScratch`
+      // call, so the runtime check silently degraded to declaration scanning).
+      const requireFromPkg = createRequire(join(pkgDir, 'package.json'));
+      const sdk = requireFromPkg(pkgDir);
       realNames = new Set(
         Object.keys(sdk).filter(k => typeof sdk[k] === 'function'),
       );

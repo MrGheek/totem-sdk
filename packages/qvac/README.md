@@ -14,7 +14,7 @@ pnpm add @totemsdk/qvac @qvac/sdk
 
 `@qvac/sdk` is consumed at runtime only: the adapter has **no manifest peer on
 the heavy native SDK**. Its type surface is vendored from the real
-`@qvac/sdk@0.19.0` declarations and made ambient at build time, so the package
+`@qvac/sdk@0.24.2` declarations and made ambient at build time, so the package
 typechecks against genuine upstream signatures (real `CompletionParams`,
 stream/run/session shapes, adapter param types) without dragging the QVAC
 native binaries into the install. A CI drift audit
@@ -94,6 +94,37 @@ This adapter is a **compute surface, never a signing surface**:
 - `intelligence:<domain>` capability strings let `@totemsdk/edge` deny domains
   at dispatch (`CAPABILITY_MISSING`) before the port runs
 
+### Verification levels
+
+Two labels, deliberately distinct:
+
+| Label | Meaning | Entry point |
+|---|---|---|
+| `adapter-verified` | Crash/disk/restart scenarios were exercised against the **injected runtime**. It records what that runtime does; it is not an SDK durability guarantee. | `verifyQvacRuntimeBehavior()` |
+| `native-qualified` | The runtime **self-identifies as native** (`identity.kind === 'native'`) and every required capability probe (completion, streaming, cancellation, RAG) ran successfully against it. | `qualifyQvacNativeRuntime()` / `assertNativeQualified()` |
+
+An injected or mock runtime can never be reported `native-qualified`. Run the
+qualification gate on a host that has the real SDK:
+
+```sh
+QVAC_NATIVE_MODULE=/path/to/runtime.mjs pnpm qualify:qvac:native
+```
+
+The module must export `{ identity, sdk }`; see
+`scripts/qualify-qvac-native.mjs` for the contract. The command fails closed
+(exit 1) when no native runtime is supplied or a probe fails.
+
+### Upstream drift
+
+`pnpm validate:qvac-drift` is fail-closed by default: it refuses to run when it
+cannot resolve upstream, then audits the pinned snapshot (`api-snapshot.ts`)
+against the real package. The snapshot is pinned to the **0.24.x line**
+(`@qvac/sdk@0.24.2`); upstream 0.25.0 is newer but removes the `rag*` surface
+that `@totemsdk/intelligence` still exposes, so the gate reports that as a
+separate migration note rather than a stale snapshot. Pass `--strict-drift` to
+fail on any version difference, and `--best-effort` to downgrade network
+failures for discovery runs. The CI workflow runs the gate with `--strict`.
+
 ## Shapes & upstream parity
 
 The provider dispatches each op according to the real SDK's invocation shape
@@ -113,14 +144,48 @@ For direct, type-exact access to the injected SDK, `@totemsdk/qvac/raw`
 exposes `createQvacRawClient({ sdk })` (pass-through) and the raw surface
 types.
 
+## Training (RFC-077)
+
+`@totemsdk/qvac/training` implements the provider-neutral `TrainingPort` from
+`@totemsdk/intelligence/training`. It deliberately does **not** use the
+inference request lifecycle: a `FinetuneHandle` outlives the initial call, so
+the port keeps the job record, forwards `cancel` to the upstream `requestId`,
+streams progress, and requires a digest-bearing adapter before reporting
+`confirmed`.
+
+```ts
+import { createQvacTrainingPort } from '@totemsdk/qvac/training';
+import * as qvac from '@qvac/sdk';
+
+const training = createQvacTrainingPort({
+  sdk: qvac,
+  // A real integration must translate the neutral request into QVAC params.
+  mapRequest: (request) => ({
+    modelId: request.baseModel.digest,
+    dataset: request.collectionId,
+    ...request.hyperparameters,
+  }),
+});
+```
+
+`capabilities()` reports only what the adapter can back; checkpoint resume is
+`false` until verified on a real worker. Training is **not** agent-reachable
+through this module — it is a host-only adapter used by `@totemsdk/act-training`.
+
 ## Subpaths
 
 | Subpath | Purpose |
 |---------|---------|
 | `.` | `createQvacIntelligenceProvider` + provider types + domain adapters |
+| `/training` | `createQvacTrainingPort` — RFC-077 concrete `TrainingPort` (owns the long-running `FinetuneHandle`) |
 | `/edge` | `createQvacEdgeIntelligencePort` (port shape) |
 | `/raw` | raw QVAC SDK surface — `createQvacRawClient` pass-through + types |
 | `/llm`, `/embed`, `/rag`, `/asr`, `/translate`, `/tts`, `/diffusion`, `/ocr`, `/classify`, `/audiogen`, `/video`, `/vla`, `/world`, `/models`, `/system`, `/plugins` | Typed per-domain adapter modules |
+
+> **Retrieval migration:** the `/rag` domain wraps the 0.24 `rag*` surface.
+> Upstream 0.25 removes it in favour of `createVectorIndex` / `loadVectorIndex`;
+> see [RFC-088](../../docs/rfc/RFC-088-QVAC-VECTOR-INDEX-MIGRATION.md). The
+> adapter stays pinned to the 0.24.x line until that migration lands.
 
 ## License
 

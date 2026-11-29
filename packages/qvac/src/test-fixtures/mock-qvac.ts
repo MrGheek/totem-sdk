@@ -1,7 +1,7 @@
 /**
  * Shared mock of the QVAC SDK surface used across @totemsdk/qvac tests.
  *
- * Faithful to @qvac/sdk@0.19.0 shapes, not to the adapter's flattened forms:
+ * Faithful to @qvac/sdk@0.24.2 shapes, not to the adapter's flattened forms:
  *  - completion → live CompletionRun (requestId + events + final + tokenStream)
  *  - transcribe/embed/loadModel/downloadAsset/ragIngest → decorated promises
  *    carrying a synchronous `requestId`
@@ -33,7 +33,7 @@ export function createMockQvacSdk(): QvacSdkLike {
 
   return {
     id: 'qvac',
-    version: '0.19.0',
+    version: '0.24.2',
     __cancelled,
 
     completion(params: Record<string, unknown>) {
@@ -77,7 +77,8 @@ export function createMockQvacSdk(): QvacSdkLike {
       return {
         requestId: rid('ft'),
         progressStream: (async function* () {})(),
-        result: Promise.resolve({}),
+        // Real 0.24 `FinetuneResult` shape (status + optional stats).
+        result: Promise.resolve({ type: 'finetune', status: 'COMPLETED' }),
       };
     },
 
@@ -384,7 +385,7 @@ export function createMockQvacSdk(): QvacSdkLike {
   };
 }
 
-export const MOCK_QVAC_VERSION = '0.19.0';
+export const MOCK_QVAC_VERSION = '0.24.2';
 
 export function getMockCancelled(sdk: QvacSdkLike): Array<{ requestId?: string; modelId?: string }> {
   return (sdk as QvacSdkLike & { __cancelled?: Array<{ requestId?: string; modelId?: string }> }).__cancelled ?? [];

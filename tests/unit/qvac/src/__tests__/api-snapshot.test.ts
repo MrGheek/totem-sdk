@@ -14,7 +14,9 @@ import type { QvacOpShape } from '../qvac-sdk.js';
 import { INTELLIGENCE_OPS } from '@totemsdk/intelligence';
 
 describe('QVAC API snapshot', () => {
-  it('catalogs the full 0.19.0 operation surface', () => {
+  it('catalogs the pinned 0.24.x operation surface', () => {
+    expect(QVAC_API_SNAPSHOT.version).toBe('0.24.2');
+    expect(QVAC_API_SNAPSHOT.track).toBe('0.24');
     expect(QVAC_API_OP_COUNT).toBe(54);
   });
 
@@ -28,6 +30,9 @@ describe('QVAC API snapshot', () => {
     expect(QVAC_API_STREAM_OPS).toContain('invokePluginStream');
     expect(QVAC_API_STREAM_OPS).toContain('diffusion');
     expect(QVAC_API_STREAM_OPS).toContain('ocr');
+    // 0.24 finetune returns a handle with progressStream; the training port
+    // owns it, but the upstream shape is stream-capable.
+    expect(QVAC_API_STREAM_OPS).toContain('finetune');
   });
 
   it('mirrors the provider op-shape table for positional/callback ops', () => {

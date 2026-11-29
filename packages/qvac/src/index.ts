@@ -19,7 +19,7 @@ export { QVAC_OP_SHAPES, qvacOpShape } from './provider.js';
 export type { QvacCallResult, QvacOpHandler, QvacOpShape, QvacProviderOptions, QvacSdkLike, QvacUsageExtractor } from './qvac-sdk.js';
 
 // RFC-007 Phase 3a provider-verification gate (crash/disk behavior exercised
-// against the injected runtime — labelled provider-verified, not an SDK
+// against the injected runtime — labelled adapter-verified, not an SDK
 // guarantee).
 export {
   QVAC_PROVIDER_VERIFIED_CLAIMS,
@@ -31,6 +31,24 @@ export type {
   QvacRuntimeVerificationMark,
   VerifyQvacRuntimeBehaviorInput,
 } from './provider-verification.js';
+
+// TTI-001 — native runtime qualification. Only a runtime that self-identifies
+// as native AND passes every required capability probe is `native-qualified`;
+// injected/mock runtimes are always `unqualified` here (they remain eligible
+// for the weaker `adapter-verified` mark above).
+export {
+  assertNativeQualified,
+  qualifyQvacNativeRuntime,
+} from './native-qualification.js';
+export type {
+  QvacNativeCapability,
+  QvacNativeQualificationFailure,
+  QvacNativeQualificationProbe,
+  QvacNativeQualificationReport,
+  QvacNativeRuntimeIdentity,
+  QvacNativeRuntimeKind,
+  QualifyQvacNativeRuntimeInput,
+} from './native-qualification.js';
 
 // Per-domain typed convenience adapters (also published as /<domain> subpaths).
 export * from './domains/llm.js';

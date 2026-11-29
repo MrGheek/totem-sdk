@@ -1,7 +1,7 @@
 /**
  * @totemsdk/qvac/rag — RAG domain adapter (chunk / ingest / search / embeddings / lifecycle).
  *
- * Types are the genuine `@qvac/sdk@0.19.0` RAG shapes. Note the decorated
+ * Types are the genuine `@qvac/sdk@0.24.2` RAG shapes. Note the decorated
  * requests: `ragIngest`, `ragSaveEmbeddings`, `ragReindex` resolve to values
  * but carry a synchronous upstream `requestId` the provider forwards to
  * `sdk.cancel({ requestId })`.
