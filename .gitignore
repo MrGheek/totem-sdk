@@ -6,6 +6,9 @@ packages/mcp-server/data/
 .env
 .env.local
 *.log
+
+# Secret-term leak gate: local term list (never commit — see scripts/check-secret-leak.mjs)
+scripts/secret-terms.local.json
 test-results/
 playwright-report/
 .DS_Store
