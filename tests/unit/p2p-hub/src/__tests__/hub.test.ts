@@ -1,6 +1,7 @@
 import { bytesToBase64, type HubClientFrame, type HubServerFrame } from '@totemsdk/pubsub-transport';
 import {
   createP2PHub,
+  createWebSocketHubServer,
   deriveTopicKey,
   type HubClient,
   type HubNetwork,
@@ -41,6 +42,8 @@ class FakePeer {
   private dataHandlers: Array<(data: Uint8Array) => void> = [];
   private closeHandlers: Array<() => void> = [];
 
+  closed = false;
+
   readonly connection: HubNetworkConnection = {
     remoteId: 'peer-1',
     onData: (handler) => {
@@ -52,21 +55,31 @@ class FakePeer {
       return () => { this.closeHandlers = this.closeHandlers.filter((h) => h !== handler); };
     },
     send: (data) => { this.sent.push(data); },
-    close: () => { for (const handler of this.closeHandlers) handler(); },
+    close: () => {
+      this.closed = true;
+      for (const handler of this.closeHandlers) handler();
+    },
   };
 
   deliver(frame: unknown): void {
     const data = new TextEncoder().encode(JSON.stringify(frame) + '\n');
     for (const handler of this.dataHandlers) handler(data);
   }
+
+  deliverBytes(bytes: Uint8Array): void {
+    for (const handler of this.dataHandlers) handler(bytes);
+  }
 }
 
 class FakeNetwork implements HubNetwork {
   readonly joined = new Set<string>();
+  readonly joinCalls: string[] = [];
   private handlers: Array<(connection: HubNetworkConnection, topics: string[]) => void> = [];
 
   async join(topic: Uint8Array): Promise<void> {
-    this.joined.add(Buffer.from(topic).toString('hex'));
+    const key = Buffer.from(topic).toString('hex');
+    this.joinCalls.push(key);
+    this.joined.add(key);
   }
   async leave(topic: Uint8Array): Promise<void> {
     this.joined.delete(Buffer.from(topic).toString('hex'));
@@ -150,12 +163,80 @@ describe('p2p hub', () => {
 
   it('enforces the topic allowlist', async () => {
     const network = new FakeNetwork();
-    const hub = createP2PHub({ network, allowedTopicPrefixes: ['omnia.'] });
+    const hub = createP2PHub({ network, allowedTopicPrefixes: ['omnia'] });
     const client = new FakeClient('client');
     hub.attachClient(client);
     client.emit({ op: 'hello' });
     client.emit({ op: 'sub', topic: TOPIC, id: 'nope' });
     expect(client.sent.at(-1)).toMatchObject({ op: 'ack', id: 'nope', ok: false });
+    expect(network.joined.size).toBe(0);
+  });
+
+  it('drops an inbound peer publish for a topic the peer never joined', async () => {
+    const network = new FakeNetwork();
+    const hub = createP2PHub({ network });
+    const client = new FakeClient('client');
+    hub.attachClient(client);
+    client.emit({ op: 'hello' });
+    client.emit({ op: 'sub', topic: TOPIC });
+    await new Promise((r) => setTimeout(r, 0));
+
+    // The peer negotiated no topics, so it must not be able to inject into one.
+    const rogue = network.connectPeer([]);
+    rogue.deliver({ op: 'pub', topic: TOPIC, payload: payload('injected') });
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(client.sent.filter((f) => f.op === 'msg')).toHaveLength(0);
+  });
+
+  it('drops a peer that floods past the un-framed buffer cap', async () => {
+    const network = new FakeNetwork();
+    const hub = createP2PHub({ network, maxPayloadBytes: 1024, maxBufferBytes: 4096 });
+    const client = new FakeClient('client');
+    hub.attachClient(client);
+    client.emit({ op: 'hello' });
+    client.emit({ op: 'sub', topic: TOPIC });
+    await new Promise((r) => setTimeout(r, 0));
+    const peer = network.connectPeer([TOPIC]);
+
+    peer.deliverBytes(new Uint8Array(4097));
+    expect(peer.closed).toBe(true);
+  });
+
+  it('requires a token when requireAuth is set', () => {
+    expect(() => createP2PHub({ network: new FakeNetwork(), requireAuth: true })).toThrow(/bearer token/);
+  });
+
+  it('refuses an anonymous non-loopback WebSocket bind', async () => {
+    await expect(
+      createWebSocketHubServer({ network: new FakeNetwork(), host: '0.0.0.0' }),
+    ).rejects.toThrow(/non-loopback/);
+  });
+
+  it('joins a topic once and releases it on the last unsubscribe', async () => {
+    const network = new FakeNetwork();
+    const hub = createP2PHub({ network });
+    const alice = new FakeClient('alice');
+    const bob = new FakeClient('bob');
+    hub.attachClient(alice);
+    hub.attachClient(bob);
+    alice.emit({ op: 'hello' });
+    bob.emit({ op: 'hello' });
+
+    alice.emit({ op: 'sub', topic: TOPIC });
+    alice.emit({ op: 'sub', topic: TOPIC }); // duplicate sub must not re-join
+    bob.emit({ op: 'sub', topic: TOPIC });
+    alice.emit({ op: 'pub', topic: TOPIC, payload: payload('x') });
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(network.joinCalls).toHaveLength(1);
+
+    alice.emit({ op: 'unsub', topic: TOPIC });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(network.joined.size).toBe(1); // bob still holds it
+
+    bob.emit({ op: 'unsub', topic: TOPIC });
+    await new Promise((r) => setTimeout(r, 0));
     expect(network.joined.size).toBe(0);
   });
 });

@@ -51,8 +51,12 @@ export interface P2PHubOptions {
   token?: string;
   /** Optional topic prefixes; `undefined` allows every topic (loopback only). */
   allowedTopicPrefixes?: string[];
+  /** When true, a bearer `token` is mandatory (production / non-loopback). */
+  requireAuth?: boolean;
   maxPayloadBytes?: number;
   maxMessagesPerSecond?: number;
+  /** Hard cap on a peer's un-framed receive buffer (default 4× maxPayloadBytes). */
+  maxBufferBytes?: number;
 }
 
 export interface P2PHub {
@@ -87,6 +91,10 @@ export function createP2PHub(options: P2PHubOptions): P2PHub {
   const hubId = options.hubId ?? `hub-${bytesToHex(sha3_256(new TextEncoder().encode(String(Date.now())))).slice(0, 16)}`;
   const maxPayloadBytes = options.maxPayloadBytes ?? 64 * 1024;
   const maxMessagesPerSecond = options.maxMessagesPerSecond ?? 30;
+  const maxBufferBytes = options.maxBufferBytes ?? maxPayloadBytes * 4;
+  if (options.requireAuth === true && options.token === undefined) {
+    throw new Error('P2P hub: requireAuth is set but no bearer token was configured');
+  }
   const clients = new Map<string, ClientState>();
   const peers = new Set<PeerState>();
   const networkTopics = new Map<string, number>();
@@ -150,6 +158,11 @@ export function createP2PHub(options: P2PHubOptions): P2PHub {
     peers.add(peer);
     let buffer: Uint8Array = new Uint8Array(0);
     peer.detach.push(connection.onData((chunk) => {
+      if (buffer.length + chunk.length > maxBufferBytes) {
+        // A peer that floods without a frame boundary is dropped (memory safety).
+        try { connection.close(); } catch { /* ignore */ }
+        return;
+      }
       buffer = concat(buffer, chunk);
       let newline = buffer.indexOf(10);
       while (newline !== -1) {
@@ -159,6 +172,8 @@ export function createP2PHub(options: P2PHubOptions): P2PHub {
           const frame = JSON.parse(new TextDecoder().decode(line)) as HubClientFrame | HubServerFrame;
           if ((frame.op === 'pub' || frame.op === 'msg') && 'topic' in frame && 'payload' in frame) {
             if (!topicAllowed(frame.topic)) continue;
+            // Enforce the peer's *negotiated* topic set, not just the hub allowlist.
+            if (!peer.topics.has(bytesToHex(deriveTopicKey(frame.topic)).toLowerCase())) continue;
             const payload = base64ToBytes(frame.payload);
             if (payload.length > maxPayloadBytes) continue;
             publish(frame.topic, payload, undefined, peer);
@@ -230,17 +245,26 @@ export function createP2PHub(options: P2PHubOptions): P2PHub {
           client.send({ op: 'ack', id: frame.id, ok: false, error: 'Topic not allowed' });
           return;
         }
+        // Already subscribed: do not join (and ref-count) the DHT topic again.
+        if (state.topics.has(frame.topic)) {
+          client.send({ op: 'ack', id: frame.id, ok: true });
+          return;
+        }
+        // Register locally first so a following `pub` immediately delivers to
+        // this client; join the DHT topic in the background and roll back on failure.
+        state.topics.add(frame.topic);
         void joinNetworkTopic(frame.topic)
-          .then(() => {
-            state.topics.add(frame.topic);
-            client.send({ op: 'ack', id: frame.id, ok: true });
-          })
-          .catch((error) => client.send({ op: 'ack', id: frame.id, ok: false, error: String(error) }));
+          .then(() => client.send({ op: 'ack', id: frame.id, ok: true }))
+          .catch((error) => {
+            state.topics.delete(frame.topic);
+            void leaveNetworkTopic(frame.topic);
+            client.send({ op: 'ack', id: frame.id, ok: false, error: String(error) });
+          });
         return;
       }
       if (frame.op === 'unsub') {
-        state.topics.delete(frame.topic);
-        void leaveNetworkTopic(frame.topic);
+        // Only leave the network topic if this client actually held it.
+        if (state.topics.delete(frame.topic)) void leaveNetworkTopic(frame.topic);
         client.send({ op: 'ack', id: frame.id, ok: true });
         return;
       }
@@ -254,10 +278,10 @@ export function createP2PHub(options: P2PHubOptions): P2PHub {
           client.send({ op: 'ack', id: frame.id, ok: false, error: 'Payload too large' });
           return;
         }
-        void joinNetworkTopic(frame.topic).then(() => {
-          publish(frame.topic, payload, state);
-          client.send({ op: 'ack', id: frame.id, ok: true });
-        });
+        // Publishing forwards to already-subscribed clients/peers; it must not
+        // permanently join (and thereby leak) the DHT topic refcount.
+        publish(frame.topic, payload, state);
+        client.send({ op: 'ack', id: frame.id, ok: true });
       }
     }));
 
@@ -380,17 +404,39 @@ export interface WebSocketHubServer {
   close(): Promise<void>;
 }
 
+function isLoopbackHost(host: string): boolean {
+  return (
+    host === '127.0.0.1' ||
+    host === 'localhost' ||
+    host === '::1' ||
+    host === '0:0:0:0:0:0:0:1'
+  );
+}
+
 /**
- * Create a loopback WebSocket server in front of a hub. Defaults to 127.0.0.1;
- * non-loopback binds are the caller's explicit responsibility.
+ * Create a loopback WebSocket server in front of a hub.
+ *
+ * Secure by default: a non-loopback bind without a bearer token is refused.
+ * Defaults to 127.0.0.1; exposing the bridge beyond the machine is an explicit
+ * choice that requires `token` (and, for browsers, `allowedOrigins`).
  */
 export async function createWebSocketHubServer(
   options: WebSocketHubServerOptions,
 ): Promise<WebSocketHubServer> {
+  const host = options.host ?? '127.0.0.1';
+  const loopback = isLoopbackHost(host);
+  if (!loopback && options.token === undefined) {
+    throw new Error(
+      `P2P hub: refusing an anonymous non-loopback bind on ${host} — set a bearer token (and allowedOrigins for browsers) or bind to 127.0.0.1`,
+    );
+  }
+  const hub = createP2PHub({
+    ...options,
+    ...(options.requireAuth === undefined ? { requireAuth: !loopback } : {}),
+  });
   const { WebSocketServer } = await import('ws');
-  const hub = createP2PHub(options);
   const server = new WebSocketServer({
-    host: options.host ?? '127.0.0.1',
+    host,
     port: options.port,
     verifyClient: (info: { origin?: string }) => {
       if (!options.allowedOrigins || options.allowedOrigins.length === 0) return true;
