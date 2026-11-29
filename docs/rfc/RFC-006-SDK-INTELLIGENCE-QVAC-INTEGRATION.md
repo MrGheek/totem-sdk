@@ -1,6 +1,6 @@
 # RFC-006: SDK Intelligence & QVAC Integration
 
-**Status:** Landed — P0–P7 shipped (see the §6 status note and the §4.3/§4.4 deviations). P5 shipped in the TypeScript layer; the protobuf `oneof intent` generalization stays out of scope per Open Question 4. `@totemsdk/qvac` adds runtime capability discovery.
+**Status:** Landed — P0–P7 shipped (see the §6 status note and the §4.3/§4.4 deviations). P5 shipped in the TypeScript layer; the protobuf `oneof intent` generalization stays out of scope per Open Question 4. `@totemsdk/qvac` adds runtime capability discovery. **Forward pointer:** training, independent evaluation and model-release requirements live in [RFC-077](RFC-077-VERIFIABLE-ADAPTIVE-INTELLIGENCE-LIFECYCLE.md); they do not reopen this RFC's shipped inference integration.
 **Created:** 2026-09-12
 **Authors:** Totem SDK Contributors
 **Reviewers:** [Pending stakeholder assignment]

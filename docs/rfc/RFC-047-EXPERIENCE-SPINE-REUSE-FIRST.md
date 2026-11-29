@@ -11,6 +11,11 @@ Amended: §26–§31 (Physical-AI model activity & provenance, Fixture C, Phase-
 > `RFC-041`–`046` are used by the Canary repository. This document is `RFC-047`; the number
 > was confirmed free in both repositories at the reviewed baseline.
 
+> **Cross-reference.** Training, evaluation and model-release lifecycle requirements live in
+> [RFC-077](RFC-077-VERIFIABLE-ADAPTIVE-INTELLIGENCE-LIFECYCLE.md). A future Experience
+> implementation MAY provide an optional `TrainingExampleSource`; this RFC's Phase-0 kill
+> criterion is unchanged.
+
 > **Scope.** This RFC replaces the earlier general-purpose Experience proposal (independent
 > recorder, graph engine and provenance store) with a **reuse-first** architecture. It
 > authorises **Phase 0 only**: an architecture/conformance spike that may conclude the
