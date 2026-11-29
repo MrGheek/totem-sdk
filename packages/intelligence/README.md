@@ -78,9 +78,25 @@ dependencies.
 
 Slice 0 also ships deterministic fakes (`createFakeTrainer`,
 `createFakeEvaluator`, `createInMemoryReleasePointer`) and
-`runFakeTrainingSlice` for a no-GPU walking skeleton. These are test harnesses,
-not production training or certification. Real QVAC training remains gated on
-its own evidence.
+`runFakeTrainingSlice` for a no-GPU walking skeleton. They now live behind
+`@totemsdk/intelligence/training/fixtures`; the root re-exports are deprecated.
+These are test harnesses, not production training or certification. Real QVAC
+training remains gated on its own evidence.
+
+## Retrieval contracts (RFC-088)
+
+`@totemsdk/intelligence/rag` is the provider-neutral retrieval layer that
+replaces QVAC's removed `rag*` helpers. It defines `RagIndexBackend`,
+`RagDocumentStore`, `RagEmbeddingPort` and `RagVectorPort`, a deterministic
+`totem:chunking:v1` chunker, and `createRagIndexBackend` — workspace-scoped
+ingest/search/delete/reindex/close/delete over a vector index that only stores
+vectors. Documents, workspace records, the id→document map and snapshot refs
+are Totem-owned. Digests are injected, so the package keeps zero runtime
+dependencies.
+
+The QVAC 0.25 adapter (`@totemsdk/qvac/vector`) is one implementation of
+`RagVectorPort`; the legacy `@totemsdk/qvac/rag` 0.24 surface is a compatibility
+adapter until RFC-088 V5.
 
 ## License
 

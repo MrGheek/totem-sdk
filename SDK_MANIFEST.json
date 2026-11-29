@@ -2141,6 +2141,16 @@
         ".": "dist/index.{js,d.ts}",
         "./constants": "dist/constants.{js,d.ts}",
         "./errors": "dist/errors.{js,d.ts}",
+        "./rag": {
+          "import": {
+            "types": "./dist/rag/index.d.ts",
+            "default": "./dist/rag/index.js"
+          },
+          "require": {
+            "types": "./dist/cjs/rag/index.d.ts",
+            "default": "./dist/cjs/rag/index.js"
+          }
+        },
         "./training": "dist/training/index.{js,d.ts}",
         "./training/fixtures": {
           "import": {

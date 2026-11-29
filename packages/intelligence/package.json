@@ -64,6 +64,16 @@
         "types": "./dist/cjs/training/fixtures.d.ts",
         "default": "./dist/cjs/training/fixtures.js"
       }
+    },
+    "./rag": {
+      "import": {
+        "types": "./dist/rag/index.d.ts",
+        "default": "./dist/rag/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/rag/index.d.ts",
+        "default": "./dist/cjs/rag/index.js"
+      }
     }
   },
   "scripts": {

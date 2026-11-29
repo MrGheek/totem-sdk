@@ -167,7 +167,7 @@ The current 0.24 wrappers stay callable until the compatibility adapter lands. C
 
 **V1 — Vector client.** Vendored 0.25 vector types; `@totemsdk/qvac/vector` with injected SDK, handle registry, targeted cancel and `disposeAll`; tests with a fake handle (add/search/remove/write/load/restart). *Status (2026-11-29): implemented — `@totemsdk/qvac/vector` + `vendor/qvac-vector.ts` + fake-handle tests; the inference snapshot remains on 0.24.2 until V3/V4.*
 
-**V2 — Totem retrieval backend.** `RagIndexBackend` in `@totemsdk/intelligence`; deterministic chunker; `id → docRef` map and snapshot refs in Storage; `embedBatch` ingestion; workspace registry.
+**V2 — Totem retrieval backend.** `RagIndexBackend` in `@totemsdk/intelligence`; deterministic chunker; `id → docRef` map and snapshot refs in Storage; `embedBatch` ingestion; workspace registry. *Status (2026-11-29): implemented — `@totemsdk/intelligence/rag` with the `totem:chunking:v1` chunker, an in-memory `RagDocumentStore` reference and fake-vector tests; the QVAC 0.25 adapter wiring and SQLite store land with V3.*
 
 **V3 — Compatibility adapter.** Reimplement `@totemsdk/qvac/rag` over `RagIndexBackend`, keeping the 0.24 op names and result shapes; mark deprecated; keep `filterSearchResults` and `failClosed` behavior unchanged.
 
