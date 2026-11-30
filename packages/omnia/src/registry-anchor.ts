@@ -7,7 +7,7 @@
  */
 
 import type { ProgramTransition, SignedChannelState } from './types.js';
-import type { StateValue } from './transactions.js';
+import type { StateValue } from './types.js';
 
 export const REGISTRY_ROOT_ACTION = 'registry_root';
 

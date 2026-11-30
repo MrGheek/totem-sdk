@@ -1,6 +1,6 @@
 # Canary findings
 
-Generated 2026-11-30T10:12:38.691Z. 241 findings, 92 open.
+Generated 2026-11-30T10:22:52.191Z. 241 findings, 86 open.
 
 sdk-defect: 207 · environment-blocked: 1 · sdk-gap: 31 · canary-coverage: 2
 
@@ -137,13 +137,13 @@ sdk-defect: 207 · environment-blocked: 1 · sdk-gap: 31 · canary-coverage: 2
 | `OMN-126` | high | sdk-defect | fixed | `@totemsdk/txpow` | The TxPoW work verifier fails open when parsing fails |
 | `OMN-127` | high | sdk-defect | fixed | `@totemsdk/omnia-factory` | Virtual-channel planning accepts the same participant twice |
 | `OMN-133` | high | sdk-defect | fixed | `@totemsdk/omnia`, `@totemsdk/omnia-host` | A fulfilled HTLC is not bound to a credit for its recipient, so the payer can reverse a locked payment |
-| `OMN-134` | high | sdk-gap | open | `@totemsdk/omnia` | Meter updates carry their own price, so the charge is chosen by the proposer |
-| `OMN-135` | high | sdk-gap | open | `@totemsdk/omnia`, `@totemsdk/omnia-pool` | Registry-root anchoring verifies a field no signature covers |
-| `OMN-136` | high | sdk-defect | open | `@totemsdk/omnia` | The relay client's pay reports success before the counterparty co-signs |
+| `OMN-134` | high | sdk-gap | fixed | `@totemsdk/omnia` | Meter updates carry their own price, so the charge is chosen by the proposer |
+| `OMN-135` | high | sdk-gap | fixed | `@totemsdk/omnia`, `@totemsdk/omnia-pool` | Registry-root anchoring verifies a field no signature covers |
+| `OMN-136` | high | sdk-defect | fixed | `@totemsdk/omnia` | The relay client's pay reports success before the counterparty co-signs |
 | `OMN-137` | high | sdk-gap | fixed | `@totemsdk/omnia`, `@totemsdk/omnia-host` | The state finalizer does not enforce WOTS leaf separation, and submitSplice skips the host's guard |
-| `OMN-138` | high | sdk-defect | open | `@totemsdk/omnia` | Token-scale channels can never record their unilateral update coin |
-| `OMN-139` | high | sdk-defect | open | `@totemsdk/omnia` | Treasury spend cap is not bound to any movement of funds |
-| `OMN-140` | high | sdk-defect | open | `@totemsdk/omnia` | Unilateral settlement confirmation accepts any visible transaction and counts the tip block as a confirmation |
+| `OMN-138` | high | sdk-defect | fixed | `@totemsdk/omnia` | Token-scale channels can never record their unilateral update coin |
+| `OMN-139` | high | sdk-defect | fixed | `@totemsdk/omnia` | Treasury spend cap is not bound to any movement of funds |
+| `OMN-140` | high | sdk-defect | fixed | `@totemsdk/omnia` | Unilateral settlement confirmation accepts any visible transaction and counts the tip block as a confirmation |
 | `OMN-141` | high | sdk-defect | open | `@totemsdk/omnia-factory` | Coloured-token factory checkpoints and escapes mix scaled token units with raw atoms |
 | `OMN-142` | high | sdk-defect | open | `@totemsdk/omnia-factory` | saveFactory accepts a different record at the same sequence, rolling back status and allocations |
 | `OMN-143` | high | sdk-defect | open | `@totemsdk/omnia-factory`, `@totemsdk/omnia`, `@totemsdk/omnia-relay` | The coordination factory handler signs a peer-supplied funding commitment without rebuilding it |
