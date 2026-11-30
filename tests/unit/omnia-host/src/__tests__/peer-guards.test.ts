@@ -210,6 +210,7 @@ describe('assertVcFinalized (CAN-007)', () => {
     new Map([['vc-1', {
       kind: 'vc-open',
       factoryId: 'factory-1',
+      baseSequence: 4,
       localPartyId: 'B',
       expected: { totalValue: 100n, balances: { A: 50n, B: 50n }, factoryAllocations: { A: 50n, B: 50n } },
       ...over,
@@ -269,6 +270,19 @@ describe('assertVcFinalized (CAN-007)', () => {
     expect(result.channel?.latestState).toBeNull();
     expect(result.channel?.fundingCoinId).toBe('');
     expect(result.channel?.parties.map((party) => party.publicKeyDigest)).toEqual([PKD_A, PKD_B]);
+  });
+
+  it('rejects an acceptance built at an older factory sequence (OMN-147)', () => {
+    expect(() => assertVcFinalized({
+      acceptances: pending(),
+      factories: new Map([['factory-1', factory({ currentSequence: 5 })]]),
+      hasChannel: () => false,
+      payload: {
+        kind: 'vc-open',
+        factory: factory({ currentSequence: 6, virtualChannels: [{ channelId: 'vc-1' } as never] }),
+        channel: openedChannel(),
+      },
+    })).toThrow(/built at factory sequence 4/);
   });
 
   it('rejects a VC this host never co-signed', () => {

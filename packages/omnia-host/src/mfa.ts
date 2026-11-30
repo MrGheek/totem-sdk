@@ -139,6 +139,8 @@ export interface MfaVerificationOptions {
   window?: number;
   /** Tolerated future clock skew for issuedAt (default 5 minutes). */
   clockSkewMs?: number;
+  /** OMN-144: oldest acceptable issuedAt (default 5 minutes). */
+  maxAgeMs?: number;
   /** Replay guard; defaults to a process-local guard when omitted. */
   used?: MfaReplayGuard;
 }
@@ -170,10 +172,12 @@ export function verifyMfaAssertion(
     return { ok: false, reason: 'MFA challenge does not match the disclosure' };
   }
   const skew = options.clockSkewMs ?? 5 * 60_000;
+  const maxAge = options.maxAgeMs ?? 5 * 60_000;
   if (
     !Number.isFinite(assertion.issuedAt) ||
     assertion.issuedAt <= 0 ||
-    assertion.issuedAt > now + skew
+    assertion.issuedAt > now + skew ||
+    assertion.issuedAt < now - maxAge
   ) {
     return { ok: false, reason: 'MFA assertion has an invalid issuedAt' };
   }
@@ -192,6 +196,11 @@ export function verifyMfaAssertion(
       window: options.window,
     })
   ) {
+    // OMN-144: consume one attempt on a failed proof. The challenge is the
+    // caller's durable record; a caller that reuses it sees the budget shrink.
+    if (challenge.attempts !== undefined) {
+      challenge.attempts = Math.max(0, challenge.attempts - 1);
+    }
     return { ok: false, reason: 'MFA proof is invalid' };
   }
   used.add(challenge.challengeId);

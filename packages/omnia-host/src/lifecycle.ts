@@ -1013,6 +1013,7 @@ export function createOmniaHost(
               vcAcceptances.set(payload.vcId, {
                 kind: 'vc-open',
                 factoryId: payload.factoryId,
+                baseSequence: factory.currentSequence,
                 localPartyId: signature.partyId,
                 expected: {
                   balances: localPlan.amounts,
@@ -1060,6 +1061,7 @@ export function createOmniaHost(
               vcAcceptances.set(payload.vcId, {
                 kind: 'vc-close',
                 factoryId: payload.factoryId,
+                baseSequence: factory.currentSequence,
                 localPartyId: signature.partyId,
                 expected: {
                   finalAllocations: localPlan.finalAllocations,

@@ -4380,7 +4380,10 @@ export function createHostMethods(context: HostApiContext): Map<string, JsonRpcH
     // OMN-154: a caller-supplied route must match the requested amount/token.
     const routeFirstHop = parsedRoute.hops[0] as { from?: string; amount?: bigint; tokenId?: string } | undefined;
     if (routeFirstHop) {
-      if (routeFirstHop.from !== undefined && routeFirstHop.from !== from) {
+      const localRouteIds = new Set(
+        [from, context.localParticipant?.partyId].filter((id): id is string => typeof id === 'string'),
+      );
+      if (routeFirstHop.from !== undefined && !localRouteIds.has(routeFirstHop.from)) {
         throw new Error('Route first hop is not this host');
       }
       if (routeFirstHop.amount !== undefined && routeFirstHop.amount !== amount) {

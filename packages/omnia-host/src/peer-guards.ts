@@ -19,6 +19,7 @@ import { computeFactoryStateCommitment } from '@totemsdk/omnia-factory';
 import type { ChannelFactory } from '@totemsdk/omnia-factory';
 import type { SpliceAcceptance } from '@totemsdk/omnia-splice';
 import { DefaultEltooPaymentProgram } from '@totemsdk/omnia';
+import { enforceConservation } from '@totemsdk/omnia-factory';
 import type { ChannelParticipant, OmniaChannel } from '@totemsdk/omnia';
 
 const normalizeHex = (value: string): string => value.replace(/^0x/i, '').toLowerCase();
@@ -44,6 +45,8 @@ export function assertTwoPartyFactory(participants: ReadonlyArray<{ publicKeyDig
 export interface PendingVcAcceptance {
   kind: 'vc-open' | 'vc-close';
   factoryId: string;
+  /** OMN-147: factory sequence the accepted plan was built from. */
+  baseSequence: number;
   /** Party id whose signature this host returned in VC_ACCEPT. */
   localPartyId: string;
   /** CAN-019: the state this host signed, so the finalized message is compared. */
@@ -316,6 +319,12 @@ export function assertVcFinalized(input: {
   if (!local) {
     throw new Error(`VC_FINALIZED names factory ${acceptance.factoryId}, which this host does not hold`);
   }
+  if (acceptance.baseSequence !== undefined && local.currentSequence !== acceptance.baseSequence) {
+    throw new Error(
+      `VC_FINALIZED was built at factory sequence ${acceptance.baseSequence}, `
+      + `but the local factory is at ${local.currentSequence}`,
+    );
+  }
   if (factory.currentSequence !== local.currentSequence + 1) {
     throw new Error(
       `VC_FINALIZED factory sequence ${factory.currentSequence} is not the successor of local ${local.currentSequence}`,
@@ -436,6 +445,7 @@ export function assertVcFinalized(input: {
     ],
   };
 
+  if (local.totalValue !== undefined) enforceConservation(next);
   return { acceptance, factory: next, channel: openedChannel };
 }
 

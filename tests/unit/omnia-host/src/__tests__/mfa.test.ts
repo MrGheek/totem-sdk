@@ -123,6 +123,23 @@ describe('operation-bound MFA assertions', () => {
     expect(verifyMfaAssertion(challenge(), assertion({ issuedAt: now + 60 * 60_000 }), base)).toMatchObject({ ok: false });
   });
 
+  it('rejects a TOTP generated outside the accepted window (OMN-144)', () => {
+    const options = { secret: SECRET, operationHash, disclosureId, now };
+    const old = now - 10 * 60_000;
+    expect(verifyMfaAssertion(
+      challenge(),
+      assertion({ issuedAt: old, proof: generateTotp(SECRET, { time: old }) }),
+      options,
+    )).toMatchObject({ ok: false, reason: /issuedAt/ });
+  });
+
+  it('consumes a challenge attempt on a failed proof (OMN-144)', () => {
+    const c = challenge({ attempts: 2 });
+    const options = { secret: SECRET, operationHash, disclosureId, now };
+    expect(verifyMfaAssertion(c, assertion({ proof: '000000' }), options)).toMatchObject({ ok: false });
+    expect(c.attempts).toBe(1);
+  });
+
   it('derives a stable operation hash from the exact intent', () => {
     const base = { purpose: 'sign' as const, domain: 'channel', digest: new Uint8Array(32).fill(7), disclosureId, amount: '100' };
     expect(mfaOperationHash(base)).toBe(operationHash);
