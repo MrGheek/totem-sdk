@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-30T10:09:52.873Z",
+  "generatedAt": "2026-11-30T10:11:04.794Z",
   "findings": [
     {
       "id": "CAN-006",
@@ -7699,7 +7699,7 @@
       },
       "links": {},
       "id": "OMN-133",
-      "status": "open",
+      "status": "fixed",
       "origin": {
         "audit": "Omnia family deep audit — 30 November 2026",
         "auditedCommit": "9cc34cd3251d4b95a7f9a71a6cc147f7a6468643",
@@ -7928,7 +7928,7 @@
       },
       "links": {},
       "id": "OMN-137",
-      "status": "open",
+      "status": "fixed",
       "origin": {
         "audit": "Omnia family deep audit — 30 November 2026",
         "auditedCommit": "9cc34cd3251d4b95a7f9a71a6cc147f7a6468643",
