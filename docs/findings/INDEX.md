@@ -1,6 +1,6 @@
 # Canary findings
 
-Generated 2026-11-30T10:11:04.794Z. 241 findings, 93 open.
+Generated 2026-11-30T10:12:38.691Z. 241 findings, 92 open.
 
 sdk-defect: 207 · environment-blocked: 1 · sdk-gap: 31 · canary-coverage: 2
 
@@ -151,7 +151,7 @@ sdk-defect: 207 · environment-blocked: 1 · sdk-gap: 31 · canary-coverage: 2
 | `OMN-145` | high | sdk-defect | open | `@totemsdk/omnia-host`, `@totemsdk/omnia` | Prepared submissions commit the prepare-time snapshot, discarding newer co-signed state |
 | `OMN-146` | high | sdk-defect | open | `@totemsdk/omnia-host`, `@totemsdk/omnia` | The custody and MFA signing gate is unreachable for every host signing path |
 | `OMN-147` | high | sdk-defect | open | `@totemsdk/omnia-host`, `@totemsdk/omnia-factory` | Two outstanding virtual-channel acceptances can be finalized out of order, creating unbacked capacity |
-| `OMN-148` | high | sdk-defect | open | `@totemsdk/omnia-lsp-provider` | Provider capacity stops counting a commitment the moment its quote is redeemed |
+| `OMN-148` | high | sdk-defect | fixed | `@totemsdk/omnia-lsp-provider` | Provider capacity stops counting a commitment the moment its quote is redeemed |
 | `OMN-149` | high | sdk-defect | open | `@totemsdk/omnia-pool`, `@totemsdk/liquidity-bond` | A settled withdrawal can be re-approved and settled again with the same evidence |
 | `OMN-150` | high | sdk-gap | open | `@totemsdk/omnia-pool` | Allocation recovery is a caller-asserted verified flag, not a verifier result |
 | `OMN-151` | high | sdk-defect | open | `@totemsdk/omnia-pool`, `@totemsdk/agent-policy` | Autonomous rebalance authorizes one transaction draft and executes different balances |
