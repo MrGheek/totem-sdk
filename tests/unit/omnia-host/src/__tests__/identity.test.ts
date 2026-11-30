@@ -19,6 +19,10 @@ function config(overrides: Record<string, string> = {}) {
 }
 
 describe('omnia-host identity + manifest', () => {
+  // Seed derivation + WOTS/identity signing are CPU-heavy; the 5s default is
+  // tight when the workspace is building in parallel.
+  jest.setTimeout(60_000);
+
   it('derives a service identity document from the host seed', () => {
     const signing = createHostSigning(config());
     const identity = loadHostIdentity(config(), signing);

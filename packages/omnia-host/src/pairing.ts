@@ -4,6 +4,16 @@
  * A loopback HTTP service issues one-time pairing codes, verifies the extension
  * origin, binds a device key and returns a scoped bearer token plus the node
  * identity/fingerprint and advertised capabilities (chain RPC, P2P hub, lease).
+ *
+ * OMN-177: a pairing code alone is not authority. The origin must be present
+ * and allow-listed (default-deny), the origin is taken from the request header
+ * only (never from the body), and the device must prove possession of the key
+ * it registers by signing the server's challenge.
+ *
+ * OMN-210: the store is loaded fail-closed. A missing file bootstraps a new
+ * identity; an unreadable or corrupt file aborts startup with the path instead
+ * of silently rotating the node identity, and writes are atomic
+ * (temp + fsync + rename) so an interrupted write cannot destroy it.
  */
 
 import crypto from 'node:crypto';
@@ -63,6 +73,18 @@ export interface PairingServiceOptions {
   now?: () => number;
 }
 
+export interface PairingCompleteInput {
+  code: string;
+  devicePublicKey: string;
+  origin: string;
+  scopes?: string[];
+  /**
+   * OMN-177: signature over the pairing challenge (returned by `info`) made by
+   * the device key. Proves possession of the key being registered.
+   */
+  deviceSignature?: string;
+}
+
 export interface PairingService {
   readonly nodeId: string;
   readonly fingerprint: string;
@@ -70,13 +92,8 @@ export interface PairingService {
   readonly scopes: string[];
   readonly capabilities: PairingCapabilities;
   createInvitation(): PairingInvitation;
-  info(code: string): Omit<PairingInvitation, 'code' | 'endpoint'>;
-  complete(input: {
-    code: string;
-    devicePublicKey: string;
-    origin: string;
-    scopes?: string[];
-  }): { token: string; clientId: string; node: { nodeId: string; fingerprint: string; network: string }; capabilities: PairingCapabilities };
+  info(code: string): Omit<PairingInvitation, 'code' | 'endpoint'> & { challenge: string };
+  complete(input: PairingCompleteInput): { token: string; clientId: string; node: { nodeId: string; fingerprint: string; network: string }; capabilities: PairingCapabilities };
   identity(): { nodeId: string; fingerprint: string; publicKey: string; network: string; capabilities: PairingCapabilities };
   listClients(): LinkedClient[];
   revoke(clientId: string): boolean;
@@ -87,31 +104,158 @@ interface Session {
   hash: string;
   expiresAt: number;
   attempts: number;
+  /** OMN-177: single-use nonce the device key must sign to complete pairing. */
+  challenge: string;
 }
 
 function sha256(value: string | Uint8Array): string {
   return crypto.createHash('sha256').update(value).digest('hex');
 }
 
-function loadStore(storePath: string): StoreFile {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(storePath, 'utf8')) as StoreFile;
-    if (parsed.identity?.publicKey && parsed.identity?.privateKey) {
-      return { identity: parsed.identity, clients: parsed.clients ?? {} };
+/** Ed25519 SPKI DER prefix for a raw 32-byte public key. */
+const ED25519_SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');
+
+/**
+ * Parse a device public key in SPKI/PEM, or raw 32-byte hex/base64 form.
+ * Returns null when it is not a usable ed25519 key.
+ */
+function parseDevicePublicKey(value: string): crypto.KeyObject | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const unprefixed = trimmed.replace(/^0x/i, '');
+  const looksHex = /^[0-9a-f]+$/i.test(unprefixed) && unprefixed.length % 2 === 0;
+  const raw = (): Buffer => Buffer.from(unprefixed, looksHex ? 'hex' : 'base64');
+  const attempts: Array<() => crypto.KeyObject> = [];
+  if (trimmed.includes('BEGIN PUBLIC KEY')) attempts.push(() => crypto.createPublicKey(trimmed));
+  attempts.push(() => crypto.createPublicKey({ key: raw(), format: 'der', type: 'spki' }));
+  attempts.push(() => crypto.createPublicKey({
+    key: Buffer.concat([ED25519_SPKI_PREFIX, raw()]),
+    format: 'der',
+    type: 'spki',
+  }));
+  for (const attempt of attempts) {
+    try {
+      const key = attempt();
+      if (key.asymmetricKeyType === 'ed25519') return key;
+    } catch {
+      // try the next encoding
     }
-  } catch {
-    // Create a new identity below.
   }
+  return null;
+}
+
+function verifyDeviceProof(key: crypto.KeyObject, message: Uint8Array, signature: string): boolean {
+  const trimmed = signature.trim();
+  if (!trimmed) return false;
+  const candidates: Buffer[] = [];
+  const hex = trimmed.replace(/^0x/i, '');
+  if (/^[0-9a-f]+$/i.test(hex) && hex.length % 2 === 0) candidates.push(Buffer.from(hex, 'hex'));
+  try {
+    candidates.push(Buffer.from(trimmed, 'base64'));
+  } catch {
+    // ignore
+  }
+  for (const candidate of candidates) {
+    try {
+      if (crypto.verify(null, message, key, candidate)) return true;
+    } catch {
+      // try the next encoding
+    }
+  }
+  return false;
+}
+
+/**
+ * OMN-210: distinguish "absent" (bootstrap) from "unreadable/corrupt" (fail
+ * closed). A corrupt store must never silently rotate the node identity.
+ */
+function loadStore(storePath: string): StoreFile {
+  let raw: string;
+  try {
+    raw = fs.readFileSync(storePath, 'utf8');
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT') {
+      const identity = generateIdentity();
+      const store: StoreFile = { identity, clients: {} };
+      writeStore(storePath, store);
+      return store;
+    }
+    throw new Error(
+      `pairing store ${storePath} is unreadable (${code ?? String(error)}); refusing to regenerate the node identity`,
+      { cause: error },
+    );
+  }
+  let parsed: StoreFile;
+  try {
+    parsed = JSON.parse(raw) as StoreFile;
+  } catch (error) {
+    throw new Error(
+      `pairing store ${storePath} is corrupt (invalid JSON); refusing to regenerate the node identity`,
+      { cause: error },
+    );
+  }
+  if (
+    !parsed
+    || typeof parsed !== 'object'
+    || !parsed.identity
+    || typeof parsed.identity.publicKey !== 'string'
+    || parsed.identity.publicKey.length === 0
+    || typeof parsed.identity.privateKey !== 'string'
+    || parsed.identity.privateKey.length === 0
+  ) {
+    throw new Error(
+      `pairing store ${storePath} is corrupt (missing node identity); refusing to regenerate the node identity`,
+    );
+  }
+  const clients = parsed.clients ?? {};
+  if (typeof clients !== 'object' || Array.isArray(clients)) {
+    throw new Error(`pairing store ${storePath} is corrupt (clients is not an object)`);
+  }
+  return { identity: parsed.identity, clients };
+}
+
+function generateIdentity(): StoredIdentity {
   const pair = crypto.generateKeyPairSync('ed25519');
-  const identity: StoredIdentity = {
+  return {
     publicKey: pair.publicKey.export({ type: 'spki', format: 'der' }).toString('base64'),
     privateKey: pair.privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64'),
     createdAt: Date.now(),
   };
-  const store: StoreFile = { identity, clients: {} };
-  fs.mkdirSync(path.dirname(storePath), { recursive: true });
-  fs.writeFileSync(storePath, JSON.stringify(store, null, 2), { mode: 0o600 });
-  return store;
+}
+
+/** OMN-210: temp file in the same directory, fsync, rename, fsync the directory. */
+function writeStore(storePath: string, store: StoreFile): void {
+  const directory = path.dirname(storePath);
+  fs.mkdirSync(directory, { recursive: true });
+  const temp = path.join(directory, `.${path.basename(storePath)}.${process.pid}.${Date.now()}.tmp`);
+  const fd = fs.openSync(temp, 'wx', 0o600);
+  try {
+    fs.writeFileSync(fd, JSON.stringify(store, null, 2));
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  try {
+    fs.renameSync(temp, storePath);
+  } catch (error) {
+    try {
+      fs.unlinkSync(temp);
+    } catch {
+      // best effort
+    }
+    throw error;
+  }
+  try {
+    const dirFd = fs.openSync(directory, 'r');
+    try {
+      fs.fsyncSync(dirFd);
+    } finally {
+      fs.closeSync(dirFd);
+    }
+  } catch {
+    // Directory fsync is best-effort (not supported on every platform).
+  }
 }
 
 export function createPairingService(options: PairingServiceOptions): PairingService {
@@ -128,15 +272,17 @@ export function createPairingService(options: PairingServiceOptions): PairingSer
   const nodeId = fingerprint.slice(0, 16);
 
   const persist = (): void => {
-    fs.mkdirSync(path.dirname(options.storePath), { recursive: true });
-    fs.writeFileSync(options.storePath, JSON.stringify(store, null, 2), { mode: 0o600 });
+    writeStore(options.storePath, store);
   };
 
   const isExtensionOrigin = (origin?: string): boolean =>
     !!origin && (origin.startsWith('chrome-extension://') || origin.startsWith('moz-extension://'));
 
+  // OMN-177: default-deny. A missing Origin is not "native, therefore trusted":
+  // any local process (or anything that reaches the loopback port and strips the
+  // header) could otherwise obtain a code and complete pairing.
   const allowsOrigin = (origin?: string): boolean => {
-    if (!origin) return true;
+    if (!origin) return false;
     if (options.allowedOrigins && options.allowedOrigins.length > 0) {
       return options.allowedOrigins.includes(origin);
     }
@@ -164,7 +310,13 @@ export function createPairingService(options: PairingServiceOptions): PairingSer
       const code = crypto.randomBytes(18).toString('base64url');
       const hash = sha256(code);
       const expiresAt = now() + ttlMs;
-      sessions.set(hash, { hash, expiresAt, attempts: 0 });
+      sessions.set(hash, {
+        hash,
+        expiresAt,
+        attempts: 0,
+        // OMN-177: the device signs this, not the (public) code.
+        challenge: crypto.randomBytes(32).toString('base64url'),
+      });
       // Opportunistic cleanup; expired sessions cannot be completed.
       for (const [key, session] of sessions) {
         if (session.expiresAt <= now()) sessions.delete(key);
@@ -175,22 +327,39 @@ export function createPairingService(options: PairingServiceOptions): PairingSer
     info(code) {
       const session = sessions.get(sha256(code));
       if (!session || session.expiresAt <= now()) throw new Error('Invalid or expired pairing code');
-      return { ...baseInfo(), expiresAt: session.expiresAt };
+      return { ...baseInfo(), expiresAt: session.expiresAt, challenge: session.challenge };
     },
 
-    complete({ code, devicePublicKey, origin, scopes: requested }) {
+    complete({ code, devicePublicKey, origin, scopes: requested, deviceSignature }) {
       const hash = sha256(code);
       const session = sessions.get(hash);
-      if (!session || session.expiresAt <= now()) throw new Error('Invalid or expired pairing code');
+      if (!session || session.expiresAt <= now()) {
+        sessions.delete(hash);
+        throw new Error('Invalid or expired pairing code');
+      }
+      // OMN-177: the origin is the request header, and it must be allow-listed.
       if (!allowsOrigin(origin)) throw new Error('Origin not allowed for pairing');
+      if (!devicePublicKey) throw new Error('devicePublicKey is required');
+      // OMN-177: registering a key requires proving possession of it.
+      if (!deviceSignature) {
+        throw new Error('deviceSignature over the pairing challenge is required to prove the device key');
+      }
+      const deviceKey = parseDevicePublicKey(devicePublicKey);
+      if (!deviceKey) throw new Error('devicePublicKey is not a usable ed25519 public key');
+      if (!verifyDeviceProof(deviceKey, Buffer.from(session.challenge, 'utf8'), deviceSignature)) {
+        session.attempts += 1;
+        if (session.attempts >= 5) sessions.delete(hash);
+        throw new Error('deviceSignature does not verify against devicePublicKey');
+      }
       const granted = requested ?? scopes;
       if (granted.some((scope) => !scopes.includes(scope))) throw new Error('Requested scope is not offered');
       const token = crypto.randomBytes(32).toString('base64url');
       const clientId = `pair-${crypto.randomBytes(8).toString('hex')}`;
+      const canonicalKey = deviceKey.export({ type: 'spki', format: 'der' }).toString('base64');
       store.clients[clientId] = {
         clientId,
         origin,
-        devicePublicKey,
+        devicePublicKey: canonicalKey,
         scopes: granted,
         tokenHash: sha256(token),
         createdAt: now(),
@@ -275,17 +444,17 @@ export function createPairingHttpServer(
       if (req.method === 'POST' && url.pathname === '/pair/v1/detect') {
         // Auto-detection is deliberately extension-only. It returns a fresh
         // one-time code, but still requires the user to review and confirm.
+        // OMN-177: a header-less request is refused (default-deny), not treated
+        // as a trusted local caller.
         const extensionOrigin = !!origin &&
           (origin.startsWith('chrome-extension://') || origin.startsWith('moz-extension://'));
-        if (origin && !extensionOrigin) {
+        if (!extensionOrigin) {
           return send(403, { error: 'Pairing detection is only available to the Totem extension' });
         }
-        if (extensionOrigin) {
-          const now = Date.now();
-          const last = detectLastAt.get(origin) ?? 0;
-          if (now - last < 1000) return send(429, { error: 'Slow down' });
-          detectLastAt.set(origin, now);
-        }
+        const now = Date.now();
+        const last = detectLastAt.get(origin) ?? 0;
+        if (now - last < 1000) return send(429, { error: 'Slow down' });
+        detectLastAt.set(origin, now);
         res.setHeader('cache-control', 'no-store');
         return send(200, service.createInvitation());
       }
@@ -294,7 +463,8 @@ export function createPairingHttpServer(
       if (req.method === 'GET' && url.pathname === '/pair/v1/info') {
         const code = url.searchParams.get('code');
         if (!code) return send(400, { error: 'code is required' });
-        if (origin && !service.allowsOrigin(origin)) return send(403, { error: 'Origin not allowed' });
+        // OMN-177: info returns the device challenge, so it is origin-gated too.
+        if (!service.allowsOrigin(origin)) return send(403, { error: 'Origin not allowed' });
         return send(200, service.info(code));
       }
       if (req.method === 'POST' && url.pathname === '/pair/v1/complete') {
@@ -302,14 +472,22 @@ export function createPairingHttpServer(
         const parsed = JSON.parse(body) as {
           code?: string;
           devicePublicKey?: string;
+          deviceSignature?: string;
           origin?: string;
           scopes?: string[];
         };
         if (!parsed.code || !parsed.devicePublicKey) return send(400, { error: 'code and devicePublicKey are required' });
+        if (!parsed.deviceSignature) {
+          return send(400, { error: 'deviceSignature over the pairing challenge is required' });
+        }
+        // OMN-177: the origin is only ever the request header. A body-supplied
+        // origin is ignored (it was previously preferred over the header).
+        if (!service.allowsOrigin(origin)) return send(403, { error: 'Origin not allowed for pairing' });
         return send(200, service.complete({
           code: parsed.code,
           devicePublicKey: parsed.devicePublicKey,
-          origin: parsed.origin ?? origin ?? '',
+          deviceSignature: parsed.deviceSignature,
+          origin: origin!,
           scopes: parsed.scopes,
         }));
       }

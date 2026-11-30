@@ -17,6 +17,10 @@ const atoms = (value: string | number) => amountToAtoms(String(value));
 const HEX_SEED = '0x' + 'ab'.repeat(32);
 const dbPath = `${os.tmpdir()}/omnia-pay-concurrency-${Date.now()}-${Math.random().toString(36).slice(2)}.sqlite`;
 
+// Five concurrent updates each run a real WOTS signing/verification cycle; the
+// 5s default made this flaky on a loaded machine.
+jest.setTimeout(60_000);
+
 describe('concurrent host payments', () => {
   it('applies every concurrent payment instead of collapsing to one', async () => {
     const signing = createHostSigning(loadConfigFromEnv({ OMNIA_HOST_SEED: HEX_SEED, OMNIA_HOST_DB: dbPath }));

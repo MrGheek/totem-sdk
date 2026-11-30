@@ -81,7 +81,7 @@ import {
   type WithdrawalIntent,
 } from '@totemsdk/liquidity-bond';
 import { amountToAtoms, atomsToAmount, coinAmountAtoms, decodeMx, MINIMA_DECIMALS, unscaledToAmount } from '@totemsdk/core';
-import type { ChainStateProvider } from '@totemsdk/chain-provider';
+import { confirmationDepth, type ChainStateProvider } from '@totemsdk/chain-provider';
 import type { PayoutSettlementStatus, PayoutSettlementVerifier } from '@totemsdk/liquidity-bond';
 import type { SigningIndices, WotsLeaseProvider } from '@totemsdk/wots-lease';
 import {
@@ -165,6 +165,173 @@ export class AmbiguousOperationError extends Error {
   }
 }
 
+/**
+ * OMN-178: a pool registry write computed from a snapshot that has since moved.
+ * The registry is one authoritative record per pool, so the write is rejected
+ * rather than overwriting a verified deposit/withdrawal recorded in between.
+ */
+export class StalePoolRegistryError extends Error {
+  constructor(
+    public readonly poolId: string,
+    public readonly expectedRevision: number,
+    public readonly actualRevision: number,
+  ) {
+    super(
+      `pool ${poolId} registry revision moved from ${expectedRevision} to ${actualRevision} `
+      + 'while the mutation was in flight; the write was rejected',
+    );
+    this.name = 'StalePoolRegistryError';
+  }
+}
+
+/**
+ * OMN-172: a cooperative close that has been broadcast but not yet proven
+ * included at the required depth. The channel/factory is not closed while one of
+ * these is outstanding, and reorging it out reopens monitoring.
+ */
+export interface PendingSettlementClose {
+  channelId: string;
+  txpowId?: string;
+  fundingCoinId?: string;
+  /** Expected settlement outputs (party address → atoms), used when the chain
+   * cannot serve the transaction body. */
+  outputs: Array<{ address: string; amount: bigint }>;
+  minConfirmations: number;
+  broadcastAt: number;
+  /** True once the transaction has been observed in a block. */
+  observedInclusion: boolean;
+  /** Last observed depth, for diagnostics. */
+  observedDepth?: number;
+}
+
+export interface PendingFactoryClose {
+  factoryId: string;
+  txpowId?: string;
+  fundingCoinId?: string;
+  minConfirmations: number;
+  broadcastAt: number;
+  observedInclusion: boolean;
+  observedDepth?: number;
+}
+
+export interface SettlementInclusion {
+  confirmed: boolean;
+  included: boolean;
+  depth: number | null;
+  reason?: string;
+}
+
+/**
+ * OMN-172: prove that a broadcast settlement/factory-close transaction is
+ * included at the required depth, using the shared confirmation-depth
+ * definition (`@totemsdk/chain-provider`). A broadcast is not a close.
+ *
+ * Preferred evidence is the transaction body (`getTransaction` → block). A
+ * provider that cannot serve transaction bodies falls back to observing the
+ * settlement outputs on chain. Anything unprovable is reported as unconfirmed —
+ * this never throws and never guesses.
+ */
+export async function settlementInclusion(
+  context: Pick<HostApiContext, 'chainProvider'>,
+  request: {
+    txpowId?: string;
+    fundingCoinId?: string;
+    outputs?: Array<{ address: string; amount: bigint }>;
+    minConfirmations?: number;
+  },
+): Promise<SettlementInclusion> {
+  const required = request.minConfirmations ?? 1;
+  const chain = context.chainProvider;
+  if (!chain) return { confirmed: false, included: false, depth: null, reason: 'no chain provider' };
+  let tip: number;
+  try {
+    tip = (await chain.getTip()).block;
+  } catch (error) {
+    return {
+      confirmed: false,
+      included: false,
+      depth: null,
+      reason: `chain tip unavailable: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+  if (request.txpowId && typeof chain.getTransaction === 'function') {
+    try {
+      const transaction = await chain.getTransaction(request.txpowId);
+      if (transaction && typeof transaction.block === 'number') {
+        const depth = confirmationDepth(transaction.block, tip);
+        if (depth !== null && depth >= required) return { confirmed: true, included: true, depth };
+        return {
+          confirmed: false,
+          included: true,
+          depth,
+          reason: `included at depth ${depth ?? 'unknown'}, requires ${required}`,
+        };
+      }
+      // A tx body that is absent from the chain is not included (yet).
+      return { confirmed: false, included: false, depth: null, reason: 'transaction is not included in a block' };
+    } catch (error) {
+      return {
+        confirmed: false,
+        included: false,
+        depth: null,
+        reason: `transaction lookup failed: ${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
+  }
+  const outputs = request.outputs ?? [];
+  if (outputs.length > 0) {
+    let worst: number | null = null;
+    let found = 0;
+    for (const output of outputs) {
+      if (!output.address) continue;
+      try {
+        const coins = await chain.getCoins({ address: output.address, tokenId: undefined });
+        const match = coins.find(
+          (coin) => !coin.spent && coinAmountAtoms(coin) >= output.amount,
+        );
+        if (!match) continue;
+        found += 1;
+        const depth = confirmationDepth(match.created, tip);
+        const usable = depth === null ? 0 : depth;
+        worst = worst === null ? usable : Math.min(worst, usable);
+      } catch {
+        // An unreadable address is not evidence.
+      }
+    }
+    if (found === outputs.length && worst !== null && worst >= required) {
+      return { confirmed: true, included: true, depth: worst };
+    }
+    return {
+      confirmed: false,
+      included: found > 0,
+      depth: worst,
+      reason: `settlement outputs observed ${found}/${outputs.length} at depth ${worst ?? 'unknown'}`,
+    };
+  }
+  if (request.fundingCoinId) {
+    try {
+      const coin = await chain.getCoin(request.fundingCoinId);
+      // Inclusion without a depth is not confirmation: keep it pending.
+      return {
+        confirmed: false,
+        included: Boolean(coin?.spent),
+        depth: null,
+        reason: coin?.spent
+          ? 'funding coin is spent but the inclusion depth cannot be established'
+          : 'funding coin is still unspent',
+      };
+    } catch (error) {
+      return {
+        confirmed: false,
+        included: false,
+        depth: null,
+        reason: `coin lookup failed: ${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
+  }
+  return { confirmed: false, included: false, depth: null, reason: 'no chain evidence available' };
+}
+
 export interface HostApiContext {
   channels: Map<string, OmniaChannel>;
   routing: RoutingProvider;
@@ -227,6 +394,26 @@ export interface HostApiContext {
   allocationContext?: import('@totemsdk/omnia-pool').OmniaPoolAllocationContext;
   /** Default address to source funding coins from (OMNIA_FUNDING_ADDRESS). */
   fundingAddress?: string;
+  /**
+   * OMN-176: public key that owns the configured funding coin
+   * (OMNIA_FUNDING_PUBKEY). A caller-supplied fundingPubkey must match it.
+   */
+  fundingPubkey?: string;
+  /**
+   * OMN-176 explicit per-call capability: allow a caller to name a funding
+   * coin/address outside the configured funding policy. Off by default.
+   */
+  allowExplicitFundingSource?: boolean;
+  /**
+   * OMN-172: chain-confirmed closes only. Cooperative settles and factory
+   * closes stay pending (and keep being monitored) until the transaction is
+   * included at this depth.
+   */
+  settlementMinConfirmations?: number;
+  /** OMN-172: settlements broadcast but not yet confirmed at depth. */
+  pendingSettlements?: Map<string, PendingSettlementClose>;
+  /** OMN-172: factory closes broadcast but not yet confirmed at depth. */
+  pendingFactoryCloses?: Map<string, PendingFactoryClose>;
   swarm?: OmniaSwarm;
   /** Last authenticated peer seen for each channel; reply over it directly. */
   channelPeers?: Map<string, OmniaPeer>;
@@ -271,7 +458,12 @@ export interface HostApiContext {
   vtxoReceipts?: Map<string, VtxoOperatorReceipt>;
   preparedVtxoReceipts?: Map<string, PreparedVtxoReceiptEntry>;
   /** Liquidity pools and their live registry state. */
-  pools?: Map<string, { manifest: LiquidityPoolManifest; registry: LiquidityBondRegistryState }>;
+  pools?: Map<string, {
+    manifest: LiquidityPoolManifest;
+    registry: LiquidityBondRegistryState;
+    /** OMN-178: monotonic mutation revision for stale-write rejection. */
+    revision?: number;
+  }>;
   poolPositions?: Map<string, {
     position: LiquidityPosition;
     registry: LiquidityBondRegistryState;
@@ -417,6 +609,21 @@ export function channelStateView(channel: OmniaChannel): Record<string, unknown>
 function paramsObject(params: unknown): Record<string, unknown> {
   if (!params || typeof params !== 'object' || Array.isArray(params)) return {};
   return params as Record<string, unknown>;
+}
+
+function normalizeAddress(value: string | undefined): string {
+  return (value ?? '').replace(/^0x/i, '').toLowerCase();
+}
+
+/** Address equality across the node's Mx/0x-hex forms. */
+function sameAddress(a: string | undefined, b: string | undefined): boolean {
+  if (!a || !b) return false;
+  if (a === b || normalizeAddress(a) === normalizeAddress(b)) return true;
+  try {
+    return Buffer.from(decodeMx(a)).equals(Buffer.from(decodeMx(b)));
+  } catch {
+    return false;
+  }
 }
 
 function requiredString(params: Record<string, unknown>, key: string): string {
@@ -844,7 +1051,12 @@ export interface PreparedSpliceEntry {
     settlement: import('@totemsdk/omnia').SignRequest;
   };
   unsigned: UnsignedSpliceProposal;
-  acceptance: SpliceAcceptance;
+  /**
+   * OMN-179: the acceptance is collected at submit time, from the *signed*
+   * proposal. A proposal sent at prepare time would carry an empty proposer
+   * signature, which a conforming acceptor rejects after quiescing its channel.
+   */
+  acceptance?: SpliceAcceptance;
   intent: import('@totemsdk/omnia').SignRequest;
   splice: import('@totemsdk/omnia').SignRequest;
   expiresAt: number;
@@ -880,6 +1092,13 @@ function registerPreparedPayMethods(
   methods: Map<string, JsonRpcHandler>,
   context: HostApiContext,
 ): void {
+  // OMN-172: coordinator-mode settlements are tracked for confirmation too.
+  const pendingSettlements = context.pendingSettlements ?? new Map<string, PendingSettlementClose>();
+  context.pendingSettlements = pendingSettlements;
+  const settlementConfirmations = (): number => {
+    const configured = context.settlementMinConfirmations;
+    return typeof configured === 'number' && Number.isSafeInteger(configured) && configured > 0 ? configured : 1;
+  };
   const preparePay: JsonRpcHandler = async (raw) => {
     const params = paramsObject(raw);
     const channelId = requiredString(params, 'channelId');
@@ -1293,15 +1512,43 @@ function registerPreparedPayMethods(
         localIndices: settlementIndices,
         localPartyId: context.localParticipant!.partyId,
       });
-      context.channels.set(entry.channelId, markChannelClosed(currentSettleChannel));
+      // OMN-172: confirmation, not broadcast, is what closes the channel.
+      const settlementTxId = settlement.settlementPayload.txpowId;
+      const settlementOutputs = Object.entries(settlement.settlementPayload.balances).map(
+        ([partyId, amount]) => ({ address: entry.request.partyAddresses[partyId] ?? '', amount }),
+      );
+      const minConfirmations = settlementConfirmations();
+      const inclusion = await settlementInclusion(context, {
+        txpowId: settlementTxId,
+        fundingCoinId: currentSettleChannel.fundingCoinId,
+        outputs: settlementOutputs,
+        minConfirmations,
+      });
+      if (inclusion.confirmed) {
+        context.channels.set(entry.channelId, markChannelClosed(currentSettleChannel));
+      } else {
+        context.channels.set(entry.channelId, markChannelClosing(currentSettleChannel, 'mutual'));
+        pendingSettlements.set(entry.channelId, {
+          channelId: entry.channelId,
+          txpowId: settlementTxId,
+          fundingCoinId: currentSettleChannel.fundingCoinId,
+          outputs: settlementOutputs,
+          minConfirmations,
+          broadcastAt: Date.now(),
+          observedInclusion: inclusion.included,
+          ...(inclusion.depth !== null ? { observedDepth: inclusion.depth } : {}),
+        });
+      }
       context.preparedSettle!.delete(preparedOperationId);
       return {
         success: true,
         channelId: entry.channelId,
-        settlementTxId: settlement.settlementPayload.txpowId,
+        settlementTxId,
         finalBalances: Object.fromEntries(
           Object.entries(settlement.settlementPayload.balances).map(([key, value]) => [key, value.toString()]),
         ),
+        status: inclusion.confirmed ? 'closed' : 'closing_mutual',
+        confirmed: inclusion.confirmed,
       };
     });
   };
@@ -1664,32 +1911,11 @@ function registerPreparedPayMethods(
         );
 
     return withOperation(context, params, async () => {
-      const placeholder: SpliceProposal = {
-        spliceId: unsigned.spliceId,
-        channelId: unsigned.channelId,
-        params: unsigned.params,
-        spliceTxHex: unsigned.spliceTxHex,
-        spliceTxDraft: unsigned.spliceTxDraft,
-        proposerPublicKeyDigest: localPkd,
-        proposerSignature: new Uint8Array(0),
-        proposerReservationId: '',
-        proposerSigningIndices: { addressIndex: 0, l1: 0, l2: 0 },
-        proposedAt: Date.now(),
-      };
-      const peer = await context.swarm!.connectToPeer(remote.publicKeyDigest, channelId, remote.transportPubkey);
-      const reply = await requestPeerReply(
-        peer,
-        { type: 'SPLICE_PROPOSAL', channelId, nonce: Date.now(), payload: { proposal: placeholder } },
-        channelId,
-        30_000,
-        ['SPLICE_ACCEPT', 'ERROR'],
-      );
-      const acceptance = (reply?.payload as { acceptance?: SpliceAcceptance } | undefined)?.acceptance;
-      if (reply?.type !== 'SPLICE_ACCEPT' || !acceptance) {
-        throw new Error(`Counterparty did not accept the splice (${reply?.type ?? 'timeout'})`);
-      }
-      context.spliceAcceptances!.set(unsigned.spliceId, acceptance);
-
+      // OMN-179: do NOT send the proposal here. At prepare time the proposer
+      // signature does not exist yet (the wallet supplies it at submit), and a
+      // conforming acceptor verifies it before quiescing. Sending an unsigned
+      // placeholder froze the peer's channel and always failed. The signed
+      // proposal is sent from submitSplice below.
       const preparedOperationId = operationId(params);
       const expiresAt = Date.now() + 300_000;
       const base = {
@@ -1752,7 +1978,6 @@ function registerPreparedPayMethods(
           settlement: quiesceSettlement,
         },
         unsigned,
-        acceptance,
         intent,
         splice,
         expiresAt,
@@ -1845,6 +2070,42 @@ function registerPreparedPayMethods(
         proposerSigningIndices: spliceIndices,
         proposedAt: Date.now(),
       };
+      // OMN-179: the peer receives the *signed* proposal, so acceptSplice's
+      // proposer-signature check passes and it only quiesces on a valid draft.
+      // A retry re-sends the same spliceId; the acceptor returns the acceptance
+      // it already produced, so this stays idempotent.
+      if (!context.swarm) throw new Error('submitSplice requires swarm connectivity');
+      const localPartyId = context.localParticipant!.partyId;
+      const remote = entry.quiescedChannel.parties.find((party) => party.partyId !== localPartyId);
+      if (!remote) throw new Error('Channel counterparty not found');
+      const peer = await context.swarm.connectToPeer(
+        remote.publicKeyDigest,
+        entry.channelId,
+        remote.transportPubkey,
+      );
+      const proposalNonce = Date.now();
+      const acceptReply = await requestPeerReply(
+        peer,
+        {
+          type: 'SPLICE_PROPOSAL',
+          channelId: entry.channelId,
+          nonce: proposalNonce,
+          payload: { proposal },
+        },
+        entry.channelId,
+        30_000,
+        ['SPLICE_ACCEPT', 'ERROR'],
+      );
+      const acceptance = (acceptReply?.payload as { acceptance?: SpliceAcceptance } | undefined)?.acceptance;
+      if (acceptReply?.type !== 'SPLICE_ACCEPT' || !acceptance) {
+        const reason = (acceptReply?.payload as { error?: unknown } | undefined)?.error;
+        throw new Error(
+          `Counterparty did not accept the signed splice (${acceptReply?.type ?? 'timeout'}`
+          + `${typeof reason === 'string' ? `: ${reason}` : ''})`,
+        );
+      }
+      context.spliceAcceptances?.set(entry.unsigned.spliceId, acceptance);
+      entry.acceptance = acceptance;
       // OMN-053: broadcasting needs the spending proofs for every input.
       const proofList = (value: unknown, name: string): Uint8Array[] => {
         if (!Array.isArray(value) || value.length === 0) {
@@ -1852,7 +2113,7 @@ function registerPreparedPayMethods(
         }
         return value.map((entry, index) => hexBytes(entry, `${name}[${index}]`));
       };
-      const spliced = await finalizeSplice(quiescedChannel, proposal, entry.acceptance, {
+      const spliced = await finalizeSplice(quiescedChannel, proposal, acceptance, {
         broadcast: async (txHex) => {
           try {
             return await context.chainProvider!.broadcastTxPoW!(txHex);
@@ -2580,31 +2841,35 @@ function registerPreparedPayMethods(
     const params = paramsObject(raw);
     if (!context.pools) throw new Error('Pool stores are not configured');
     const poolId = requiredString(params, 'poolId');
-    // OMN-050: a fresh registry must never overwrite an existing pool's
-    // deposits, allocations, withdrawals or receipts.
-    const existingPool = context.pools.get(poolId);
-    if (existingPool) {
-      const requestedCapacity = String(requiredAmount(params, 'capacity'));
-      if (String(existingPool.manifest.totalCapacity ?? '') !== requestedCapacity) {
-        throw new Error(`liquidity pool ${poolId} already exists with different capacity`);
+    // OMN-178: creation is a registry mutation like any other; hold the pool
+    // lock so a concurrent deposit cannot race the existence check.
+    return withPoolLock(poolId, async () => {
+      // OMN-050: a fresh registry must never overwrite an existing pool's
+      // deposits, allocations, withdrawals or receipts.
+      const existingPool = context.pools!.get(poolId);
+      if (existingPool) {
+        const requestedCapacity = String(requiredAmount(params, 'capacity'));
+        if (String(existingPool.manifest.totalCapacity ?? '') !== requestedCapacity) {
+          throw new Error(`liquidity pool ${poolId} already exists with different capacity`);
+        }
+        return { success: true, pool: jsonSafe(existingPool.manifest), registry: jsonSafe(existingPool.registry), existed: true };
       }
-      return { success: true, pool: jsonSafe(existingPool.manifest), registry: jsonSafe(existingPool.registry), existed: true };
-    }
-    const created = createOmniaPool({
-      poolId,
-      operatorAddress: requiredString(params, 'operatorAddress'),
-      tokenId: typeof params.tokenId === 'string' ? params.tokenId : '0x00',
-      purpose: requiredString(params, 'purpose') as never,
-      poolType: requiredString(params, 'poolType') as never,
-      capacity: String(requiredAmount(params, 'capacity')),
-      feePolicy: params.feePolicy as never,
-      riskPolicy: params.riskPolicy as never,
-      lockTerms: params.lockTerms as never,
-      operatorBond: params.operatorBond as never,
-      metadata: params.metadata as Record<string, unknown> | undefined,
-    }, createEmptyLiquidityBondRegistryState());
-    context.pools.set(created.manifest.poolId, { manifest: created.manifest, registry: created.registry });
-    return { success: true, pool: jsonSafe(created.manifest), registry: jsonSafe(created.registry) };
+      const created = createOmniaPool({
+        poolId,
+        operatorAddress: requiredString(params, 'operatorAddress'),
+        tokenId: typeof params.tokenId === 'string' ? params.tokenId : '0x00',
+        purpose: requiredString(params, 'purpose') as never,
+        poolType: requiredString(params, 'poolType') as never,
+        capacity: String(requiredAmount(params, 'capacity')),
+        feePolicy: params.feePolicy as never,
+        riskPolicy: params.riskPolicy as never,
+        lockTerms: params.lockTerms as never,
+        operatorBond: params.operatorBond as never,
+        metadata: params.metadata as Record<string, unknown> | undefined,
+      }, createEmptyLiquidityBondRegistryState());
+      context.pools!.set(created.manifest.poolId, { manifest: created.manifest, registry: created.registry, revision: 0 });
+      return { success: true, pool: jsonSafe(created.manifest), registry: jsonSafe(created.registry) };
+    });
   };
   methods.set('totem_omniaCreateLiquidityPool', createLiquidityPool);
   methods.set('omnia/createLiquidityPool', createLiquidityPool);
@@ -2618,28 +2883,38 @@ function registerPreparedPayMethods(
     const pool = context.pools?.get(poolId);
     return pool?.registry ?? fallback;
   };
-  const commitPoolRegistry = (poolId: string, registry: any): void => {
-    const pool = context.pools?.get(poolId);
-    if (pool) context.pools!.set(poolId, { ...pool, registry });
+  const poolRevision = (poolId: string): number => context.pools?.get(poolId)?.revision ?? 0;
+  /**
+   * OMN-178: commit a registry computed from `expectedRevision`. The read and
+   * the write are synchronous, so a revision that moved while the mutation was
+   * awaiting chain evidence is rejected instead of silently discarding the
+   * deposit/withdrawal recorded in between.
+   */
+  const commitPoolRegistry = (poolId: string, registry: any, expectedRevision?: number): void => {
+    const pools = context.pools;
+    if (!pools) return;
+    const pool = pools.get(poolId);
+    if (!pool) return;
+    const current = pool.revision ?? 0;
+    if (expectedRevision !== undefined && current !== expectedRevision) {
+      throw new StalePoolRegistryError(poolId, expectedRevision, current);
+    }
+    pools.set(poolId, { ...pool, registry, revision: current + 1 });
   };
+  /**
+   * OMN-178: serialize every mutation of one pool's registry (deposit,
+   * allocate, release, withdraw, approve, payout) behind one lock keyed by
+   * poolId. Channel mutations keep their own lock; a pool id is namespaced so
+   * the two key spaces cannot collide.
+   */
+  const withPoolLock = <T>(poolId: string, fn: () => Promise<T>): Promise<T> =>
+    withChannelLock(`omnia:pool:${poolId}`, fn);
 
   const depositToLiquidityPool: JsonRpcHandler = async (raw) => {
     const params = paramsObject(raw);
     if (!context.pools || !context.poolPositions) throw new Error('Pool stores are not configured');
     const poolId = requiredString(params, 'poolId');
-    const stored = context.pools.get(poolId);
-    if (!stored) throw new Error(`Pool ${poolId} not found`);
     const lpAddress = requiredString(params, 'lpAddress');
-    const normalizeAddress = (value: string | undefined): string => (value ?? '').replace(/^0x/i, '').toLowerCase();
-    const sameAddress = (a: string | undefined, b: string | undefined): boolean => {
-      if (!a || !b) return false;
-      if (a === b || normalizeAddress(a) === normalizeAddress(b)) return true;
-      try {
-        return Buffer.from(decodeMx(a)).equals(Buffer.from(decodeMx(b)));
-      } catch {
-        return false;
-      }
-    };
     const verifier = {
       verifyDeposit: async (request: { coinId: string; tokenId?: string; claimedAmount?: string }) => {
         const chain = context.chainProvider;
@@ -2691,25 +2966,34 @@ function registerPreparedPayMethods(
         return { valid: true };
       },
     };
-    const deposited = await depositToPool({
-      pool: stored.manifest,
-      lpAddress,
-      amount: String(requiredAmount(params, 'amount')),
-      purpose: requiredString(params, 'purpose') as never,
-      underlyingUtxoRef: typeof params.underlyingUtxoRef === 'string' ? params.underlyingUtxoRef : undefined,
-      underlyingRefs: params.underlyingRefs as never,
-      metadata: params.metadata as Record<string, unknown> | undefined,
-      chainProvider: verifier as never,
-    }, stored.registry);
-    context.pools.set(poolId, { manifest: deposited.pool, registry: deposited.state });
-    context.poolPositions.set(deposited.position.positionId, { position: deposited.position, registry: deposited.state });
-    return {
-      success: true,
-      poolId,
-      position: jsonSafe(deposited.position),
-      receipt: jsonSafe(deposited.receipt),
-      registry: jsonSafe(deposited.state),
-    };
+    // OMN-178: read, verify and write one pool registry inside one critical
+    // section. Previously the record was read outside the lock, the chain was
+    // awaited, and a whole registry derived from the stale snapshot was written
+    // — so two interleaved deposits silently dropped one verified deposit.
+    return withPoolLock(poolId, async () => {
+      const stored = context.pools!.get(poolId);
+      if (!stored) throw new Error(`Pool ${poolId} not found`);
+      const expectedRevision = stored.revision ?? 0;
+      const deposited = await depositToPool({
+        pool: stored.manifest,
+        lpAddress,
+        amount: String(requiredAmount(params, 'amount')),
+        purpose: requiredString(params, 'purpose') as never,
+        underlyingUtxoRef: typeof params.underlyingUtxoRef === 'string' ? params.underlyingUtxoRef : undefined,
+        underlyingRefs: params.underlyingRefs as never,
+        metadata: params.metadata as Record<string, unknown> | undefined,
+        chainProvider: verifier as never,
+      }, stored.registry);
+      commitPoolRegistry(poolId, deposited.state, expectedRevision);
+      context.poolPositions!.set(deposited.position.positionId, { position: deposited.position, registry: deposited.state });
+      return {
+        success: true,
+        poolId,
+        position: jsonSafe(deposited.position),
+        receipt: jsonSafe(deposited.receipt),
+        registry: jsonSafe(deposited.state),
+      };
+    });
   };
   methods.set('totem_omniaDepositToPool', depositToLiquidityPool);
   methods.set('omnia/depositToPool', depositToLiquidityPool);
@@ -2767,8 +3051,8 @@ function registerPreparedPayMethods(
     const params = paramsObject(raw);
     if (!context.poolPositions) throw new Error('Pool stores are not configured');
     const positionId = requiredString(params, 'positionId');
-    const stored = context.poolPositions.get(positionId);
-    if (!stored) throw new Error(`Pool position ${positionId} not found`);
+    const initial = context.poolPositions.get(positionId);
+    if (!initial) throw new Error(`Pool position ${positionId} not found`);
     const target = params.target && typeof params.target === 'object'
       ? params.target as { type?: string }
       : undefined;
@@ -2782,24 +3066,30 @@ function registerPreparedPayMethods(
     if (!supported.has(target.type)) {
       throw new Error(`allocation target '${target.type}' is not configured on this host`);
     }
-    const poolRegistry = poolRegistryFor(stored.position.poolId, stored.registry);
-    const allocated = await allocatePositionCapital({
-      position: stored.position,
-      amount: String(requiredAmount(params, 'amount')),
-      allocationType: requiredString(params, 'allocationType') as never,
-      purpose: requiredString(params, 'purpose') as never,
-      target: params.target as never,
-      metadata: params.metadata as Record<string, unknown> | undefined,
-      ctx: execution,
-    }, poolRegistry);
-    commitPoolRegistry(stored.position.poolId, allocated.registry);
-    context.poolPositions.set(positionId, { ...stored, position: allocated.position, registry: allocated.registry, allocation: allocated.allocation });
-    return {
-      success: true,
-      position: jsonSafe(allocated.position),
-      allocation: jsonSafe(allocated.allocation),
-      registry: jsonSafe(allocated.registry),
-    };
+    // OMN-178: allocation writes the pool registry too, so it shares the lock.
+    return withPoolLock(initial.position.poolId, async () => {
+      const stored = context.poolPositions!.get(positionId);
+      if (!stored) throw new Error(`Pool position ${positionId} not found`);
+      const expectedRevision = poolRevision(stored.position.poolId);
+      const poolRegistry = poolRegistryFor(stored.position.poolId, stored.registry);
+      const allocated = await allocatePositionCapital({
+        position: stored.position,
+        amount: String(requiredAmount(params, 'amount')),
+        allocationType: requiredString(params, 'allocationType') as never,
+        purpose: requiredString(params, 'purpose') as never,
+        target: params.target as never,
+        metadata: params.metadata as Record<string, unknown> | undefined,
+        ctx: execution,
+      }, poolRegistry);
+      commitPoolRegistry(stored.position.poolId, allocated.registry, expectedRevision);
+      context.poolPositions!.set(positionId, { ...stored, position: allocated.position, registry: allocated.registry, allocation: allocated.allocation });
+      return {
+        success: true,
+        position: jsonSafe(allocated.position),
+        allocation: jsonSafe(allocated.allocation),
+        registry: jsonSafe(allocated.registry),
+      };
+    });
   };
   methods.set('totem_omniaAllocatePoolCapital', allocatePoolCapital);
   methods.set('omnia/allocatePoolCapital', allocatePoolCapital);
@@ -2808,10 +3098,9 @@ function registerPreparedPayMethods(
     const params = paramsObject(raw);
     if (!context.poolPositions) throw new Error('Pool stores are not configured');
     const positionId = requiredString(params, 'positionId');
-    const stored = context.poolPositions.get(positionId);
-    if (!stored) throw new Error(`Pool position ${positionId} not found`);
-    if (!stored.allocation) throw new Error(`Pool position ${positionId} has no allocation`);
-    const poolRegistry = poolRegistryFor(stored.position.poolId, stored.registry);
+    const initial = context.poolPositions.get(positionId);
+    if (!initial) throw new Error(`Pool position ${positionId} not found`);
+    if (!initial.allocation) throw new Error(`Pool position ${positionId} has no allocation`);
     // OMN-114: releasing restores availability, so it needs verified evidence
     // that the capital came back. A caller assertion alone is not evidence.
     const rawRecovery = params.recovery && typeof params.recovery === 'object'
@@ -2831,38 +3120,48 @@ function registerPreparedPayMethods(
     if (!verifier) {
       throw new Error('releasePoolAllocation requires an allocation recovery verifier');
     }
-    const check = await verifier({
-      positionId,
-      allocationId: stored.allocation.allocationId,
-      amount: stored.allocation.amount,
-      evidenceRef,
-      recoveredAmount,
-    });
-    if (!check.valid) {
-      throw new Error(`allocation recovery failed: ${check.reason ?? 'evidence not confirmed'}`);
-    }
-    const recovery = await verifyAllocationRecovery({
-      verifyRecovery: async (input) => verifier({
+    // OMN-178: the recovery check awaits chain evidence; the registry read and
+    // write happen inside the pool's critical section so a concurrent deposit
+    // cannot be overwritten by the released snapshot.
+    return withPoolLock(initial.position.poolId, async () => {
+      const stored = context.poolPositions!.get(positionId);
+      if (!stored) throw new Error(`Pool position ${positionId} not found`);
+      if (!stored.allocation) throw new Error(`Pool position ${positionId} has no allocation`);
+      const expectedRevision = poolRevision(stored.position.poolId);
+      const poolRegistry = poolRegistryFor(stored.position.poolId, stored.registry);
+      const check = await verifier({
         positionId,
-        allocationId: input.allocation.allocationId,
-        amount: input.allocation.amount,
-        evidenceRef: input.evidenceRef,
-        recoveredAmount: input.recoveredAmount,
-      }),
-    }, {
-      allocation: stored.allocation,
-      position: stored.position,
-      evidenceRef,
-      recoveredAmount,
+        allocationId: stored.allocation.allocationId,
+        amount: stored.allocation.amount,
+        evidenceRef,
+        recoveredAmount,
+      });
+      if (!check.valid) {
+        throw new Error(`allocation recovery failed: ${check.reason ?? 'evidence not confirmed'}`);
+      }
+      const recovery = await verifyAllocationRecovery({
+        verifyRecovery: async (input) => verifier({
+          positionId,
+          allocationId: input.allocation.allocationId,
+          amount: input.allocation.amount,
+          evidenceRef: input.evidenceRef,
+          recoveredAmount: input.recoveredAmount,
+        }),
+      }, {
+        allocation: stored.allocation,
+        position: stored.position,
+        evidenceRef,
+        recoveredAmount,
+      });
+      const released = releaseAllocation({
+        allocation: stored.allocation,
+        position: stored.position,
+        recovery,
+      }, poolRegistry);
+      commitPoolRegistry(stored.position.poolId, released.registry, expectedRevision);
+      context.poolPositions!.set(positionId, { ...stored, position: released.position, registry: released.registry, allocation: undefined });
+      return { success: true, position: jsonSafe(released.position), registry: jsonSafe(released.registry) };
     });
-    const released = releaseAllocation({
-      allocation: stored.allocation,
-      position: stored.position,
-      recovery,
-    }, poolRegistry);
-    commitPoolRegistry(stored.position.poolId, released.registry);
-    context.poolPositions.set(positionId, { ...stored, position: released.position, registry: released.registry, allocation: undefined });
-    return { success: true, position: jsonSafe(released.position), registry: jsonSafe(released.registry) };
   };
   methods.set('totem_omniaReleasePoolAllocation', releasePoolAllocation);
   methods.set('omnia/releasePoolAllocation', releasePoolAllocation);
@@ -2871,19 +3170,24 @@ function registerPreparedPayMethods(
     const params = paramsObject(raw);
     if (!context.pools || !context.poolPositions) throw new Error('Pool stores are not configured');
     const positionId = requiredString(params, 'positionId');
-    const stored = context.poolPositions.get(positionId);
-    if (!stored) throw new Error(`Pool position ${positionId} not found`);
-    const pool = context.pools.get(stored.position.poolId);
-    if (!pool) throw new Error(`Pool ${stored.position.poolId} not found`);
-    const withdrawn = withdrawLiquidity(pool.manifest, stored.position, {
-      positionId,
-      amount: String(requiredAmount(params, 'amount')),
-      recipientAddress: requiredString(params, 'recipientAddress'),
-      reason: typeof params.reason === 'string' ? params.reason : undefined,
-    }, pool.registry);
-    commitPoolRegistry(stored.position.poolId, withdrawn.state);
-    context.poolPositions.set(positionId, { ...stored, position: withdrawn.position, registry: withdrawn.state, intent: withdrawn.intent });
-    return { success: true, intent: jsonSafe(withdrawn.intent), position: jsonSafe(withdrawn.position), registry: jsonSafe(withdrawn.state) };
+    const initial = context.poolPositions.get(positionId);
+    if (!initial) throw new Error(`Pool position ${positionId} not found`);
+    return withPoolLock(initial.position.poolId, async () => {
+      const stored = context.poolPositions!.get(positionId);
+      if (!stored) throw new Error(`Pool position ${positionId} not found`);
+      const pool = context.pools!.get(stored.position.poolId);
+      if (!pool) throw new Error(`Pool ${stored.position.poolId} not found`);
+      const expectedRevision = pool.revision ?? 0;
+      const withdrawn = withdrawLiquidity(pool.manifest, stored.position, {
+        positionId,
+        amount: String(requiredAmount(params, 'amount')),
+        recipientAddress: requiredString(params, 'recipientAddress'),
+        reason: typeof params.reason === 'string' ? params.reason : undefined,
+      }, pool.registry);
+      commitPoolRegistry(stored.position.poolId, withdrawn.state, expectedRevision);
+      context.poolPositions!.set(positionId, { ...stored, position: withdrawn.position, registry: withdrawn.state, intent: withdrawn.intent });
+      return { success: true, intent: jsonSafe(withdrawn.intent), position: jsonSafe(withdrawn.position), registry: jsonSafe(withdrawn.state) };
+    });
   };
   methods.set('totem_omniaWithdrawPool', withdrawPoolLiquidity);
   methods.set('omnia/withdrawPool', withdrawPoolLiquidity);
@@ -2892,14 +3196,20 @@ function registerPreparedPayMethods(
     const params = paramsObject(raw);
     if (!context.poolPositions) throw new Error('Pool stores are not configured');
     const positionId = requiredString(params, 'positionId');
-    const stored = context.poolPositions.get(positionId);
-    if (!stored) throw new Error(`Pool position ${positionId} not found`);
-    if (!stored.intent) throw new Error(`Pool position ${positionId} has no withdrawal intent`);
-    const poolRegistry = poolRegistryFor(stored.position.poolId, stored.registry);
-    const approved = approveWithdrawal(stored.intent, stored.position, poolRegistry);
-    commitPoolRegistry(stored.position.poolId, approved.registry);
-    context.poolPositions.set(positionId, { ...stored, registry: approved.registry, intent: approved.intent });
-    return { success: true, intent: jsonSafe(approved.intent), registry: jsonSafe(approved.registry) };
+    const initial = context.poolPositions.get(positionId);
+    if (!initial) throw new Error(`Pool position ${positionId} not found`);
+    if (!initial.intent) throw new Error(`Pool position ${positionId} has no withdrawal intent`);
+    return withPoolLock(initial.position.poolId, async () => {
+      const stored = context.poolPositions!.get(positionId);
+      if (!stored) throw new Error(`Pool position ${positionId} not found`);
+      if (!stored.intent) throw new Error(`Pool position ${positionId} has no withdrawal intent`);
+      const expectedRevision = poolRevision(stored.position.poolId);
+      const poolRegistry = poolRegistryFor(stored.position.poolId, stored.registry);
+      const approved = approveWithdrawal(stored.intent, stored.position, poolRegistry);
+      commitPoolRegistry(stored.position.poolId, approved.registry, expectedRevision);
+      context.poolPositions!.set(positionId, { ...stored, registry: approved.registry, intent: approved.intent });
+      return { success: true, intent: jsonSafe(approved.intent), registry: jsonSafe(approved.registry) };
+    });
   };
   methods.set('totem_omniaApprovePoolWithdrawal', approvePoolWithdrawal);
   methods.set('omnia/approvePoolWithdrawal', approvePoolWithdrawal);
@@ -2908,11 +3218,9 @@ function registerPreparedPayMethods(
     const params = paramsObject(raw);
     if (!context.pools || !context.poolPositions) throw new Error('Pool stores are not configured');
     const positionId = requiredString(params, 'positionId');
-    const stored = context.poolPositions.get(positionId);
-    if (!stored) throw new Error(`Pool position ${positionId} not found`);
-    if (!stored.intent) throw new Error(`Pool position ${positionId} has no withdrawal intent`);
-    const pool = context.pools.get(stored.position.poolId);
-    if (!pool) throw new Error(`Pool ${stored.position.poolId} not found`);
+    const initial = context.poolPositions.get(positionId);
+    if (!initial) throw new Error(`Pool position ${positionId} not found`);
+    if (!initial.intent) throw new Error(`Pool position ${positionId} has no withdrawal intent`);
     const signIndices = params.signIndices ? signingIndicesParam(params.signIndices) : undefined;
     if (signIndices && !context.signer) throw new Error('Pool payout signing requires a signer');
     const recipientAddress = requiredString(params, 'recipientAddress');
@@ -2922,48 +3230,56 @@ function registerPreparedPayMethods(
     if (rawSettlement && !context.settlementVerifier) {
       throw new Error('executePoolPayout requires a configured settlement verifier');
     }
-    // OMN-004/R4: the RPC evidence schema is status/evidenceRef/txpowId/depth
-    // only. The binding (pool/position/withdrawal/recipient/amount) is derived
-    // from stored state and expressed in atoms for the pool verifier, so a
-    // caller cannot redirect the payout or assert its own amount.
-    const settlement = rawSettlement
-      ? {
-          status: rawSettlement.status as PayoutSettlementStatus,
-          evidenceRef: String(rawSettlement.evidenceRef ?? ''),
-          ...(typeof rawSettlement.txpowId === 'string' ? { txpowId: rawSettlement.txpowId } : {}),
-          ...(typeof rawSettlement.depth === 'number' ? { depth: rawSettlement.depth } : {}),
-          withdrawalId: stored.intent.withdrawalId,
-          poolId: stored.position.poolId,
-          positionId: stored.position.positionId,
-          recipientAddress,
-          amount: stored.intent.amount.toString(),
-        }
-      : undefined;
-    const paid = await executePoolPayout({
-      pool: pool.manifest,
-      position: stored.position,
-      intent: stored.intent,
-      recipientAddress,
-      ...(settlement ? { settlement } : {}),
-      ...(context.settlementVerifier ? { settlementVerifier: context.settlementVerifier } : {}),
-      ...(signIndices && context.signer
-        ? { rooting: { signer: context.signer, signIndices } }
-        : {}),
-    }, pool.registry);
-    commitPoolRegistry(stored.position.poolId, paid.registry);
-    context.poolPositions.set(positionId, {
-      ...stored,
-      position: paid.position,
-      registry: paid.registry,
-      intent: paid.intent,
+    return withPoolLock(initial.position.poolId, async () => {
+      const stored = context.poolPositions!.get(positionId);
+      if (!stored) throw new Error(`Pool position ${positionId} not found`);
+      if (!stored.intent) throw new Error(`Pool position ${positionId} has no withdrawal intent`);
+      const pool = context.pools!.get(stored.position.poolId);
+      if (!pool) throw new Error(`Pool ${stored.position.poolId} not found`);
+      const expectedRevision = pool.revision ?? 0;
+      // OMN-004/R4: the RPC evidence schema is status/evidenceRef/txpowId/depth
+      // only. The binding (pool/position/withdrawal/recipient/amount) is derived
+      // from stored state and expressed in atoms for the pool verifier, so a
+      // caller cannot redirect the payout or assert its own amount.
+      const settlement = rawSettlement
+        ? {
+            status: rawSettlement.status as PayoutSettlementStatus,
+            evidenceRef: String(rawSettlement.evidenceRef ?? ''),
+            ...(typeof rawSettlement.txpowId === 'string' ? { txpowId: rawSettlement.txpowId } : {}),
+            ...(typeof rawSettlement.depth === 'number' ? { depth: rawSettlement.depth } : {}),
+            withdrawalId: stored.intent.withdrawalId,
+            poolId: stored.position.poolId,
+            positionId: stored.position.positionId,
+            recipientAddress,
+            amount: stored.intent.amount.toString(),
+          }
+        : undefined;
+      const paid = await executePoolPayout({
+        pool: pool.manifest,
+        position: stored.position,
+        intent: stored.intent,
+        recipientAddress,
+        ...(settlement ? { settlement } : {}),
+        ...(context.settlementVerifier ? { settlementVerifier: context.settlementVerifier } : {}),
+        ...(signIndices && context.signer
+          ? { rooting: { signer: context.signer, signIndices } }
+          : {}),
+      }, pool.registry);
+      commitPoolRegistry(stored.position.poolId, paid.registry, expectedRevision);
+      context.poolPositions!.set(positionId, {
+        ...stored,
+        position: paid.position,
+        registry: paid.registry,
+        intent: paid.intent,
+      });
+      return {
+        success: true,
+        intent: jsonSafe(paid.intent),
+        position: jsonSafe(paid.position),
+        registry: jsonSafe(paid.registry),
+        signedTransition: paid.signedTransition ? jsonSafe(paid.signedTransition) : undefined,
+      };
     });
-    return {
-      success: true,
-      intent: jsonSafe(paid.intent),
-      position: jsonSafe(paid.position),
-      registry: jsonSafe(paid.registry),
-      signedTransition: paid.signedTransition ? jsonSafe(paid.signedTransition) : undefined,
-    };
   };
   methods.set('totem_omniaExecutePoolPayout', executePoolPayoutMethod);
   methods.set('omnia/executePoolPayout', executePoolPayoutMethod);
@@ -3047,6 +3363,17 @@ function sameBalanceMap(a: Record<string, bigint>, b: Record<string, bigint>): b
 
 export function createHostMethods(context: HostApiContext): Map<string, JsonRpcHandler> {
   const methods = new Map<string, JsonRpcHandler>();
+  // OMN-172: broadcast-but-unconfirmed closes are tracked per entity and
+  // reconciled against chain truth; expose the maps so the host can re-check
+  // them on every tip update.
+  const pendingSettlements = context.pendingSettlements ?? new Map<string, PendingSettlementClose>();
+  context.pendingSettlements = pendingSettlements;
+  const pendingFactoryCloses = context.pendingFactoryCloses ?? new Map<string, PendingFactoryClose>();
+  context.pendingFactoryCloses = pendingFactoryCloses;
+  const settlementConfirmations = (): number => {
+    const configured = context.settlementMinConfirmations;
+    return typeof configured === 'number' && Number.isSafeInteger(configured) && configured > 0 ? configured : 1;
+  };
   const register = (name: string, handler: JsonRpcHandler, alias: string): void => {
     methods.set(name, handler);
     methods.set(alias, handler);
@@ -3323,6 +3650,69 @@ export function createHostMethods(context: HostApiContext): Map<string, JsonRpcH
       let fundingPubkey = typeof params.fundingPubkey === 'string' ? params.fundingPubkey : undefined;
       let fundingScript = typeof params.fundingScript === 'string' ? params.fundingScript : undefined;
       let fundingCoinProofsHex = params.fundingCoinProofsHex;
+
+      // OMN-176: autonomous funding is restricted to the host's configured
+      // funding key/address. A control-plane caller must not be able to point
+      // the host at an arbitrary node-wallet coin, name itself as the remote
+      // party and walk away with the funding signature plus a co-signed close.
+      const policyAddress = context.fundingAddress
+        ?? context.localParticipant?.settlementAddress;
+      const policyPubkey = context.fundingPubkey;
+      const explicitSource = Boolean(fundingCoinId)
+        || typeof params.fundingAddress === 'string'
+        || Boolean(fundingPubkey);
+      if (explicitSource && !context.allowExplicitFundingSource) {
+        const requestedAddress = typeof params.fundingAddress === 'string' ? params.fundingAddress : undefined;
+        if (requestedAddress) {
+          if (!policyAddress) {
+            throw new Error(
+              'openChannel fundingAddress override is refused: no funding policy is configured '
+              + '(set OMNIA_FUNDING_ADDRESS or a local settlement address)',
+            );
+          }
+          if (!sameAddress(requestedAddress, policyAddress)) {
+            throw new Error(
+              `openChannel fundingAddress ${requestedAddress} is not the configured funding address ${policyAddress}`,
+            );
+          }
+        }
+        if (fundingPubkey) {
+          if (!policyPubkey) {
+            throw new Error(
+              'openChannel fundingPubkey override is refused: no funding key is configured '
+              + '(set OMNIA_FUNDING_PUBKEY)',
+            );
+          }
+          if (normalizeAddress(fundingPubkey) !== normalizeAddress(policyPubkey)) {
+            throw new Error(
+              `openChannel fundingPubkey ${fundingPubkey} is not the configured funding key ${policyPubkey}`,
+            );
+          }
+        }
+        if (fundingCoinId) {
+          if (!policyAddress) {
+            throw new Error(
+              'openChannel fundingCoinId override is refused: no funding policy is configured '
+              + '(set OMNIA_FUNDING_ADDRESS or a local settlement address)',
+            );
+          }
+          const chain = context.chainProvider;
+          if (!chain?.getCoin) {
+            throw new Error(
+              'openChannel cannot verify the funding coin against the configured funding address: '
+              + 'the chain provider does not expose getCoin',
+            );
+          }
+          const coin = await chain.getCoin(fundingCoinId);
+          if (!coin) throw new Error(`openChannel funding coin ${fundingCoinId} was not found on chain`);
+          if (coin.spent) throw new Error(`openChannel funding coin ${fundingCoinId} is already spent`);
+          if (!sameAddress(coin.address, policyAddress) && !sameAddress(coin.miniaddress, policyAddress)) {
+            throw new Error(
+              `openChannel funding coin ${fundingCoinId} is not owned by the configured funding address ${policyAddress}`,
+            );
+          }
+        }
+      }
 
       if (!fundingCoinId) {
         const picked = await selectFundingCoin(context, {
@@ -3801,16 +4191,59 @@ export function createHostMethods(context: HostApiContext): Map<string, JsonRpcH
         settlementTxHex,
         counterpartySignatures,
       });
-      context.channels.set(channelId, markChannelClosed(closing));
-      await context.observe?.emit({
-        domain: 'settlement', kind: 'settlement.committed', phase: 'confirmed',
-        entity: { type: 'channel', id: channelId },
-        chain: { txpowId: settlement.settlementPayload.txpowId },
-        amounts: { balances: amountRecordJson(settlement.settlementPayload.balances) },
-        transitionHash: hashTransition(['settlement', channelId, settlement.settlementPayload.txpowId]),
-        ...(typeof params.operationId === 'string' ? { operationId: params.operationId } : {}),
+      // OMN-172: a broadcast is not a close. Only an included settlement at
+      // depth closes the channel; anything else stays closing_mutual and keeps
+      // being monitored (and a reorg reopens it).
+      const settlementTxId = settlement.settlementPayload.txpowId;
+      const settlementOutputs = Object.entries(settlement.settlementPayload.balances).map(
+        ([partyId, amount]) => ({ address: partyAddresses[partyId] ?? '', amount }),
+      );
+      const minConfirmations = settlementConfirmations();
+      const inclusion = await settlementInclusion(context, {
+        txpowId: settlementTxId,
+        fundingCoinId: closing.fundingCoinId,
+        outputs: settlementOutputs,
+        minConfirmations,
       });
-      return { success: true, channelId, settlementTxId: settlement.settlementPayload.txpowId, finalBalances: amountRecordJson(settlement.settlementPayload.balances) };
+      if (inclusion.confirmed) {
+        context.channels.set(channelId, markChannelClosed(closing));
+        await context.observe?.emit({
+          domain: 'settlement', kind: 'settlement.committed', phase: 'confirmed',
+          entity: { type: 'channel', id: channelId },
+          chain: { txpowId: settlementTxId },
+          amounts: { balances: amountRecordJson(settlement.settlementPayload.balances) },
+          transitionHash: hashTransition(['settlement', channelId, settlementTxId]),
+          ...(typeof params.operationId === 'string' ? { operationId: params.operationId } : {}),
+        });
+      } else {
+        context.channels.set(channelId, markChannelClosing(closing, 'mutual'));
+        pendingSettlements.set(channelId, {
+          channelId,
+          txpowId: settlementTxId,
+          fundingCoinId: closing.fundingCoinId,
+          outputs: settlementOutputs,
+          minConfirmations,
+          broadcastAt: Date.now(),
+          observedInclusion: inclusion.included,
+          ...(inclusion.depth !== null ? { observedDepth: inclusion.depth } : {}),
+        });
+        await context.observe?.emit({
+          domain: 'settlement', kind: 'settlement.broadcast', phase: 'broadcast',
+          entity: { type: 'channel', id: channelId },
+          chain: { txpowId: settlementTxId },
+          amounts: { balances: amountRecordJson(settlement.settlementPayload.balances) },
+          data: { reason: inclusion.reason, minConfirmations },
+          ...(typeof params.operationId === 'string' ? { operationId: params.operationId } : {}),
+        });
+      }
+      return {
+        success: true,
+        channelId,
+        settlementTxId,
+        finalBalances: amountRecordJson(settlement.settlementPayload.balances),
+        status: inclusion.confirmed ? 'closed' : 'closing_mutual',
+        confirmed: inclusion.confirmed,
+      };
     });
   };
   register('totem_omniaSettle', settle, 'omnia/settle');
@@ -4224,16 +4657,60 @@ export function createHostMethods(context: HostApiContext): Map<string, JsonRpcH
       } else {
         payload = await closeFactory(factory, context.factoryBundles!, context.chainProvider, { coinProof });
       }
-      context.factories!.set(factoryId, { ...factory, status: 'closed' });
-      await context.observe?.emit({
-        domain: 'factory', kind: 'factory.closed', phase: 'closed',
-        entity: { type: 'factory', id: factoryId },
-        chain: { txpowId: payload.txpowId },
-        amounts: { balances: amountRecordJson(payload.finalAllocations as Record<string, bigint>) },
-        ...(typeof params.operationId === 'string' ? { operationId: params.operationId } : {}),
+      // OMN-172: the factory coin being spent is a claim, not a close. The
+      // settlement must be included at depth before the factory is closed.
+      const factoryTxId = payload.txpowId;
+      const minConfirmations = settlementConfirmations();
+      const factoryOutputs = factory.participants
+        .map((participant) => ({
+          address: participant.settlementAddress ?? '',
+          amount: (payload.finalAllocations as Record<string, bigint>)[participant.partyId] ?? 0n,
+        }))
+        .filter((output) => output.address.length > 0 && output.amount > 0n);
+      const inclusion = await settlementInclusion(context, {
+        txpowId: factoryTxId,
+        fundingCoinId: factory.fundingCoinId,
+        outputs: factoryOutputs,
+        minConfirmations,
       });
+      if (inclusion.confirmed) {
+        context.factories!.set(factoryId, { ...factory, status: 'closed' });
+        await context.observe?.emit({
+          domain: 'factory', kind: 'factory.closed', phase: 'confirmed',
+          entity: { type: 'factory', id: factoryId },
+          chain: { txpowId: factoryTxId },
+          amounts: { balances: amountRecordJson(payload.finalAllocations as Record<string, bigint>) },
+          ...(typeof params.operationId === 'string' ? { operationId: params.operationId } : {}),
+        });
+      } else {
+        context.factories!.set(factoryId, { ...factory, status: 'closing' });
+        pendingFactoryCloses.set(factoryId, {
+          factoryId,
+          txpowId: factoryTxId,
+          fundingCoinId: factory.fundingCoinId,
+          minConfirmations,
+          broadcastAt: Date.now(),
+          observedInclusion: inclusion.included,
+          ...(inclusion.depth !== null ? { observedDepth: inclusion.depth } : {}),
+        });
+        await context.observe?.emit({
+          domain: 'factory', kind: 'factory.close_broadcast', phase: 'broadcast',
+          entity: { type: 'factory', id: factoryId },
+          chain: { txpowId: factoryTxId },
+          amounts: { balances: amountRecordJson(payload.finalAllocations as Record<string, bigint>) },
+          data: { reason: inclusion.reason, minConfirmations },
+          ...(typeof params.operationId === 'string' ? { operationId: params.operationId } : {}),
+        });
+      }
       const finalAllocations = payload.finalAllocations as Record<string, bigint>;
-      return { success: true, factoryId, settlementTxId: payload.txpowId, finalAllocations: amountRecordJson(finalAllocations) };
+      return {
+        success: true,
+        factoryId,
+        settlementTxId: factoryTxId,
+        finalAllocations: amountRecordJson(finalAllocations),
+        status: inclusion.confirmed ? 'closed' : 'closing',
+        confirmed: inclusion.confirmed,
+      };
     });
   };
   register('totem_omniaCloseFactory', closeFactoryMethod, 'omnia/closeFactory');
@@ -4656,4 +5133,109 @@ export function createHostMethods(context: HostApiContext): Map<string, JsonRpcH
   }
 
   return observeMethods(locked);
+}
+
+/**
+ * OMN-172: re-check broadcast-but-unconfirmed closes against chain truth.
+ *
+ * Called on every tip update (and usable directly in tests). A settlement that
+ * has reached depth closes its channel/factory; one that was previously
+ * included and has since disappeared (reorg) reopens the entity and returns it
+ * to active monitoring instead of leaving it reported as closed.
+ */
+export async function reconcilePendingCloses(context: HostApiContext): Promise<{
+  settled: string[];
+  reopened: string[];
+  closedFactories: string[];
+  reopenedFactories: string[];
+}> {
+  const settled: string[] = [];
+  const reopened: string[] = [];
+  const closedFactories: string[] = [];
+  const reopenedFactories: string[] = [];
+  const emit = async (event: EmitObservationInput): Promise<void> => {
+    try {
+      await context.observe?.emit(event);
+    } catch {
+      // Observability never drives the financial lifecycle (OMN-078).
+    }
+  };
+
+  for (const [channelId, pending] of context.pendingSettlements ?? []) {
+    const channel = context.channels.get(channelId);
+    if (!channel) {
+      context.pendingSettlements!.delete(channelId);
+      continue;
+    }
+    const check = await settlementInclusion(context, pending);
+    if (check.confirmed) {
+      context.channels.set(channelId, markChannelClosed(channel));
+      context.pendingSettlements!.delete(channelId);
+      settled.push(channelId);
+      await emit({
+        domain: 'settlement', kind: 'settlement.committed', phase: 'confirmed',
+        entity: { type: 'channel', id: channelId },
+        chain: { txpowId: pending.txpowId },
+        data: { depth: check.depth },
+      });
+      continue;
+    }
+    if (check.included) {
+      pending.observedInclusion = true;
+      if (check.depth !== null) pending.observedDepth = check.depth;
+      continue;
+    }
+    // We saw this settlement in a block and now it is gone: a reorg (or a
+    // dropped transaction). Reopen monitoring rather than pretend it closed.
+    if (pending.observedInclusion) {
+      context.channels.set(channelId, { ...channel, status: 'active', updatedAt: Date.now() });
+      context.pendingSettlements!.delete(channelId);
+      reopened.push(channelId);
+      await emit({
+        domain: 'settlement', kind: 'settlement.reorged', phase: 'observed',
+        entity: { type: 'channel', id: channelId },
+        chain: { txpowId: pending.txpowId },
+        data: { reason: check.reason },
+      });
+    }
+  }
+
+  for (const [factoryId, pending] of context.pendingFactoryCloses ?? []) {
+    const factory = context.factories?.get(factoryId);
+    if (!factory) {
+      context.pendingFactoryCloses!.delete(factoryId);
+      continue;
+    }
+    const check = await settlementInclusion(context, pending);
+    if (check.confirmed) {
+      context.factories!.set(factoryId, { ...factory, status: 'closed' });
+      context.pendingFactoryCloses!.delete(factoryId);
+      closedFactories.push(factoryId);
+      await emit({
+        domain: 'factory', kind: 'factory.closed', phase: 'confirmed',
+        entity: { type: 'factory', id: factoryId },
+        chain: { txpowId: pending.txpowId },
+        data: { depth: check.depth },
+      });
+      continue;
+    }
+    if (check.included) {
+      pending.observedInclusion = true;
+      if (check.depth !== null) pending.observedDepth = check.depth;
+      continue;
+    }
+    if (pending.observedInclusion) {
+      context.factories!.set(factoryId, { ...factory, status: 'active' });
+      context.pendingFactoryCloses!.delete(factoryId);
+      reopenedFactories.push(factoryId);
+      await emit({
+        domain: 'factory', kind: 'factory.close_reorged', phase: 'observed',
+        entity: { type: 'factory', id: factoryId },
+        chain: { txpowId: pending.txpowId },
+        data: { reason: check.reason },
+      });
+    }
+  }
+
+  return { settled, reopened, closedFactories, reopenedFactories };
 }

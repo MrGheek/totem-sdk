@@ -104,7 +104,13 @@ describe('omnia prepareSettle / submitSettle', () => {
       },
       signer: signing.signer,
       leaseProvider: signing.leaseProvider,
-      chainProvider: { submitTransaction },
+      // OMN-172: the settlement must be provably included at depth before the
+      // channel is reported closed.
+      chainProvider: {
+        submitTransaction,
+        getTip: async () => ({ block: 42, hash: '0x' + '99'.repeat(32) }),
+        getTransaction: async (txpowid: string) => ({ txpowid, block: 41, inputs: [], outputs: [] }),
+      },
       localParticipant: { partyId: 'alice', publicKeyDigest: signing.publicKeyDigest, addressIndex: 0 },
       custodyMode: 'self',
       swarm: { connectToPeer: jest.fn(async () => peer) },
@@ -131,7 +137,12 @@ describe('omnia prepareSettle / submitSettle', () => {
       broadcastProofs: { coinProofs: ['0x01'], scriptProofs: ['0x02'] },
     });
 
-    expect(submitted).toMatchObject({ success: true, settlementTxId: 'tx-settle' });
+    expect(submitted).toMatchObject({
+      success: true,
+      settlementTxId: 'tx-settle',
+      status: 'closed',
+      confirmed: true,
+    });
     expect(context.channels.get(channel.channelId)!.status).toBe('closed');
     expect(submitTransaction).toHaveBeenCalledTimes(1);
   });

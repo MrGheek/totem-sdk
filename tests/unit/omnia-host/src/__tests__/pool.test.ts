@@ -174,3 +174,124 @@ describe('pool host API', () => {
     })).rejects.toThrow(/claimed LP|owner|verification/i);
   });
  });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// OMN-178 — pool registry mutations are serialized per pool, with a CAS
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('OMN-178 pool registry concurrency', () => {
+  const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  function poolContext(getCoinDelayMs: number, mutateDuringVerify?: () => void) {
+    const signing = createHostSigning(loadConfigFromEnv({
+      OMNIA_HOST_SEED: HEX_SEED,
+      OMNIA_HOST_DB: `${dbPath}-concurrency`,
+    }));
+    const coins: Record<string, { address: string; amount: string }> = {
+      ['0x' + '11'.repeat(32)]: { address: 'MxLP1', amount: '100000' },
+      ['0x' + '22'.repeat(32)]: { address: 'MxLP2', amount: '100000' },
+    };
+    const context = {
+      channels: new Map(),
+      pools: new Map(),
+      poolPositions: new Map(),
+      operations: {
+        get: () => undefined,
+        create: () => ({ operationId: 'op', status: 'pending' }),
+        transition: () => ({ operationId: 'op', status: 'committed' }),
+        listByStatus: () => [],
+      },
+      signer: signing.signer,
+      leaseProvider: signing.leaseProvider,
+      localParticipant: { partyId: 'operator', publicKeyDigest: signing.publicKeyDigest, addressIndex: 0 },
+      chainProvider: {
+        getCoin: jest.fn(async (coinId: string) => {
+          // Awaiting chain evidence between the registry read and write is the
+          // window OMN-178 exploited.
+          await delay(getCoinDelayMs);
+          mutateDuringVerify?.();
+          const coin = coins[coinId];
+          return coin
+            ? {
+                coinid: coinId,
+                amount: coin.amount,
+                address: coin.address,
+                tokenid: '0x00',
+                spent: false,
+                mmrentry: '1',
+                created: '1',
+              }
+            : null;
+        }),
+        getTip: async () => ({ block: 10, hash: '0x01' }),
+      },
+      custodyMode: 'self',
+    } as unknown as HostApiContext;
+    return { context };
+  }
+
+  async function createPool(methods: ReturnType<typeof createHostMethods>) {
+    await methods.get('omnia/createLiquidityPool')!({
+      poolId: 'pool-c',
+      operatorAddress: 'MxOPERATOR',
+      tokenId: '0x00',
+      purpose: 'omnia-channel-capital',
+      poolType: 'community-pool',
+      capacity: '1000000',
+      feePolicy: { feeModel: 'pro-rata', lpFeeBps: 50, operatorFeeBps: 10 },
+    });
+  }
+
+  it('records every concurrent deposit instead of the last writer winning', async () => {
+    const { context } = poolContext(5);
+    const methods = createHostMethods(context);
+    await createPool(methods);
+
+    const [first, second] = await Promise.all([
+      methods.get('omnia/depositToPool')!({
+        poolId: 'pool-c',
+        lpAddress: 'MxLP1',
+        amount: '100000',
+        purpose: 'omnia-channel-capital',
+        underlyingUtxoRef: '0x' + '11'.repeat(32),
+      }),
+      methods.get('omnia/depositToPool')!({
+        poolId: 'pool-c',
+        lpAddress: 'MxLP2',
+        amount: '100000',
+        purpose: 'omnia-channel-capital',
+        underlyingUtxoRef: '0x' + '22'.repeat(32),
+      }),
+    ]);
+
+    expect(first).toMatchObject({ success: true, poolId: 'pool-c' });
+    expect(second).toMatchObject({ success: true, poolId: 'pool-c' });
+
+    const stored = context.pools!.get('pool-c')!;
+    expect(Object.keys(stored.registry.positions)).toHaveLength(2);
+    expect(context.poolPositions!.size).toBe(2);
+    // Two serialized mutations ⇒ two revisions (createLiquidityPool starts at 0).
+    expect(stored.revision).toBe(2);
+  });
+
+  it('rejects a write computed from a registry that moved while it was awaiting', async () => {
+    let bumped = false;
+    const { context } = poolContext(5, () => {
+      if (bumped) return;
+      bumped = true;
+      const current = context.pools!.get('pool-c')!;
+      // Another mutation landed while this deposit was verifying its coin.
+      context.pools!.set('pool-c', { ...current, revision: (current.revision ?? 0) + 1 });
+    });
+    const methods = createHostMethods(context);
+    await createPool(methods);
+
+    await expect(methods.get('omnia/depositToPool')!({
+      poolId: 'pool-c',
+      lpAddress: 'MxLP1',
+      amount: '100000',
+      purpose: 'omnia-channel-capital',
+      underlyingUtxoRef: '0x' + '11'.repeat(32),
+    })).rejects.toThrow(/revision moved|stale/i);
+  });
+});

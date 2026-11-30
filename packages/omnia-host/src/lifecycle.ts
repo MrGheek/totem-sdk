@@ -7,7 +7,7 @@ import { createObservationSnapshot } from './observe/snapshot.js';
 import { atomsToAmount, buildScriptProof, bytesToHex, coinAmountAtoms } from '@totemsdk/core';
 import { createUpdateChecker } from '@totemsdk/manifest';
 import { SyncSqliteStore } from '@totemsdk/storage/sqlite-sync';
-import { PersistentMap } from './stores/persistent-map.js';
+import { PersistentMap, HOST_NAMESPACES } from './stores/persistent-map.js';
 import type { ObservationStore } from './observe/types.js';
 import type { SpliceExpectation } from './peer-guards.js';
 import type { OmniaSwarm, ChannelSigner, WotsLeaseProviderLike, MinimalChainProvider } from '@totemsdk/omnia';
@@ -34,7 +34,7 @@ import {
   type HubNetwork,
   type WebSocketHubServer,
 } from '@totemsdk/p2p-hub';
-import { createHostMethods, type OperationStoreLike } from './api/methods.js';
+import { createHostMethods, reconcilePendingCloses, type HostApiContext, type OperationStoreLike, type PendingSettlementClose, type PendingFactoryClose } from './api/methods.js';
 import { ReplyCache } from './reply-cache.js';
 import {
   acceptFactory,
@@ -129,6 +129,16 @@ export interface OmniaHostDependencies {
   /** OMN-043: live execution ports for pool capital allocation. */
   allocationContext?: import('@totemsdk/omnia-pool').OmniaPoolAllocationContext;
   /**
+   * OMN-172: confirmations required before a cooperative settle or factory
+   * close is recorded as closed (default 1).
+   */
+  settlementMinConfirmations?: number;
+  /**
+   * OMN-176 explicit per-call capability: allow openChannel to name a funding
+   * coin/address/pubkey outside the configured funding policy. Off by default.
+   */
+  allowExplicitFundingSource?: boolean;
+  /**
    * OMN-039: durable append-only record of signing intents. Supply a durable
    * implementation in production so a crash cannot erase the WOTS watermark.
    */
@@ -180,6 +190,33 @@ export interface OmniaHost {
   readonly channels?: Map<string, OmniaChannel>;
   /** Loopback WebSocket endpoint for local dapps, when enabled (RFC-062). */
   readonly p2pHubUrl?: string;
+  /** The control-plane server this host created or was given (undefined after close). */
+  readonly controlServer?: ControlServer;
+}
+
+/**
+ * OMN-181: stable identity for a connected peer, used to partition the reply
+ * caches. Authenticated peers are keyed by their public key; an unauthenticated
+ * connection still gets its own slot (never shared with another peer).
+ */
+const peerCacheIds = new WeakMap<object, string>();
+let peerCacheSeq = 0;
+function peerCacheId(peer: unknown): string {
+  const candidate = peer as { pubkey?: unknown; publicKeyDigest?: unknown } | undefined;
+  if (candidate && typeof candidate.pubkey === 'string' && candidate.pubkey.length > 0) {
+    return `pk:${candidate.pubkey.toLowerCase()}`;
+  }
+  if (candidate && typeof candidate.publicKeyDigest === 'string' && candidate.publicKeyDigest.length > 0) {
+    return `pk:${candidate.publicKeyDigest.toLowerCase()}`;
+  }
+  if (!candidate || typeof candidate !== 'object') return `anon:${String(peer)}`;
+  let id = peerCacheIds.get(candidate as object);
+  if (!id) {
+    peerCacheSeq += 1;
+    id = `conn:${peerCacheSeq}`;
+    peerCacheIds.set(candidate as object, id);
+  }
+  return id;
 }
 
 /**
@@ -193,8 +230,20 @@ export function createOmniaHost(
   const authorizeFactory: FactoryAuthorizer =
     dependencies.factoryAuthorization ?? createFactoryAuthorizer(config.factoryApproval ?? {});
   let started = false;
+  /**
+   * OMN-209: single-flight startup. Concurrent start() calls share one attempt
+   * so two servers/swarms are never created (and cannot tear each other down).
+   */
+  let startPromise: Promise<void> | undefined;
+  /**
+   * OMN-209: injected handles the host had to close. Closing a resource ends
+   * its life, so a later start() must not reuse it.
+   */
+  const closedHandles = new WeakSet<object>();
   let swarm = dependencies.swarm;
+  let ownedSwarm = false;
   let unsubscribe: (() => void) | undefined;
+  let unsubscribeTips: (() => void) | undefined;
   let channelStore: Map<string, OmniaChannel> | undefined = dependencies.channelStore;
   let ownedStore: SqliteChannelStore | undefined;
   let operationStore: OperationStoreLike | undefined = dependencies.operationStore && 'get' in dependencies.operationStore
@@ -209,11 +258,17 @@ export function createOmniaHost(
   const observationBus = dependencies.observationBus ?? new ObservationBus();
   let observation: ObservationEmitter | undefined;
   let controlServer: ControlServer | undefined = dependencies.controlServer;
+  let ownedControlServer = false;
   let chainAdapter: TotemNodeAdapter | undefined = dependencies.chainAdapter;
+  let ownedChainAdapter = false;
   let routingProvider = dependencies.routingProvider ?? new InProcessRoutingProvider();
   let watchService: ChannelWatchService | undefined;
   let p2pHubServer: WebSocketHubServer | undefined;
   let p2pHubUrl: string | undefined;
+  let updateChecker: ReturnType<typeof createUpdateChecker> | undefined;
+
+  const available = <T extends object>(injected: T | undefined): boolean =>
+    !!injected && !closedHandles.has(injected);
 
   return {
     config,
@@ -227,9 +282,97 @@ export function createOmniaHost(
     get p2pHubUrl(): string | undefined {
       return p2pHubUrl;
     },
+    get controlServer(): ControlServer | undefined {
+      return controlServer;
+    },
 
-    async start(): Promise<void> {
-      if (started) return;
+    start(): Promise<void> {
+      if (started) return Promise.resolve();
+      if (startPromise) return startPromise;
+      let settle!: (error?: unknown) => void;
+      const gate = new Promise<void>((resolve, reject) => {
+        settle = (error?: unknown) => { if (error === undefined) resolve(); else reject(error); };
+      });
+      startPromise = gate;
+      let done = false;
+      const finish = (error?: unknown): void => {
+        if (done) return;
+        done = true;
+        if (startPromise === gate) startPromise = undefined;
+        settle(error);
+      };
+      void (async () => {
+        try {
+          await runStart();
+          finish();
+        } catch (error) {
+          finish(error);
+        }
+      })();
+      return gate;
+    },
+
+    async close(): Promise<void> {
+      if (!started) return;
+      watchService?.stop();
+      watchService = undefined;
+      unsubscribe?.();
+      unsubscribe = undefined;
+      unsubscribeTips?.();
+      unsubscribeTips = undefined;
+      updateChecker?.stop();
+      updateChecker = undefined;
+      await p2pHubServer?.close().catch(() => undefined);
+      p2pHubServer = undefined;
+      p2pHubUrl = undefined;
+      if (controlServer) {
+        closedHandles.add(controlServer);
+        await controlServer.close().catch(() => undefined);
+      }
+      controlServer = undefined;
+      ownedControlServer = false;
+      if (chainAdapter) {
+        closedHandles.add(chainAdapter);
+        chainAdapter.close();
+      }
+      chainAdapter = undefined;
+      ownedChainAdapter = false;
+      if (swarm) {
+        closedHandles.add(swarm);
+        await swarm.close().catch(() => undefined);
+      }
+      // OMN-209: clear every handle. Leaving the closed DB/swarm/adapter in
+      // place made a subsequent start() report success while every state write
+      // failed on a closed store.
+      swarm = undefined;
+      ownedSwarm = false;
+      if (ownedOperationStore) await ownedOperationStore.close();
+      ownedOperationStore = undefined;
+      operationStore = undefined;
+      if (ownedObservationStore) await ownedObservationStore.close();
+      ownedObservationStore = undefined;
+      observationStore = available(dependencies.observationStore as object | undefined)
+        ? dependencies.observationStore
+        : undefined;
+      observation = undefined;
+      if (ownedHostStateStore) ownedHostStateStore.close();
+      ownedHostStateStore = undefined;
+      hostStateStore = available(dependencies.hostStateStore ?? undefined)
+        ? dependencies.hostStateStore
+        : undefined;
+      if (ownedStore) ownedStore.close();
+      ownedStore = undefined;
+      channelStore = dependencies.channelStore;
+      routingProvider = dependencies.routingProvider ?? new InProcessRoutingProvider();
+      started = false;
+    },
+
+    isStarted(): boolean {
+      return started;
+    },
+  };
+
+  async function runStart(): Promise<void> {
       // OMN-039: install the durable signing-intent journal before any state
       // can be signed. Without one the in-memory default is used.
       if (dependencies.signingJournal) {
@@ -251,11 +394,16 @@ export function createOmniaHost(
       if (channelStore instanceof SqliteChannelStore) {
         channelStore.setLocalSigner(dependencies.signer);
       }
-      if (!operationStore && !injectedOperationStore) {
-        ownedOperationStore = new OperationStore(config.dbPath);
-        operationStore = ownedOperationStore;
+      if (!operationStore) {
+        if (injectedOperationStore && closedHandles.has(injectedOperationStore)) {
+          // The host closed this injected store on shutdown; never reuse it.
+        } else if (injectedOperationStore) {
+          operationStore = 'get' in injectedOperationStore ? injectedOperationStore : undefined;
+        } else {
+          ownedOperationStore = new OperationStore(config.dbPath);
+          operationStore = ownedOperationStore;
+        }
       }
-      let updateChecker: ReturnType<typeof createUpdateChecker> | undefined;
       if (config.updateCheckUrl) {
         updateChecker = createUpdateChecker({
           url: config.updateCheckUrl,
@@ -318,36 +466,55 @@ export function createOmniaHost(
       const hostMap = <V>(namespace: string, injected?: Map<string, V>): Map<string, V> =>
         injected ?? (hostStateStore ? new PersistentMap<V>(hostStateStore, namespace) : new Map<string, V>());
       if (!swarm) {
-        const relay = config.relay
-          ? { mode: 'self-hosted' as const, relayUrl: config.relay }
-          : { mode: 'native' as const };
-        const dhtBootstrap = (process.env.OMNIA_DHT_BOOTSTRAP ?? '')
-          .split(',')
-          .map((s) => s.trim())
-          .filter(Boolean);
-        // Serverless native mode: bind/announce an explicit local interface so
-        // peers can reach us directly (multi-homed hosts, netns, VPN, etc.).
-        const dhtHost = process.env.OMNIA_DHT_HOST?.trim() || undefined;
-        const dhtPort = process.env.OMNIA_DHT_PORT
-          ? Number(process.env.OMNIA_DHT_PORT)
+        // OMN-209: an injected swarm the host already closed is not revivable;
+        // build a fresh one instead (two hosts sharing one closed swarm was the
+        // "reports started but every write fails" failure mode).
+        const injectedSwarm = dependencies.swarm && !closedHandles.has(dependencies.swarm)
+          ? dependencies.swarm
           : undefined;
-        swarm = await (dependencies.createSwarm ?? createOmniaSwarm)({
-          localPubkey: config.localPubkey,
-          relay,
-          ...(dhtBootstrap.length ? { bootstrap: dhtBootstrap } : {}),
-          ...(dependencies.transportKeyPair ? { keyPair: dependencies.transportKeyPair } : {}),
-          ...(dhtHost ? { host: dhtHost } : {}),
-          ...(dhtPort ? { port: dhtPort } : {}),
-        });
+        if (injectedSwarm) {
+          swarm = injectedSwarm;
+        } else {
+          const relay = config.relay
+            ? { mode: 'self-hosted' as const, relayUrl: config.relay }
+            : { mode: 'native' as const };
+          const dhtBootstrap = (process.env.OMNIA_DHT_BOOTSTRAP ?? '')
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean);
+          // Serverless native mode: bind/announce an explicit local interface so
+          // peers can reach us directly (multi-homed hosts, netns, VPN, etc.).
+          const dhtHost = process.env.OMNIA_DHT_HOST?.trim() || undefined;
+          const dhtPort = process.env.OMNIA_DHT_PORT
+            ? Number(process.env.OMNIA_DHT_PORT)
+            : undefined;
+          swarm = await (dependencies.createSwarm ?? createOmniaSwarm)({
+            localPubkey: config.localPubkey,
+            relay,
+            ...(dhtBootstrap.length ? { bootstrap: dhtBootstrap } : {}),
+            ...(dependencies.transportKeyPair ? { keyPair: dependencies.transportKeyPair } : {}),
+            ...(dhtHost ? { host: dhtHost } : {}),
+            ...(dhtPort ? { port: dhtPort } : {}),
+          });
+          ownedSwarm = true;
+        }
       }
       if (!chainAdapter) {
-        const rpc = new URL(config.chainRpcUrl);
-        chainAdapter = createTotemNodeAdapter({
-          host: rpc.hostname,
-          port: Number(rpc.port || (rpc.protocol === 'https:' ? 443 : 80)),
-          password: config.chainRpcPassword,
-          ssl: rpc.protocol === 'https:',
-        });
+        const injectedAdapter = dependencies.chainAdapter && !closedHandles.has(dependencies.chainAdapter)
+          ? dependencies.chainAdapter
+          : undefined;
+        if (injectedAdapter) {
+          chainAdapter = injectedAdapter;
+        } else {
+          const rpc = new URL(config.chainRpcUrl);
+          chainAdapter = createTotemNodeAdapter({
+            host: rpc.hostname,
+            port: Number(rpc.port || (rpc.protocol === 'https:' ? 443 : 80)),
+            password: config.chainRpcPassword,
+            ssl: rpc.protocol === 'https:',
+          });
+          ownedChainAdapter = true;
+        }
       }
       if (config.genesisHash) {
         const adapter = chainAdapter as { getGenesisHash?: () => Promise<string | undefined> };
@@ -409,7 +576,7 @@ export function createOmniaHost(
           : undefined
       );
       const factories = dependencies.factories ?? (
-        factoryBundles ? hostMap<ChannelFactory>('omnia:factory:') : undefined
+        factoryBundles ? hostMap<ChannelFactory>(HOST_NAMESPACES.factories) : undefined
       );
 
       const localBundle = localParticipant
@@ -427,8 +594,8 @@ export function createOmniaHost(
             }
           : undefined
       );
-      const spliceProposals = hostMap<SpliceProposal>('omnia:splice:proposal:', dependencies.spliceProposals);
-      const spliceAcceptances = hostMap<SpliceAcceptance>('omnia:splice:acceptance:', dependencies.spliceAcceptances);
+      const spliceProposals = hostMap<SpliceProposal>(HOST_NAMESPACES.spliceProposals, dependencies.spliceProposals);
+      const spliceAcceptances = hostMap<SpliceAcceptance>(HOST_NAMESPACES.spliceAcceptances, dependencies.spliceAcceptances);
       /** VC proposals this host co-signed, awaiting VC_FINALIZED (CAN-007). */
       const vcAcceptances = new Map<string, PendingVcAcceptance>();
       /** CAN-019: totals/split this host signed for an outstanding splice. */
@@ -614,7 +781,7 @@ export function createOmniaHost(
         if (process.env.OMNIA_DEBUG) {
           console.error('[factory] recv', msg.type, 'hasFactory', !!payload.factory, 'bundles', !!localBundle);
         }
-        const key = factoryReplies.key(msg.type, msg.channelId, msg.nonce);
+        const key = factoryReplies.key(peerCacheId(peer), msg.type, msg.channelId, msg.nonce);
         const reply = await factoryReplies.run(key, async () => {
           try {
             if (msg.type === 'FACTORY_FUNDING_REQUEST' && typeof payload.digest === 'string') {
@@ -1005,7 +1172,7 @@ export function createOmniaHost(
           return;
         }
         if (msg?.type !== 'VC_PROPOSAL') return;
-        const key = vcReplies.key(msg.type, msg.channelId, msg.nonce, payload.kind);
+        const key = vcReplies.key(peerCacheId(peer), msg.type, msg.channelId, msg.nonce, payload.kind);
         const reply = await vcReplies.run(key, async () => {
           try {
             const factory = factories.get(payload.factoryId);
@@ -1149,18 +1316,32 @@ export function createOmniaHost(
       const preparedOpen = new Map();
       const preparedSplice = new Map();
       const preparedFactory = new Map();
-      const vtxoPools = hostMap<any>('omnia:vtxo:pool:');
-      const vtxos = hostMap<any>('omnia:vtxo:');
-      const vtxoReceipts = hostMap<any>('omnia:vtxo:receipt:');
+      const vtxoPools = hostMap<any>(HOST_NAMESPACES.vtxoPools);
+      const vtxos = hostMap<any>(HOST_NAMESPACES.vtxos);
+      const vtxoReceipts = hostMap<any>(HOST_NAMESPACES.vtxoReceipts);
       const preparedVtxoReceipts = new Map();
-      const pools = hostMap<any>('omnia:pool:');
-      const poolPositions = hostMap<any>('omnia:pool:position:');
+      const pools = hostMap<any>(HOST_NAMESPACES.pools);
+      const poolPositions = hostMap<any>(HOST_NAMESPACES.poolPositions);
+      /** OMN-172: broadcast-but-unconfirmed closes, re-checked on every tip. */
+      const pendingSettlements = new Map<string, PendingSettlementClose>();
+      const pendingFactoryCloses = new Map<string, PendingFactoryClose>();
+      let apiContext: HostApiContext | undefined;
 
       if (!controlServer) {
-        const readOnly = !dependencies.signer || !dependencies.leaseProvider;
+        // OMN-208: readOnly is an operator interlock, not just a proxy for
+        // "signing material is missing". An embedder that injects a signer and
+        // lease provider with readOnly:true still gets the read surface only.
+        const readOnly = config.readOnly === true
+          || !dependencies.signer
+          || !dependencies.leaseProvider;
         if (readOnly) {
-          console.log('[omnia-host] no signing material; starting READ-ONLY');
+          console.log(
+            config.readOnly === true
+              ? '[omnia-host] OMNIA_HOST_READ_ONLY is set; starting READ-ONLY'
+              : '[omnia-host] no signing material; starting READ-ONLY',
+          );
         }
+        ownedControlServer = true;
         controlServer = createControlServer({
           host: config.host,
           port: config.port,
@@ -1184,7 +1365,7 @@ export function createOmniaHost(
               operations: (dependencies.operationStoreForApi ?? operationStore) as unknown as { listByStatus?: (status: string) => unknown[] } | undefined,
             }),
           } : undefined,
-          methods: dependencies.methods ?? createHostMethods({
+          methods: dependencies.methods ?? createHostMethods(apiContext = {
             channels: channelStore,
             routing: routingProvider,
             operations: dependencies.operationStoreForApi ?? operationStore,
@@ -1220,7 +1401,14 @@ export function createOmniaHost(
             preparedVtxoReceipts,
             pools,
             poolPositions,
-            coordinator: !dependencies.signer && !config.readOnly,
+            pendingSettlements: pendingSettlements,
+            pendingFactoryCloses: pendingFactoryCloses,
+            settlementMinConfirmations: dependencies.settlementMinConfirmations,
+            // OMN-176: explicit funding-source overrides are opt-in, so the
+            // default host only ever signs for the configured funding key.
+            allowExplicitFundingSource: dependencies.allowExplicitFundingSource,
+            fundingPubkey: config.fundingPubkey,
+            coordinator: !dependencies.signer && !readOnly,
             fundingSigner: config.fundingPubkey
               ? async (digest: Uint8Array) => {
                   const sig = await chainAdapter!.signData(
@@ -1397,53 +1585,71 @@ export function createOmniaHost(
         watchService = undefined;
       }
 
+      // OMN-172: an unconfirmed cooperative close keeps being monitored. Every
+      // tip update re-checks pending closes: reaching depth closes the entity,
+      // and a reorg that removes the transaction reopens it.
+      if (apiContext && chainAdapter && typeof chainAdapter.subscribe === 'function') {
+        unsubscribeTips = chainAdapter.subscribe(() => {
+          void reconcilePendingCloses(apiContext!).catch(() => undefined);
+        });
+      }
+
       try {
         await controlServer.listen();
         started = true;
         watchService?.start(30_000);
       } catch (error) {
+        // OMN-209: failure cleanup is scoped to resources this start created.
+        // Closing an injected swarm/adapter/store here would break the caller's
+        // object for every later attempt.
         unsubscribe?.();
         unsubscribe = undefined;
+        unsubscribeTips?.();
+        unsubscribeTips = undefined;
         updateChecker?.stop();
-        await p2pHubServer?.close();
+        updateChecker = undefined;
+        if (p2pHubServer) await p2pHubServer.close().catch(() => undefined);
         p2pHubServer = undefined;
         p2pHubUrl = undefined;
-        chainAdapter?.close();
-        await swarm?.close();
-        if (ownedOperationStore) await ownedOperationStore.close();
-        ownedOperationStore = undefined;
-        ownedStore?.close();
-        ownedStore = undefined;
+        if (ownedControlServer && controlServer) {
+          closedHandles.add(controlServer);
+          await controlServer.close().catch(() => undefined);
+          controlServer = undefined;
+          ownedControlServer = false;
+        }
+        if (ownedChainAdapter && chainAdapter) {
+          chainAdapter.close();
+          chainAdapter = undefined;
+          ownedChainAdapter = false;
+        }
+        if (ownedSwarm && swarm) {
+          await swarm.close().catch(() => undefined);
+          swarm = undefined;
+          ownedSwarm = false;
+        }
+        if (ownedOperationStore) {
+          await ownedOperationStore.close();
+          ownedOperationStore = undefined;
+          operationStore = undefined;
+        }
+        if (ownedObservationStore) {
+          await ownedObservationStore.close();
+          ownedObservationStore = undefined;
+          observationStore = dependencies.observationStore;
+        }
+        observation = undefined;
+        if (ownedHostStateStore) {
+          ownedHostStateStore.close();
+          ownedHostStateStore = undefined;
+          hostStateStore = dependencies.hostStateStore;
+        }
+        if (ownedStore) {
+          ownedStore.close();
+          ownedStore = undefined;
+          channelStore = dependencies.channelStore;
+        }
+        started = false;
         throw error;
       }
-    },
-
-    async close(): Promise<void> {
-      if (!started) return;
-      watchService?.stop();
-      watchService = undefined;
-      unsubscribe?.();
-      unsubscribe = undefined;
-      await p2pHubServer?.close();
-      p2pHubServer = undefined;
-      p2pHubUrl = undefined;
-      await controlServer?.close();
-      chainAdapter?.close();
-      await swarm?.close();
-      if (ownedOperationStore) await ownedOperationStore.close();
-      else if (injectedOperationStore) await injectedOperationStore.close();
-      ownedOperationStore = undefined;
-      if (ownedObservationStore) await ownedObservationStore.close();
-      ownedObservationStore = undefined;
-      ownedHostStateStore?.close();
-      ownedHostStateStore = undefined;
-      ownedStore?.close();
-      ownedStore = undefined;
-      started = false;
-    },
-
-    isStarted(): boolean {
-      return started;
-    },
-  };
+  }
 }

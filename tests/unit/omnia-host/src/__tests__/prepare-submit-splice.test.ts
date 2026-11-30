@@ -7,6 +7,7 @@ import { amountToAtoms } from '@totemsdk/core';
 import {
   DefaultEltooPaymentProgram,
   signRequestPayload,
+  verifyChannelSignature,
   type OmniaChannel,
 } from '@totemsdk/omnia';
 import { computeSpliceTxDigest } from '@totemsdk/omnia-splice';
@@ -57,13 +58,27 @@ describe('omnia prepareSpliceIn / submitSplice', () => {
     };
 
     let onMessage: ((msg: any) => void) | undefined;
+    /** OMN-179: every proposal the peer is asked to accept, in order. */
+    const proposals: any[] = [];
     const peer = {
       pubkey: 'bob',
       channelId: channel.channelId,
       sendMessage: jest.fn(async (msg: any) => {
         if (msg.type === 'SPLICE_PROPOSAL') {
           const proposal = msg.payload.proposal;
+          proposals.push(proposal);
           const digest = computeSpliceTxDigest(proposal.spliceTxDraft);
+          // A conforming acceptor (acceptSplice/validateSpliceProposal) verifies
+          // the proposer signature before quiescing or answering.
+          if (!verifyChannelSignature(proposal.proposerSignature, digest, alice.publicKeyDigest)) {
+            setTimeout(() => onMessage?.({
+              type: 'ERROR',
+              channelId: msg.channelId,
+              nonce: msg.nonce,
+              payload: { error: 'Splice proposal proposer signature is invalid' },
+            }), 0);
+            return;
+          }
           const indices = { addressIndex: 0, l1: 0, l2: 0 };
           const signature = await bob.signer.sign(digest, indices);
           setTimeout(() => onMessage?.({
@@ -154,6 +169,10 @@ describe('omnia prepareSpliceIn / submitSplice', () => {
     });
 
     expect(prepared).toMatchObject({ success: true, status: 'signature-required', spliceType: 'in' });
+    // OMN-179: prepare must not send a proposal — the wallet has not signed yet
+    // and a conforming acceptor would reject an empty proposer signature after
+    // quiescing its channel.
+    expect(proposals).toHaveLength(0);
     const requests = (prepared as any).requests;
     const updateIndices = { addressIndex: 0, l1: 1, l2: 0 };
     const settlementIndices = { addressIndex: 0, l1: 2, l2: 0 };
@@ -180,6 +199,15 @@ describe('omnia prepareSpliceIn / submitSplice', () => {
     });
 
     expect(submitted).toMatchObject({ success: true, spliceId: (prepared as any).spliceId, spliceType: 'splice_in' });
+    // OMN-179: exactly one proposal crossed the wire, from submit, and it
+    // carried a signature the acceptor accepted.
+    expect(proposals).toHaveLength(1);
+    expect(proposals[0].proposerSignature.length).toBeGreaterThan(0);
+    expect(verifyChannelSignature(
+      proposals[0].proposerSignature,
+      computeSpliceTxDigest(proposals[0].spliceTxDraft),
+      alice.publicKeyDigest,
+    )).toBe(true);
     expect((submitted as any).totalValue).toBe('1500');
     const spliced = context.channels.get(channel.channelId)!;
     expect(spliced.status).toBe('active');

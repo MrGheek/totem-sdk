@@ -81,11 +81,20 @@ describe('omnia-host end-to-end (real control server)', () => {
       broadcastTxPoW: jest.fn(async () => ({ txpowid: '0xtxpow-e2e' })),
       getCoin: jest.fn(async (id: string) => ({
         coinId: id,
-        address: '0x' + '11'.repeat(32),
+        // OMN-176: the funding coin is owned by the configured funding address.
+        address: '0x' + '44'.repeat(32),
         amount: '1000000',
         tokenid: '0x00',
         spent: false,
         mmrentry: 1,
+      })),
+      // OMN-172: a settle is only closed once the transaction is included.
+      getTip: jest.fn(async () => ({ block: 10, hash: '0x' + '99'.repeat(32) })),
+      getTransaction: jest.fn(async (txpowid: string) => ({
+        txpowid,
+        block: 5,
+        inputs: [],
+        outputs: [],
       })),
       getToken: jest.fn(async (tokenId: string) => ({ tokenId, name: { name: 'Test' }, amount: '0', script: 'RETURN TRUE' })),
     };

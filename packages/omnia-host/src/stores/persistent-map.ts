@@ -14,6 +14,80 @@ import { SyncSqliteStore } from '@totemsdk/storage/sqlite-sync';
 export const HOST_STATE_FORMAT_KEY = 'omnia:store:host-state:format';
 export const HOST_STATE_FORMAT = 1;
 
+/**
+ * OMN-173: the durable host keyspace is flat, so a namespace must never be a
+ * prefix of another one — `omnia:vtxo:` used to swallow every
+ * `omnia:vtxo:pool:` / `omnia:vtxo:receipt:` record and report pools and
+ * receipts as VTXOs. These are the disjoint replacements plus the legacy
+ * prefixes they replace (migrated on first open).
+ */
+export const LEGACY_HOST_NAMESPACES: ReadonlyArray<readonly [from: string, to: string]> = [
+  ['omnia:vtxo:pool:', 'omnia:vtxo-pool:'],
+  ['omnia:vtxo:receipt:', 'omnia:vtxo-receipt:'],
+  ['omnia:pool:position:', 'omnia:pool-position:'],
+];
+
+/** Every durable namespace this host opens, in the post-OMN-173 disjoint form. */
+export const HOST_NAMESPACES = {
+  factories: 'omnia:factory:',
+  spliceProposals: 'omnia:splice:proposal:',
+  spliceAcceptances: 'omnia:splice:acceptance:',
+  vtxoPools: 'omnia:vtxo-pool:',
+  vtxos: 'omnia:vtxo:',
+  vtxoReceipts: 'omnia:vtxo-receipt:',
+  pools: 'omnia:pool:',
+  poolPositions: 'omnia:pool-position:',
+} as const;
+
+/**
+ * OMN-173: move records written under an overlapping legacy prefix to their
+ * disjoint namespace. Idempotent: a key that was already migrated is gone, and
+ * an existing target record wins over the legacy copy.
+ */
+export function migrateLegacyHostNamespaces(kv: SyncSqliteStore): number {
+  const stores = migrationStores as WeakSet<object>;
+  if (stores.has(kv)) return 0;
+  stores.add(kv);
+  let moved = 0;
+  for (const key of kv.keys()) {
+    for (const [from, to] of LEGACY_HOST_NAMESPACES) {
+      if (!key.startsWith(from)) continue;
+      const id = key.slice(from.length);
+      const target = to + id;
+      if (!kv.has(target)) kv.set(target, kv.get(key));
+      kv.remove(key);
+      moved += 1;
+      break;
+    }
+  }
+  return moved;
+}
+
+const registeredNamespaces = new Set<string>();
+const migrationStores = new WeakSet<object>();
+
+function normalizeNamespace(namespace: string): string {
+  if (!namespace) throw new Error('PersistentMap namespace must not be empty');
+  return namespace.endsWith(':') ? namespace : `${namespace}:`;
+}
+
+/**
+ * OMN-173: refuse a namespace that overlaps another. Prefix matching over one
+ * keyspace is only sound when no namespace is a prefix of another, and a future
+ * map must fail loudly rather than silently merge two record types.
+ */
+function assertDisjointNamespace(namespace: string): void {
+  for (const existing of registeredNamespaces) {
+    if (existing === namespace) return;
+    if (namespace.startsWith(existing) || existing.startsWith(namespace)) {
+      throw new Error(
+        `PersistentMap namespace '${namespace}' overlaps '${existing}': durable host namespaces must be disjoint`,
+      );
+    }
+  }
+  registeredNamespaces.add(namespace);
+}
+
 const EPHEMERAL_KEYS = new Set([
   'localSigner',
   'signer',
@@ -117,11 +191,15 @@ function iterator<T>(values: T[]): MapIterator<T> {
 }
 
 export class PersistentMap<V> extends Map<string, V> {
+  private readonly namespace: string;
+
   constructor(
     private readonly kv: SyncSqliteStore,
-    private readonly namespace: string,
+    namespace: string,
   ) {
     super();
+    this.namespace = normalizeNamespace(namespace);
+    assertDisjointNamespace(this.namespace);
     const format = kv.get<number>(HOST_STATE_FORMAT_KEY);
     if (format !== null && format !== HOST_STATE_FORMAT) {
       throw new Error(
@@ -129,6 +207,8 @@ export class PersistentMap<V> extends Map<string, V> {
       );
     }
     if (format === null) kv.set(HOST_STATE_FORMAT_KEY, HOST_STATE_FORMAT);
+    // OMN-173: rewrite any records left under an overlapping legacy prefix.
+    migrateLegacyHostNamespaces(kv);
   }
 
   private key(id: string): string {
@@ -142,6 +222,19 @@ export class PersistentMap<V> extends Map<string, V> {
   override get(id: string): V | undefined {
     const raw = this.kv.get<Encoded>(this.key(id));
     return raw === null ? undefined : (decode(raw) as V);
+  }
+
+  /**
+   * OMN-178: compare-and-set. Callers that read a record, await external
+   * evidence and then write it back must prove the record did not move. The
+   * read and the write happen in one synchronous step, so no other mutation can
+   * interleave.
+   */
+  compareAndSet(id: string, matches: (current: V | undefined) => boolean, value: V): boolean {
+    const current = this.get(id);
+    if (!matches(current)) return false;
+    this.set(id, value);
+    return true;
   }
 
   override set(id: string, value: V): this {
