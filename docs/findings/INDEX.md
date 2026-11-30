@@ -1,6 +1,6 @@
 # Canary findings
 
-Generated 2026-11-30T10:22:52.191Z. 241 findings, 86 open.
+Generated 2026-11-30T10:29:01.041Z. 241 findings, 83 open.
 
 sdk-defect: 207 · environment-blocked: 1 · sdk-gap: 31 · canary-coverage: 2
 
@@ -144,9 +144,9 @@ sdk-defect: 207 · environment-blocked: 1 · sdk-gap: 31 · canary-coverage: 2
 | `OMN-138` | high | sdk-defect | fixed | `@totemsdk/omnia` | Token-scale channels can never record their unilateral update coin |
 | `OMN-139` | high | sdk-defect | fixed | `@totemsdk/omnia` | Treasury spend cap is not bound to any movement of funds |
 | `OMN-140` | high | sdk-defect | fixed | `@totemsdk/omnia` | Unilateral settlement confirmation accepts any visible transaction and counts the tip block as a confirmation |
-| `OMN-141` | high | sdk-defect | open | `@totemsdk/omnia-factory` | Coloured-token factory checkpoints and escapes mix scaled token units with raw atoms |
-| `OMN-142` | high | sdk-defect | open | `@totemsdk/omnia-factory` | saveFactory accepts a different record at the same sequence, rolling back status and allocations |
-| `OMN-143` | high | sdk-defect | open | `@totemsdk/omnia-factory`, `@totemsdk/omnia`, `@totemsdk/omnia-relay` | The coordination factory handler signs a peer-supplied funding commitment without rebuilding it |
+| `OMN-141` | high | sdk-defect | fixed | `@totemsdk/omnia-factory` | Coloured-token factory checkpoints and escapes mix scaled token units with raw atoms |
+| `OMN-142` | high | sdk-defect | fixed | `@totemsdk/omnia-factory` | saveFactory accepts a different record at the same sequence, rolling back status and allocations |
+| `OMN-143` | high | sdk-defect | fixed | `@totemsdk/omnia-factory`, `@totemsdk/omnia`, `@totemsdk/omnia-relay` | The coordination factory handler signs a peer-supplied funding commitment without rebuilding it |
 | `OMN-144` | high | sdk-defect | open | `@totemsdk/omnia-host` | MFA accepts a TOTP code generated at any past time and never consumes challenge attempts |
 | `OMN-145` | high | sdk-defect | open | `@totemsdk/omnia-host`, `@totemsdk/omnia` | Prepared submissions commit the prepare-time snapshot, discarding newer co-signed state |
 | `OMN-146` | high | sdk-defect | open | `@totemsdk/omnia-host`, `@totemsdk/omnia` | The custody and MFA signing gate is unreachable for every host signing path |
