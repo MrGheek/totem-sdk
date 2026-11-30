@@ -111,7 +111,7 @@ function isWsUrl(value: unknown): value is string {
 }
 
 function isBps(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 10_000;
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 10_000;
 }
 
 function isTokenId(value: unknown): value is string {

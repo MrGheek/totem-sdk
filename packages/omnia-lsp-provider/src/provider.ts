@@ -34,8 +34,6 @@ export interface OmniaLspHostFunding {
   fundingPubkey?: string;
   fundingScript?: string;
   fundingCoinProofsHex?: string | string[];
-  /** Provider-wallet-built witness. The consumer/dApp witness is still forbidden. */
-  fundingWitnessHex?: string;
   /**
    * Channel contest delay. Omit for the host/program default (normally 256).
    * Test/dev hosts may pass a shorter value when OMNIA_ALLOW_SHORT_CONTEST_DELAY=1.
@@ -248,10 +246,17 @@ export function createOmniaLspProvider(config: OmniaLspProviderConfig): OmniaLsp
       return reject(`Quote ${quote.quoteId} has already been used`, 'QUOTE_ALREADY_CONSUMED');
     }
 
-    const result = await config.host.openChannel({
-      quote,
-      ...fundingInput(funding),
-    });
+    let result;
+    try {
+      result = await config.host.openChannel({
+        quote,
+        ...fundingInput(funding),
+      });
+    } catch (error) {
+      // A thrown host call funded nothing; return the reservation.
+      await ledger.release(quote.quoteId, now());
+      throw error;
+    }
     if (result?.success === true && typeof result.channelId === 'string') {
       // OMN-148: the commitment becomes real here; keep it counting until the
       // channel closes.

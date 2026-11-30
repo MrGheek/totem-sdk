@@ -146,6 +146,28 @@ describe('provider facade', () => {
     await expect(provider.quote(request)).resolves.toBeDefined();
   });
 
+  test('a failed open leaves the quote redeemable (OMN-185)', async () => {
+    let attempt = 0;
+    const host = {
+      openChannel: jest.fn(async () => (++attempt === 1
+        ? { success: false, error: 'host busy', errorCode: 'HOST_OPEN_FAILED' }
+        : { success: true, channelId: '0xchannel' })),
+    };
+    const provider = createOmniaLspProvider({
+      manifest: manifest(),
+      host,
+      signQuote: () => '0xsigned',
+      verifyQuoteSignature: () => true,
+      requireConsumerBinding: false,
+    });
+    const quote = await provider.quote(baseRequest);
+
+    const first = await provider.openQuote(quote, '0xcoin');
+    expect(first.success).toBe(false);
+    const second = await provider.openQuote(quote, '0xcoin');
+    expect(second.success).toBe(true);
+  });
+
   test('lets the host select a coin when no funding id is supplied', async () => {
     const host = {
       openChannel: jest.fn(async () => ({ success: true, channelId: '0xchannel' })),

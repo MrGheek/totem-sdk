@@ -64,6 +64,20 @@ const verifier = ({ termsHash, signature }: { termsHash: string; signature: stri
   signature === termsHash;
 
 describe('OMN-071 verifyOpenQuote', () => {
+  test('rejects a quote whose fee does not match the manifest schedule (OMN-183)', async () => {
+    const base = signedQuote();
+    const tampered = { ...base, openFee: '400', signature: '' };
+    tampered.termsHash = openQuoteTermsHash(tampered);
+    tampered.signature = tampered.termsHash;
+
+    const result = await verifyOpenQuote(tampered, manifest(), {
+      now: 1_700_000_000_000,
+      verifySignature: verifier,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.errors.join(' ')).toMatch(/openFee/);
+  });
+
   test('accepts a quote whose signature covers the recomputed terms hash', async () => {
     const quote = signedQuote();
     const result = await verifyOpenQuote(quote, manifest(), {

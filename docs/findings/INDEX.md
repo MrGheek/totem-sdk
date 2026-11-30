@@ -1,6 +1,6 @@
 # Canary findings
 
-Generated 2026-11-30T11:20:46.929Z. 241 findings, 61 open.
+Generated 2026-11-30T13:20:39.638Z. 241 findings, 55 open.
 
 sdk-defect: 207 · environment-blocked: 1 · sdk-gap: 31 · canary-coverage: 2
 
@@ -209,11 +209,11 @@ sdk-defect: 207 · environment-blocked: 1 · sdk-gap: 31 · canary-coverage: 2
 | `OMN-179` | medium | sdk-defect | open | `@totemsdk/omnia-host`, `@totemsdk/omnia-splice` | prepareSpliceIn/Out sends an unsigned placeholder that a conforming acceptor rejects after quiescing |
 | `OMN-180` | medium | sdk-defect | open | `@totemsdk/omnia-host` | The chain adapter's polling loop has no rejection handler and can crash the host |
 | `OMN-181` | medium | sdk-defect | open | `@totemsdk/omnia-host` | The reply cache is shared across peers and caches ERROR replies |
-| `OMN-182` | medium | sdk-defect | open | `@totemsdk/omnia-lsp` | OMN-073 left a second truncating decimal parser in ranking.ts |
-| `OMN-183` | medium | sdk-gap | open | `@totemsdk/omnia-lsp` | Quote verification never recomputes fees from the manifest |
-| `OMN-184` | medium | sdk-defect | open | `@totemsdk/omnia-lsp`, `@totemsdk/omnia-lsp-provider` | quoteId is outside the signed terms and redemption never binds the reservation |
-| `OMN-185` | medium | sdk-defect | open | `@totemsdk/omnia-lsp-provider` | A failed open permanently burns the consumer's quote |
-| `OMN-186` | medium | sdk-gap | open | `@totemsdk/omnia-lsp-provider` | The provider facade forwards a caller-supplied funding witness for its own input |
+| `OMN-182` | medium | sdk-defect | fixed | `@totemsdk/omnia-lsp` | OMN-073 left a second truncating decimal parser in ranking.ts |
+| `OMN-183` | medium | sdk-gap | fixed | `@totemsdk/omnia-lsp` | Quote verification never recomputes fees from the manifest |
+| `OMN-184` | medium | sdk-defect | fixed | `@totemsdk/omnia-lsp`, `@totemsdk/omnia-lsp-provider` | quoteId is outside the signed terms and redemption never binds the reservation |
+| `OMN-185` | medium | sdk-defect | fixed | `@totemsdk/omnia-lsp-provider` | A failed open permanently burns the consumer's quote |
+| `OMN-186` | medium | sdk-gap | fixed | `@totemsdk/omnia-lsp-provider` | The provider facade forwards a caller-supplied funding witness for its own input |
 | `OMN-187` | medium | sdk-defect | open | `@totemsdk/omnia-pool` | computePoolNAV counts unverified manual adjustments and written-off positions |
 | `OMN-188` | medium | sdk-gap | open | `@totemsdk/omnia-pool` | recordPoolFee derives the LP/operator split from a caller-supplied pool manifest |
 | `OMN-189` | medium | sdk-defect | open | `@totemsdk/omnia-pool`, `@totemsdk/omnia` | The live execution port cannot produce a channel settlement when a chain provider is configured |
@@ -242,7 +242,7 @@ sdk-defect: 207 · environment-blocked: 1 · sdk-gap: 31 · canary-coverage: 2
 | `OMN-209` | low | sdk-defect | open | `@totemsdk/omnia-host` | start() after close() reuses handles close() closed, and start is not single-flight |
 | `OMN-210` | low | sdk-defect | open | `@totemsdk/omnia-host` | The pairing store regenerates the node identity on any read error and writes non-atomically |
 | `OMN-211` | low | sdk-gap | open | `@totemsdk/omnia-host` | TotemNodeAdapter.waitForConfirmation ignores minConfirmations |
-| `OMN-212` | low | sdk-defect | open | `@totemsdk/omnia-lsp` | Fractional basis points pass manifest validation then throw from admission |
+| `OMN-212` | low | sdk-defect | fixed | `@totemsdk/omnia-lsp` | Fractional basis points pass manifest validation then throw from admission |
 | `OMN-213` | low | sdk-defect | open | `@totemsdk/omnia-pool` | saveChannelSnapshot silently succeeds without a writable store |
 | `OMN-214` | low | sdk-defect | open | `@totemsdk/omnia-relay` | The link journal treats an unreadable document as empty and then overwrites it |
 | `OMN-215` | low | sdk-defect | open | `@totemsdk/omnia-router` | maxHops is unbounded and allocates maxHops+1 layers |

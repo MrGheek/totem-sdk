@@ -95,8 +95,13 @@ export function createMemoryQuoteLedger(): OmniaLspQuoteLedger {
       if (!entry) return;
       // A committed reservation with a channel is only released by that
       // channel closing; a failed open has no channel and may be freed.
-      if (entry.state === 'reserved' || (entry.state === 'committed' && !entry.channelId)) {
+      if (entry.state === 'reserved') {
         entry.state = 'released';
+        entry.updatedAt = now;
+      } else if (entry.state === 'committed' && !entry.channelId) {
+        // OMN-185: a failed open did not fund anything; make the quote
+        // redeemable again instead of burning it.
+        entry.state = 'reserved';
         entry.updatedAt = now;
       }
     },

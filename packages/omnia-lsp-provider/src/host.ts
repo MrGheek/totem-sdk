@@ -74,7 +74,6 @@ export function createOmniaHostProviderHost(
       fundingPubkey,
       fundingScript,
       fundingCoinProofsHex,
-      fundingWitnessHex,
       contestDelayBlocks,
     }: OmniaLspHostOpenInput): Promise<OmniaLspHostOpenResult> {
       const handler = handlerFor(options.methods, openMethod);
@@ -104,7 +103,6 @@ export function createOmniaHostProviderHost(
           ...(fundingPubkey ? { fundingPubkey } : {}),
           ...(fundingScript ? { fundingScript } : {}),
           ...(fundingCoinProofsHex !== undefined ? { fundingCoinProofsHex } : {}),
-          ...(fundingWitnessHex ? { fundingWitnessHex } : {}),
           ...(contestDelayBlocks !== undefined ? { contestDelayBlocks } : {}),
           operationId: `${prefix}-open-${quote.quoteId}`,
         })) as HostOpenResponse;

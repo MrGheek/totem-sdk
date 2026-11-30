@@ -1,7 +1,8 @@
 import { hashCanonical } from '@totemsdk/core';
-import { parseDecimalUnits } from './decimal.js';
 import type { OmniaLspFeeBasis } from './fees.js';
 import type { OmniaLspManifest } from './manifest.js';
+import { computeOpenFees } from './fees.js';
+import { applyBpsUnits, parseDecimalUnits } from './decimal.js';
 
 export const OMNIA_LSP_OPEN_QUOTE_VERSION = 'omnia-lsp/open-quote/v1' as const;
 
@@ -46,6 +47,8 @@ export interface OmniaLspOpenQuote {
 /** The exact object the provider commits to. Every field is signed. */
 export interface OmniaLspOpenTerms {
   version: typeof OMNIA_LSP_OPEN_TERMS_VERSION;
+  /** OMN-184: signed quote identity, bound to the ledger reservation. */
+  quoteId: string;
   providerId: string;
   consumerAddress: string;
   consumerPartyId: string;
@@ -69,6 +72,9 @@ export interface QuoteValidationOptions {
   expectedProviderId?: string;
   expectedConsumerAddress?: string;
   expectedTokenId?: string;
+  /** OMN-183: consumer-side ceiling on the total open fee. */
+  maxOpenFee?: string;
+  maxOpenFeeBps?: number;
 }
 
 export interface QuoteValidationResult {
@@ -195,6 +201,7 @@ function normalizeHash(hash: string): string {
 }
 
 export interface BuildOpenTermsInput {
+  quoteId: string;
   manifest: OmniaLspManifest;
   consumerAddress: string;
   consumerPartyId: string;
@@ -219,6 +226,7 @@ export interface BuildOpenTermsInput {
 export function buildOpenTerms(input: BuildOpenTermsInput): OmniaLspOpenTerms {
   return {
     version: OMNIA_LSP_OPEN_TERMS_VERSION,
+    quoteId: input.quoteId,
     providerId: input.manifest.providerId,
     consumerAddress: input.consumerAddress,
     consumerPartyId: input.consumerPartyId,
@@ -251,6 +259,7 @@ export function openQuoteTerms(quote: OmniaLspOpenQuote): OmniaLspOpenTerms {
   }
   return {
     version: OMNIA_LSP_OPEN_TERMS_VERSION,
+    quoteId: quote.quoteId,
     providerId: quote.providerId,
     consumerAddress: quote.consumerAddress,
     consumerPartyId: quote.consumerPartyId,
@@ -316,6 +325,9 @@ export interface VerifyOpenQuoteOptions {
   expectedConsumerPartyId?: string;
   expectedConsumerPublicKeyDigest?: string;
   expectedTokenId?: string;
+  /** OMN-183: consumer-side ceiling on the total open fee. */
+  maxOpenFee?: string;
+  maxOpenFeeBps?: number;
 }
 
 export interface VerifyOpenQuoteResult {
@@ -365,6 +377,41 @@ export async function verifyOpenQuote(
 
   const manifestBinding = quoteMatchesManifest(quote, manifest);
   errors.push(...manifestBinding.errors);
+
+  // OMN-183: the quoted fees must be the manifest's schedule, not the
+  // provider's arbitrary choice.
+  const fees = computeOpenFees(manifest, {
+    localAmount: terms.localAmount,
+    remoteAmount: terms.remoteAmount,
+    lease: terms.leaseFee !== null && terms.leaseFee !== undefined,
+  }, terms.feeBasis);
+  if (!fees.ok) {
+    errors.push(`fee schedule: ${fees.error}`);
+  } else {
+    const schedule = fees.schedule;
+    if (terms.openFee !== schedule.openFee) {
+      errors.push(`openFee ${terms.openFee} does not match the manifest schedule ${schedule.openFee}`);
+    }
+    if (terms.leaseFee !== null && terms.leaseFee !== undefined && terms.leaseFee !== schedule.leaseFee) {
+      errors.push(`leaseFee ${terms.leaseFee} does not match the manifest schedule ${schedule.leaseFee}`);
+    }
+    if (options.maxOpenFee !== undefined) {
+      const ceiling = parseDecimalUnits(options.maxOpenFee, { allowZero: true });
+      if (!ceiling.ok) {
+        errors.push(`maxOpenFee: ${ceiling.error}`);
+      } else if (schedule.totalFeeUnits > ceiling.units) {
+        errors.push('quoted fee exceeds the consumer maximum');
+      }
+    }
+    if (options.maxOpenFeeBps !== undefined) {
+      const basis = parseDecimalUnits(schedule.basisAmount, { allowZero: true });
+      if (!basis.ok) {
+        errors.push(`fee basis: ${basis.error}`);
+      } else if (schedule.openFeeUnits > applyBpsUnits(basis.units, options.maxOpenFeeBps)) {
+        errors.push('quoted fee exceeds the consumer rate maximum');
+      }
+    }
+  }
 
   if (options.expectedConsumerPartyId !== undefined
     && quote.consumerPartyId !== options.expectedConsumerPartyId) {

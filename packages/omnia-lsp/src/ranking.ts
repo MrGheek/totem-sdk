@@ -1,4 +1,5 @@
 import type { OmniaLspManifest } from './manifest.js';
+import { parseDecimalUnits } from './decimal.js';
 
 export type OmniaLspDirection = 'send' | 'receive' | 'both';
 
@@ -39,16 +40,15 @@ export interface OmniaLspRankedProvider {
   reasons: string[];
 }
 
-const DECIMAL_SCALE = 18n;
-const DECIMAL_FACTOR = 10n ** DECIMAL_SCALE;
-
-function decimalKey(value: string): bigint {
-  const [whole = '0', fraction = ''] = value.split('.');
-  return BigInt(whole) * DECIMAL_FACTOR + BigInt(fraction.padEnd(Number(DECIMAL_SCALE), '0').slice(0, Number(DECIMAL_SCALE)));
+function unitsOf(value: string): bigint | undefined {
+  const parsed = parseDecimalUnits(value);
+  return parsed.ok ? parsed.units : undefined;
 }
 
 function gte(a: string, b: string): boolean {
-  return decimalKey(a) >= decimalKey(b);
+  const left = unitsOf(a);
+  const right = unitsOf(b);
+  return left !== undefined && right !== undefined && left >= right;
 }
 
 function capacityFor(
@@ -87,8 +87,8 @@ function compareCandidates(
   const feeB = openFeeBps(b.candidate.manifest);
   if (feeA !== feeB) return feeA - feeB;
 
-  const capA = decimalKey(capacityFor(a.candidate, direction));
-  const capB = decimalKey(capacityFor(b.candidate, direction));
+  const capA = unitsOf(capacityFor(a.candidate, direction)) ?? -1n;
+  const capB = unitsOf(capacityFor(b.candidate, direction)) ?? -1n;
   if (capA !== capB) return capB > capA ? 1 : -1;
 
   const uptimeA = uptimeBps(a.candidate);
@@ -132,7 +132,12 @@ export function rankProviders(
       if (!gte(asset.maxChannel, request.amount)) reasons.push('amount above provider maximum');
     }
 
-    if (!hasCapacity(candidate, request.direction, request.amount)) {
+    if (
+      unitsOf(candidate.inboundCapacity) === undefined
+      || unitsOf(candidate.outboundCapacity) === undefined
+    ) {
+      reasons.push('invalid capacity');
+    } else if (!hasCapacity(candidate, request.direction, request.amount)) {
       reasons.push('insufficient capacity for direction');
     }
     if (request.requireLease === true && !manifest.terms.lease) {

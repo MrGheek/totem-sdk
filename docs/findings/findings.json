@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-30T11:20:46.929Z",
+  "generatedAt": "2026-11-30T13:20:39.638Z",
   "findings": [
     {
       "id": "CAN-006",
@@ -11775,7 +11775,7 @@
       },
       "links": {},
       "id": "OMN-182",
-      "status": "open",
+      "status": "fixed",
       "origin": {
         "audit": "Omnia family deep audit — 30 November 2026",
         "auditedCommit": "9cc34cd3251d4b95a7f9a71a6cc147f7a6468643",
@@ -11830,7 +11830,7 @@
       },
       "links": {},
       "id": "OMN-183",
-      "status": "open",
+      "status": "fixed",
       "origin": {
         "audit": "Omnia family deep audit — 30 November 2026",
         "auditedCommit": "9cc34cd3251d4b95a7f9a71a6cc147f7a6468643",
@@ -11887,7 +11887,7 @@
       },
       "links": {},
       "id": "OMN-184",
-      "status": "open",
+      "status": "fixed",
       "origin": {
         "audit": "Omnia family deep audit — 30 November 2026",
         "auditedCommit": "9cc34cd3251d4b95a7f9a71a6cc147f7a6468643",
@@ -11942,7 +11942,7 @@
       },
       "links": {},
       "id": "OMN-185",
-      "status": "open",
+      "status": "fixed",
       "origin": {
         "audit": "Omnia family deep audit — 30 November 2026",
         "auditedCommit": "9cc34cd3251d4b95a7f9a71a6cc147f7a6468643",
@@ -11996,7 +11996,7 @@
       },
       "links": {},
       "id": "OMN-186",
-      "status": "open",
+      "status": "fixed",
       "origin": {
         "audit": "Omnia family deep audit — 30 November 2026",
         "auditedCommit": "9cc34cd3251d4b95a7f9a71a6cc147f7a6468643",
@@ -13565,7 +13565,7 @@
       },
       "links": {},
       "id": "OMN-212",
-      "status": "open",
+      "status": "fixed",
       "origin": {
         "audit": "Omnia family deep audit — 30 November 2026",
         "auditedCommit": "9cc34cd3251d4b95a7f9a71a6cc147f7a6468643",

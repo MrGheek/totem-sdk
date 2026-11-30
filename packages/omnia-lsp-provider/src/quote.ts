@@ -46,7 +46,10 @@ export function createUnsignedOpenQuote(options: CreateQuoteOptions): UnsignedOm
   }
   const schedule = fees.schedule;
 
+  const quoteId = options.quoteId
+    ?? `quote-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   const terms = buildOpenTerms({
+    quoteId,
     manifest,
     consumerAddress: request.consumerAddress,
     consumerPartyId: request.consumerPartyId,
@@ -69,7 +72,7 @@ export function createUnsignedOpenQuote(options: CreateQuoteOptions): UnsignedOm
 
   return {
     version: 'omnia-lsp/open-quote/v1',
-    quoteId: options.quoteId ?? `quote-${termsHash.slice(2, 18)}-${now.toString(36)}`,
+    quoteId,
     providerId: manifest.providerId,
     consumerAddress: request.consumerAddress,
     consumerPartyId: request.consumerPartyId,
