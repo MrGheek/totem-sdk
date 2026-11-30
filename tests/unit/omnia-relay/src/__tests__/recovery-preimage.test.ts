@@ -23,6 +23,7 @@ function channel(htlcStatus: 'pending' | 'fulfilled'): OmniaChannel {
     fundingAddress: '0x' + 'cc'.repeat(32),
     tokenId: '0x00',
     tokenScale: 0,
+    contestDelayBlocks: 0,
     totalValue: 1000n,
     parties: [
       { partyId: 'relay', publicKeyDigest: SELF, addressIndex: 0 },

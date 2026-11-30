@@ -50,6 +50,7 @@ function makeChannel(): OmniaChannel {
     fundingAddress: '0x' + 'dd'.repeat(32),
     tokenId: '0x00',
     tokenScale: 0,
+    contestDelayBlocks: 0,
     totalValue: 1000n,
     parties: [
       { partyId: 'alice', publicKeyDigest: PKD_ALICE, addressIndex: 0 },

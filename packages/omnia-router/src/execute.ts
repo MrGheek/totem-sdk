@@ -548,6 +548,19 @@ export async function executeCrossTokenPayment(
     });
   }
 
+  // OMN-155: the route must deliver the requested output amount and asset.
+  // A request denominated in the output token binds the delivered amount;
+  // amount-in requests (the existing call style) leave the rate to the route.
+  const swap = route.swapHops?.[0];
+  if (swap && paymentRequest.tokenId === swap.tokenOut && swap.amountOut !== paymentRequest.amount) {
+    return failed({
+      success: false,
+      error: `ROUTE_AMOUNT_MISMATCH: route delivers ${swap.amountOut}, request expects ${paymentRequest.amount}`,
+      errorCode: 'ROUTE_AMOUNT_MISMATCH',
+      settledHops: [],
+    });
+  }
+
   // OMN-081: one lock per routing hop, two per swap hop. Derive the spread from
   // the channels' contest windows before anything is locked.
   const lockCount = route.hops.reduce((count, hop) => count + (isSwapHop(hop) ? 2 : 1), 0);

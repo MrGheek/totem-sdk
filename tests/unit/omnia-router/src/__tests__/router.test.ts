@@ -655,6 +655,27 @@ describe('cancelPayment', () => {
 // ─── 7. Cross-token payment execution ────────────────────────────────────────
 
 describe('executeCrossTokenPayment', () => {
+  test('prefers the bridge that delivers more at the same input (OMN-155)', () => {
+    const g = createChannelGraph();
+    addChannel(g, mkEdge('in-good', ALICE, 'bridge-good', TOKEN_A, 1000n * SCALE));
+    addChannel(g, mkEdge('out-good', 'bridge-good', CAROL, TOKEN_B, 2000n * SCALE));
+    addChannel(g, mkEdge('in-bad', ALICE, 'bridge-bad', TOKEN_A, 1000n * SCALE));
+    addChannel(g, mkEdge('out-bad', 'bridge-bad', CAROL, TOKEN_B, 2000n * SCALE));
+    announceSwap(g, {
+      intermediaryPubKey: 'bridge-good', tokenIn: TOKEN_A, tokenOut: TOKEN_B,
+      rate: '1.5', inboundChannelId: 'in-good', outboundChannelId: 'out-good', maxAmountIn: 1000n * SCALE,
+    });
+    announceSwap(g, {
+      intermediaryPubKey: 'bridge-bad', tokenIn: TOKEN_A, tokenOut: TOKEN_B,
+      rate: '0.01', inboundChannelId: 'in-bad', outboundChannelId: 'out-bad', maxAmountIn: 1000n * SCALE,
+    });
+
+    const route = findCrossTokenRoute(g, ALICE, CAROL, 100n * SCALE, TOKEN_A, TOKEN_B) as CrossTokenRoute;
+    expect(route).not.toBeNull();
+    expect(route.swapHops[0].amountOut).toBe(150n * SCALE);
+    expect(route.swapHops[0].inboundChannelId).toBe('in-good');
+  });
+
   function crossSetup() {
     const g = createChannelGraph();
     addChannel(g, mkEdge('in-chan',  ALICE,  BRIDGE, TOKEN_A, 1000n * SCALE));

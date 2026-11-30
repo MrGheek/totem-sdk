@@ -269,6 +269,28 @@ export function createOmniaRelayClient(options: OmniaRelayClientOptions = {}): R
         });
     if (!route) return { success: false, error: 'No route found', errorCode: 'ROUTE_NOT_FOUND' };
 
+    // OMN-154: a caller-supplied route must pay the requested amount, token and
+    // recipient; otherwise an approved intent can execute an unrelated route.
+    if (params.route) {
+      const requestedAmount = reqBigInt(params, 'amount');
+      const requestedToken = reqString(params, 'tokenId');
+      const requestedTo = reqString(params, 'toPartyId');
+      const first = route.hops[0] as { from?: string; amount?: bigint; tokenId?: string };
+      const last = route.hops[route.hops.length - 1] as { to?: string };
+      if (
+        (first.from !== undefined && first.from !== from)
+        || first.amount !== requestedAmount
+        || (first.tokenId !== undefined && first.tokenId !== requestedToken)
+        || (last.to !== undefined && last.to !== requestedTo)
+      ) {
+        return {
+          success: false,
+          error: 'Route does not match the payment request',
+          errorCode: 'ROUTE_MISMATCH',
+        };
+      }
+    }
+
     const firstHop = route.hops[0] as { channelId: string; to: string; amount: bigint; isSwap?: boolean };
     if (firstHop.isSwap) {
       return unsupported('Omnia payMultiHop does not support cross-token swap hops.');

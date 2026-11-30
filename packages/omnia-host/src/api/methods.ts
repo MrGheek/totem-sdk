@@ -4377,6 +4377,19 @@ export function createHostMethods(context: HostApiContext): Map<string, JsonRpcH
           ...(typeof params.maxHops === 'number' ? { maxHops: params.maxHops } : {}),
         });
     if (!parsedRoute) throw new Error('No route found');
+    // OMN-154: a caller-supplied route must match the requested amount/token.
+    const routeFirstHop = parsedRoute.hops[0] as { from?: string; amount?: bigint; tokenId?: string } | undefined;
+    if (routeFirstHop) {
+      if (routeFirstHop.from !== undefined && routeFirstHop.from !== from) {
+        throw new Error('Route first hop is not this host');
+      }
+      if (routeFirstHop.amount !== undefined && routeFirstHop.amount !== amount) {
+        throw new Error('Route first hop amount does not match the requested amount');
+      }
+      if (routeFirstHop.tokenId !== undefined && routeFirstHop.tokenId !== tokenId) {
+        throw new Error('Route first hop token does not match the requested token');
+      }
+    }
     const isCrossToken = parsedRoute.hops.some((hop) => 'isSwap' in hop && hop.isSwap === true);
 
     // OMN-080: bind the route to who is paying and who must be paid, so a route

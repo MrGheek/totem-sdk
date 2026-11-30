@@ -57,6 +57,7 @@ function makeChannel(p1: string, p2: string, balances: Record<string, bigint>): 
     fundingAddress: '0x' + 'dd'.repeat(32),
     tokenId: '0x00',
     tokenScale: 0,
+    contestDelayBlocks: 0,
     totalValue: 1000n,
     parties: [
       { partyId: 'first', publicKeyDigest: p1, addressIndex: 0 },

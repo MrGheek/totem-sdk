@@ -57,6 +57,7 @@ function makeChannel(p1: string, p2: string, balances: Record<string, bigint>): 
     fundingAddress: '0x' + 'dd'.repeat(32),
     tokenId: '0x00',
     tokenScale: 0,
+    contestDelayBlocks: 0,
     totalValue: 1000n,
     parties: [
       { partyId: 'first', publicKeyDigest: p1, addressIndex: 0 },
@@ -711,6 +712,42 @@ describe('mid-route failure (RFC-035 §9)', () => {
     expect(await journal.get(hashlock)).toBeUndefined();
     expect(channels.get(outChannel.channelId)?.pendingHTLCs).toHaveLength(0);
     expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  it('requires both channel contest windows as the outgoing gap (OMN-153)', async () => {
+    const { swarm, inChannel, outChannel, lp, sg, journal } = setup();
+    const inContest = { ...inChannel, contestDelayBlocks: 256 } as OmniaChannel;
+    const outContest = { ...outChannel, contestDelayBlocks: 256 } as OmniaChannel;
+    const { hash: hashlock } = HTLCHelper.generateSecret();
+    const incoming = await addHTLC(
+      inContest,
+      { amount: 100n, hashlock, timeoutBlock: 1000n, direction: 'received', counterpartPublicKeyDigest: A },
+      lp,
+      sg,
+    );
+    const channels = new Map([
+      [inContest.channelId, incoming.channel],
+      [outContest.channelId, outContest],
+    ]);
+    const forwarder = createMultiHopForwarder({
+      channels,
+      leaseProvider: lp,
+      signer: sg,
+      swarm,
+      codec: createCleartextRoutingCodec(),
+      chainProvider: chainProviderAt(10n),
+      linkJournal: journal,
+    });
+    const envelope = createCleartextRoutingCodec().build([hop(outContest.channelId, I, B, 90n)]);
+
+    await expect(forwarder.forwardIncoming({
+      inChannelId: inContest.channelId,
+      inHtlcId: incoming.htlcId,
+      hashlock,
+      envelope,
+      timeoutBlock: 999n,
+    })).rejects.toThrow(/contest windows/);
+    expect(channels.get(outContest.channelId)!.pendingHTLCs).toHaveLength(0);
   });
 
   it('bounds each hop strictly earlier than its incoming HTLC', async () => {

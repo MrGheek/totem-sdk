@@ -17,7 +17,7 @@
  * locked is fulfilled.
  */
 
-import { addHTLC, fulfillHTLC } from '@totemsdk/omnia';
+import { addHTLC, fulfillHTLC, channelContestDelay } from '@totemsdk/omnia';
 import { bytesToHex, sha3_256 } from '@totemsdk/core';
 import type { OmniaChannel, ChannelSigner, OmniaMessage, OmniaSwarm } from '@totemsdk/omnia';
 import type { ChainStateProvider } from '@totemsdk/chain-provider';
@@ -95,6 +95,8 @@ export interface MultiHopForwarderOptions {
   /** Envelope codec; defaults to the cleartext codec. */
   codec?: RoutingEnvelopeCodec;
   onForward?: (info: { hashlock: string; via: string; outChannelId: string; outHtlcId: string }) => void;
+  /** OMN-153: extra blocks on top of the two contest windows. Default 1. */
+  recoveryMarginBlocks?: number;
   onSettled?: (info: { hashlock: string; inChannelId: string; inHtlcId: string }) => void;
   /**
    * Durable link journal. Required: a volatile default would lose the
@@ -354,9 +356,24 @@ export function createMultiHopForwarder(options: MultiHopForwarderOptions): Mult
     if (!outChannel) throw new Error(`no channel to next hop ${next.via}`);
 
     const timeoutBlock = next.timeoutBlock ?? params.timeoutBlock ?? 0n;
+    if (timeoutBlock <= 0n) {
+      throw new Error('outgoing timeout must be a positive block height');
+    }
     if (timeoutBlock >= inHtlc.timeoutBlock) {
       throw new Error(
         `outgoing timeout ${timeoutBlock} must be earlier than incoming timeout ${inHtlc.timeoutBlock}`,
+      );
+    }
+    // OMN-153: leave room to claim on both channels, not merely one block.
+    const requiredGap = BigInt(
+      channelContestDelay(inChannel)
+      + channelContestDelay(outChannel)
+      + Math.max(0, Math.trunc(options.recoveryMarginBlocks ?? 1)),
+    );
+    if (inHtlc.timeoutBlock - timeoutBlock < requiredGap) {
+      throw new Error(
+        `outgoing timeout ${timeoutBlock} leaves ${inHtlc.timeoutBlock - timeoutBlock} blocks; `
+        + `${requiredGap} required by the channel contest windows`,
       );
     }
     // OMN-085: amount comparison is only meaningful within one asset.

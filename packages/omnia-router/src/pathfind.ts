@@ -186,6 +186,11 @@ export function findCrossTokenRoute(
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 function _crossTokenBetter(a: CrossTokenRoute, b: CrossTokenRoute): boolean {
+  // OMN-155: at a fixed input, delivering more is better. Fees are computed on
+  // the output, so fee-only comparison prefers a worse exchange rate.
+  const aOut = a.swapHops[0]?.amountOut;
+  const bOut = b.swapHops[0]?.amountOut;
+  if (aOut !== undefined && bOut !== undefined && aOut !== bOut) return aOut > bOut;
   if (a.totalFees !== b.totalFees) return a.totalFees < b.totalFees;
   if (a.hops.length !== b.hops.length) return a.hops.length < b.hops.length;
   if (a.swapHops.length !== b.swapHops.length) return a.swapHops.length < b.swapHops.length;

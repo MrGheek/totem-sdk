@@ -271,8 +271,9 @@ describe('createOmniaRelayClient — payMultiHop (RFC-035 B4)', () => {
   }
 
   const signer = { publicKeyDigest: ALICE, sign: jest.fn(async () => new Uint8Array(64).fill(1)) } as never;
-  const leaseProvider = {
-    reserveKeyUse: jest.fn(async () => ({ reservationId: 'r1', indices: { addressIndex: 0, l1: 0, l2: 0 }, expiresAt: Date.now() + 1000 })),
+  let leaf = 0;
+const leaseProvider = {
+    reserveKeyUse: jest.fn(async () => { leaf += 1; return { reservationId: `r-${leaf}`, indices: { addressIndex: 0, l1: 0, l2: leaf }, expiresAt: Date.now() + 1000 }; }),
     commitKeyUse: jest.fn(async () => {}),
     burnReservation: jest.fn(async () => {}),
   } as never;
@@ -309,6 +310,42 @@ describe('createOmniaRelayClient — payMultiHop (RFC-035 B4)', () => {
     expect(sendMessage).toHaveBeenCalled();
     const sent = sendMessage.mock.calls[0][0] as { type: string };
     expect(sent.type).toBe('STATE_UPDATE');
+    await client.close();
+  });
+
+  it('refuses a route that does not match the requested amount (OMN-154)', async () => {
+    const sendMessage = jest.fn(async (_m: unknown) => {});
+    const swarm = swarmWithPeer(sendMessage);
+    const channel = { ...activeChannel(), channelId: 'ch-mismatch' } as OmniaChannel;
+    const client = createOmniaRelayClient({
+      swarm,
+      channels: new Map([[channel.channelId, channel]]),
+      signer,
+      leaseProvider,
+      chainProvider: {} as never,
+      localParticipant: { partyId: 'alice', publicKeyDigest: ALICE, addressIndex: 0 },
+    });
+
+    const result = (await client.payMultiHop({
+      toPartyId: BOB,
+      amount: '100',
+      tokenId: '0x00',
+      hashlock: '0x' + '11'.repeat(32),
+      expiryBlock: '100',
+      route: {
+        tokenIn: '0x00',
+        tokenOut: '0x00',
+        totalFees: '0',
+        estimatedBlocks: 10,
+        hops: [
+          { channelId: channel.channelId, from: ALICE, to: BOB, amount: '999', tokenId: '0x00' },
+        ],
+      },
+    })) as { success: boolean; errorCode: string };
+
+    expect(result.success).toBe(false);
+    expect(result.errorCode).toBe('ROUTE_MISMATCH');
+    expect(sendMessage).not.toHaveBeenCalled();
     await client.close();
   });
 
