@@ -102,6 +102,7 @@ import {
   type RouteOptions,
   type RouterChannel,
 } from '@totemsdk/omnia-router';
+import type { SettledSegmentSink } from '@totemsdk/omnia-router';
 import {
   acceptFactory,
   assembleFactorySettlement,
@@ -440,6 +441,8 @@ export interface HostApiContext {
   allowLocalOnlyPay?: boolean;
   /** Deployment custody mode (RFC-058); defaults to self. */
   custodyMode?: CustodyMode;
+  /** OMN-199: durable settled-segment sink for multi-hop execution. */
+  routerLedger?: SettledSegmentSink;
   /** RFC-058 signer port; when absent the local signer path is used. */
   signerPort?: SignerPort;
   /** Coordinator-mode prepared channel updates awaiting wallet signatures. */
@@ -5066,6 +5069,8 @@ export function createHostMethods(context: HostApiContext): Map<string, JsonRpcH
             // OMN-081: derive HTLC deadlines from each channel's contest window
             // (eltoo default 256) instead of one block apart.
             { recoveryMarginBlocks: 1, defaultContestDelayBlocks: 256 },
+            undefined,
+            context.routerLedger,
           )
         : await executeMultiHopPayment(
             ops,
@@ -5078,6 +5083,7 @@ export function createHostMethods(context: HostApiContext): Map<string, JsonRpcH
               ...(recipientPublicKeyDigest ? { recipient: recipientPublicKeyDigest } : {}),
             },
             { recoveryMarginBlocks: 1, defaultContestDelayBlocks: 256 },
+            context.routerLedger,
           );
       if (!result.success) {
         // OMN-006: a failed multi-hop call must not discard the router's

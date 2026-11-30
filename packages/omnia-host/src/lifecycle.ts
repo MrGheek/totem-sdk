@@ -26,6 +26,8 @@ import type { OmniaChannel } from '@totemsdk/omnia';
 import { createControlServer, type ControlServer } from './api/jsonrpc.js';
 import { createTotemNodeAdapter, type TotemNodeAdapter } from './chain/totem-node-adapter.js';
 import { channelGraphEdges, InProcessRoutingProvider, type RoutingProvider } from './router/routing-provider.js';
+import { createRouterLedgerAdapter } from './stores/router-ledger-adapter.js';
+import { createDurableRouterLedger } from '@totemsdk/omnia-router';
 import type { ChannelGraphEdge } from '@totemsdk/omnia-router';
 import type { JsonRpcHandler } from './api/jsonrpc.js';
 import {
@@ -1314,6 +1316,9 @@ export function createOmniaHost(
             }
           : {}),
       });
+      const routerLedger = hostStateStore
+        ? createDurableRouterLedger(createRouterLedgerAdapter(hostStateStore))
+        : undefined;
       const preparedPay = new Map();
       const preparedSettle = new Map();
       const preparedOpen = new Map();
@@ -1398,6 +1403,7 @@ export function createOmniaHost(
             preparedOpen,
             preparedSplice,
             preparedFactory,
+            routerLedger,
             vtxoPools,
             vtxos,
             vtxoReceipts,
