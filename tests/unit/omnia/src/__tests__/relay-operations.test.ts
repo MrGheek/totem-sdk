@@ -8,6 +8,7 @@ jest.mock('../channel.js', () => ({
   finalizeChannelOpening: jest.fn(),
   createChannel: jest.fn(),
   updateState: jest.fn(),
+  attachCounterpartySignature: jest.fn(),
 }));
 jest.mock('../settlement.js', () => ({
   proposeSettlement: jest.fn(),
@@ -15,7 +16,7 @@ jest.mock('../settlement.js', () => ({
   markChannelClosed: jest.fn((c: unknown) => ({ ...(c as object), status: 'closed' })),
 }));
 
-import { buildChannelOpening, finalizeChannelOpening, updateState } from '../channel.js';
+import { attachCounterpartySignature, buildChannelOpening, finalizeChannelOpening, updateState } from '../channel.js';
 import { proposeSettlement, markChannelClosed } from '../settlement.js';
 import { createRelayOmniaOperations } from '../relay-client.js';
 import type { OmniaSwarm, OmniaPeer } from '../messaging-types.js';
@@ -24,6 +25,7 @@ import type { OmniaChannel } from '../types.js';
 const buildChannelOpeningMock = buildChannelOpening as jest.Mock;
 const finalizeChannelOpeningMock = finalizeChannelOpening as jest.Mock;
 const updateStateMock = updateState as jest.Mock;
+const attachCounterpartySignatureMock = attachCounterpartySignature as jest.Mock;
 const proposeSettlementMock = proposeSettlement as jest.Mock;
 const markChannelClosedMock = markChannelClosed as jest.Mock;
 
@@ -32,8 +34,18 @@ const signer = { publicKeyDigest: 'aa', sign: jest.fn() };
 const leaseProvider = { reserveKeyUse: jest.fn(), releaseReservation: jest.fn() };
 const chainProvider = { broadcastTxPoW: jest.fn(), getCoins: jest.fn() } as never;
 
-function fakeSwarm() {
-  const peer = { sendMessage: jest.fn(async () => {}) } as unknown as OmniaPeer;
+function fakeSwarm(respond?: (message: unknown) => unknown) {
+  let handler: ((message: unknown) => void) | undefined;
+  const peer = {
+    sendMessage: jest.fn(async (message: unknown) => {
+      const reply = respond?.(message);
+      if (reply) handler?.(reply);
+    }),
+    onMessage: jest.fn((callback: (message: unknown) => void) => {
+      handler = callback;
+      return () => { handler = undefined; };
+    }),
+  } as unknown as OmniaPeer;
   const swarm: OmniaSwarm = {
     advertise: jest.fn(),
     connectToPeer: jest.fn(async () => peer),
@@ -61,8 +73,11 @@ function channel(overrides: Partial<OmniaChannel> = {}): OmniaChannel {
   } as unknown as OmniaChannel;
 }
 
-function ops(channels = new Map<string, OmniaChannel>()) {
-  const { swarm, peer } = fakeSwarm();
+function ops(
+  channels = new Map<string, OmniaChannel>(),
+  respond?: (message: unknown) => unknown,
+) {
+  const { swarm, peer } = fakeSwarm(respond);
   const fundingWitnessBuilder = {
     build: jest.fn(async () => ({ fundingWitnessBytes: new Uint8Array([1, 2, 3]) })),
   };
@@ -125,7 +140,21 @@ describe('RelayOmniaOperations', () => {
       channel: channel({ currentSequence: 2, balances: { p1: 5n, p2: 15n } }),
       signedState: { sequence: 2 },
     });
-    const { operations, peer } = ops(channels);
+    attachCounterpartySignatureMock.mockReturnValue({
+      channel: channel({ currentSequence: 2, balances: { p1: 5n, p2: 15n } }),
+    });
+    const { operations, peer } = ops(channels, (message) => ({
+      type: 'ACK',
+      channelId: 'c1',
+      nonce: (message as { nonce: number }).nonce,
+      payload: {
+        partialState: {
+          signatures: { p2: new Uint8Array([1]) },
+          signingIndices: { p2: { addressIndex: 0, l1: 0, l2: 1 } },
+          closePackage: {},
+        },
+      },
+    }));
 
     const result = (await operations.pay!({ channelId: 'c1', amount: '5' })) as { sequence: number };
 

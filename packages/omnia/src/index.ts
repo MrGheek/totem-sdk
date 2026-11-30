@@ -324,6 +324,11 @@ export {
   verifyRegistryRootInState,
   REGISTRY_ROOT_ACTION,
 } from './registry-anchor.js';
+export {
+  REGISTRY_ROOT_STATE_PORT,
+  registryRootStateValue,
+  registryRootStateVariables,
+} from './registry-anchor.js';
 export type { RegistryRootTransitionInputs } from './registry-anchor.js';
 
 export {

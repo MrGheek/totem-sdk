@@ -7,8 +7,19 @@
  */
 
 import type { ProgramTransition, SignedChannelState } from './types.js';
+import type { StateValue } from './transactions.js';
 
 export const REGISTRY_ROOT_ACTION = 'registry_root';
+
+/**
+ * OMN-135: state port carrying the registry root. The root must live in the
+ * signed state variables, not in the free-form transition field.
+ */
+export const REGISTRY_ROOT_STATE_PORT = 140;
+
+export function registryRootStateValue(root: string, poolId: string): string {
+  return `${root}|${poolId}`;
+}
 
 export interface RegistryRootTransitionInputs {
   root: string;
@@ -42,14 +53,38 @@ export function buildRegistryRootTransition(input: RegistryRootTransitionInputs)
 export function verifyRegistryRootInState(
   state: SignedChannelState,
   expectedRoot: string,
+  expectedPoolId?: string,
 ): { valid: boolean; error?: string } {
-  const transition = state.programTransition;
-  if (!transition || transition.action !== REGISTRY_ROOT_ACTION) {
-    return { valid: false, error: 'channel state carries no registry root transition' };
+  const variable = state.stateVariables?.find((entry) => entry.port === REGISTRY_ROOT_STATE_PORT);
+  if (!variable) {
+    return { valid: false, error: 'channel state carries no registry root' };
   }
-  const announced = transition.inputs?.root;
-  if (typeof announced !== 'string' || announced !== expectedRoot) {
+  const [announced, poolId] = String(variable.value).split('|');
+  if (announced !== expectedRoot) {
     return { valid: false, error: `announced registry root ${announced} does not match expected ${expectedRoot}` };
   }
+  if (expectedPoolId !== undefined && poolId !== expectedPoolId) {
+    return { valid: false, error: `announced registry pool ${poolId} does not match expected ${expectedPoolId}` };
+  }
   return { valid: true };
+}
+
+/**
+ * OMN-135: append the root/pool state variable for a registry_root transition so
+ * it is covered by the signed update digest.
+ */
+export function registryRootStateVariables(
+  transition: ProgramTransition | undefined,
+  variables: StateValue[],
+): StateValue[] {
+  if (!transition || transition.action !== REGISTRY_ROOT_ACTION) return variables;
+  const root = String(transition.inputs?.root ?? '');
+  const poolId = String(transition.inputs?.poolId ?? '');
+  if (!root || !poolId) {
+    throw new Error('registry_root requires root and poolId');
+  }
+  return [
+    ...variables.filter((entry) => entry.port !== REGISTRY_ROOT_STATE_PORT),
+    { port: REGISTRY_ROOT_STATE_PORT, value: registryRootStateValue(root, poolId), type: 'string' },
+  ];
 }

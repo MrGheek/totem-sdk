@@ -24,6 +24,7 @@ import {
   STATE_SEQUENCE_PORT,
 } from './transactions.js';
 import { signTxDraft } from './sign.js';
+import { toRawMinima } from './transactions.js';
 import { verifyClosePackage } from './close-package.js';
 import { verifyChannelSignature } from './wots.js';
 import { resolveSettlementAddresses } from './addresses.js';
@@ -561,10 +562,12 @@ export async function recordUnilateralUpdateCoin(
     throw new Error(`Update output coin ${coinId} commitment does not match the signed state`);
   }
 
-  if (coinAmountAtoms(coin) !== channel.totalValue) {
+  // OMN-138: the coin carries raw atoms while the channel total is scaled.
+  const expectedAmount = toRawMinima(channel.totalValue, channel.tokenScale ?? 0);
+  if (coinAmountAtoms(coin) !== expectedAmount) {
     throw new Error(
       `Update output coin ${coinId} carries ${coinAmountAtoms(coin).toString()} atoms, `
-      + `not the channel total ${channel.totalValue.toString()}`,
+      + `not the channel total ${expectedAmount.toString()}`,
     );
   }
   if (normalizeHex(coin.tokenid) !== normalizeHex(channel.tokenId)) {
@@ -718,12 +721,25 @@ export async function confirmUnilateralSettlement(
   if (!transaction) {
     throw new Error(`Settlement transaction ${closeState.settlementTxpowId} is not visible on chain`);
   }
+  // OMN-140: the transaction must spend the update coin we recorded, and the
+  // tip block counts as zero confirmations (shared confirmation definition).
+  if (!closeState.updateCoinId) {
+    throw new Error('Cannot confirm settlement: the update coin has not been recorded');
+  }
+  const spendsUpdateCoin = transaction.inputs.some(
+    (input) => normalizeHex(input.coinId) === normalizeHex(closeState.updateCoinId!),
+  );
+  if (!spendsUpdateCoin) {
+    throw new Error(
+      `Settlement ${closeState.settlementTxpowId} does not spend update coin ${closeState.updateCoinId}`,
+    );
+  }
   if (minConfirmations > 0) {
     if (transaction.block === undefined) {
       throw new Error('Cannot confirm settlement: the node reports no block for the transaction');
     }
     const tip = await chainProvider.getTip();
-    const confirmations = tip.block - transaction.block + 1;
+    const confirmations = tip.block - transaction.block;
     if (confirmations < minConfirmations) {
       throw new Error(
         `Settlement ${closeState.settlementTxpowId} has ${confirmations} confirmation(s); ${minConfirmations} required`,

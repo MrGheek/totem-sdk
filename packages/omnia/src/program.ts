@@ -2,6 +2,7 @@ import { bytesToHex, sha3_256, toNodeScript } from '@totemsdk/core';
 import type { ChannelParticipant, ChannelProgram, ChannelProgramBuildStateInput, OmniaChannel, OmniaTxDraft, StateValue, HTLCRecord, ProgramTransition } from './types.js';
 import { buildEltooScript } from './script.js';
 import { buildUpdateTx, computeOmniaTxDigest } from './transactions.js';
+import { registryRootStateVariables } from './registry-anchor.js';
 import { canonicalizeProgramTransition } from './transition.js';
 import { getStateBigInt, getStateBool, getStateHex, getStateString, programNumberState, programAmountState, programBoolState, programHexState, programStringState } from './state-vars.js';
 
@@ -184,8 +185,15 @@ export const MeterProgram: ChannelProgram = {
   buildStateVariables({ previousState, transition }: ChannelProgramBuildStateInput): StateValue[] {
     const previousReading = getStateBigInt(previousState, METER_READING_PORT, 0n);
     const previousUnitPrice = getStateBigInt(previousState, METER_UNIT_PRICE_PORT, 0n);
-    const reading = BigInt(String(transition?.inputs?.reading ?? previousReading));
-    const unitPrice = BigInt(String(transition?.inputs?.unitPrice ?? previousUnitPrice));
+    // OMN-134: the rate is an agreed term. A reading never changes it; only an
+    // explicit set_price transition may, and that transition moves no value.
+    const action = transition?.action;
+    const reading = action === 'set_price'
+      ? previousReading
+      : BigInt(String(transition?.inputs?.reading ?? previousReading));
+    const unitPrice = action === 'set_price'
+      ? BigInt(String(transition?.inputs?.unitPrice ?? previousUnitPrice))
+      : previousUnitPrice;
     const usage = reading - previousReading;
     const payment = usage * unitPrice;
     return [
@@ -197,7 +205,7 @@ export const MeterProgram: ChannelProgram = {
   },
   validateTransition({ channel, previousState, nextState, transition }) {
     if (!transition) return { valid: true };
-    if (transition.action !== 'record_reading') {
+    if (transition.action !== 'record_reading' && transition.action !== 'set_price') {
       return { valid: false, error: `unsupported meter action: ${transition.action}` };
     }
     if (channel.parties.length < 2) return { valid: false, error: 'meter program requires payer and payee parties' };
@@ -205,15 +213,37 @@ export const MeterProgram: ChannelProgram = {
     const payee = channel.parties[1].partyId;
     const previousReading = getStateBigInt(previousState, METER_READING_PORT, 0n);
     const reading = getStateBigInt(nextState, METER_READING_PORT, 0n);
-    if (reading < previousReading) return { valid: false, error: 'meter reading decreased' };
-
-    const usage = getStateBigInt(nextState, METER_USAGE_DELTA_PORT, 0n);
+    const previousUnitPrice = getStateBigInt(previousState, METER_UNIT_PRICE_PORT, 0n);
     const unitPrice = getStateBigInt(nextState, METER_UNIT_PRICE_PORT, 0n);
+    const usage = getStateBigInt(nextState, METER_USAGE_DELTA_PORT, 0n);
     const payment = getStateBigInt(nextState, METER_PAYMENT_PORT, 0n);
+    if (unitPrice < 0n) return { valid: false, error: 'meter unit price must be non-negative' };
     if (usage !== reading - previousReading) return { valid: false, error: 'meter usage mismatch' };
     if (payment !== usage * unitPrice) return { valid: false, error: 'meter payment mismatch' };
+    if (reading < previousReading) return { valid: false, error: 'meter reading decreased' };
 
     const previousBalances = previousState?.balances ?? channel.balances;
+
+    if (transition.action === 'set_price') {
+      if (reading !== previousReading || usage !== 0n || payment !== 0n) {
+        return { valid: false, error: 'set_price cannot move value' };
+      }
+      for (const partyId of Object.keys({ ...previousBalances, ...(nextState.balances ?? {}) })) {
+        if ((nextState.balances?.[partyId] ?? 0n) !== (previousBalances[partyId] ?? 0n)) {
+          return { valid: false, error: 'set_price cannot move value' };
+        }
+      }
+      return { valid: true };
+    }
+
+    if (unitPrice !== previousUnitPrice) {
+      return { valid: false, error: 'meter unit price changed outside set_price' };
+    }
+    if (payment < 0n) return { valid: false, error: 'meter payment must be non-negative' };
+    if (payment > (previousBalances[payer] ?? 0n)) {
+      return { valid: false, error: 'meter payment exceeds the payer balance' };
+    }
+
     const expectedPayer = (previousBalances[payer] ?? 0n) - payment;
     const expectedPayee = (previousBalances[payee] ?? 0n) + payment;
     if (nextState.balances[payer] !== expectedPayer || nextState.balances[payee] !== expectedPayee) {
@@ -538,11 +568,40 @@ export const TreasuryProgram: ChannelProgram = {
         if (amount < 0n) return { valid: false, error: 'treasury spend amount must be non-negative' };
         if (nextSpent !== prevSpent + amount) return { valid: false, error: 'treasury spent accounting mismatch' };
         if (nextSpent > cap) return { valid: false, error: 'treasury spend exceeds cap' };
+        const nextCap = getStateBigInt(nextState, TREASURY_SPEND_CAP_PORT, 0n);
+        if (nextCap !== cap) return { valid: false, error: 'treasury spend cannot change the cap' };
+        // OMN-139: the counter must describe a real transfer, not just itself.
+        if (amount > 0n) {
+          const previousBalances = previousState?.balances ?? {};
+          const nextBalances = nextState.balances ?? {};
+          const partyIds = new Set([
+            ...Object.keys(previousBalances),
+            ...Object.keys(nextBalances),
+          ]);
+          let debited = false;
+          let credited = false;
+          for (const partyId of partyIds) {
+            const delta = (nextBalances[partyId] ?? 0n) - (previousBalances[partyId] ?? 0n);
+            if (delta === -amount) debited = true;
+            if (delta === amount) credited = true;
+          }
+          if (!debited || !credited) {
+            return { valid: false, error: 'treasury spend must move the amount between parties' };
+          }
+        }
         return { valid: true };
       }
       case 'rotate_snapshot': {
         const spent = getStateBigInt(nextState, TREASURY_SPENT_PORT, 0n);
         if (spent !== 0n) return { valid: false, error: 'treasury rotate must reset spent' };
+        const previousCap = getStateBigInt(previousState, TREASURY_SPEND_CAP_PORT, 0n);
+        const nextCap = getStateBigInt(nextState, TREASURY_SPEND_CAP_PORT, 0n);
+        if (nextCap > previousCap) {
+          const proof = getStateString(nextState, TREASURY_OUTCOME_PROOF_ID_PORT, '');
+          if (proof === '') {
+            return { valid: false, error: 'treasury cap increase requires an outcome proof' };
+          }
+        }
         return { valid: true };
       }
       default:
@@ -763,7 +822,15 @@ export function buildProgramUpdateTx(
     previousState: channel.latestState,
     transition: canonicalTransition,
   });
-  return buildUpdateTx(channel, sequence, balances, pendingHTLCs, programStateVariables);
+  // OMN-135: the registry root is part of the signed state, not a field the
+  // transition merely claims.
+  return buildUpdateTx(
+    channel,
+    sequence,
+    balances,
+    pendingHTLCs,
+    registryRootStateVariables(canonicalTransition, programStateVariables),
+  );
 }
 
 export function computeProgramUpdateDigest(

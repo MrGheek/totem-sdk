@@ -2451,6 +2451,7 @@ describe('@totemsdk/omnia — unilateral close lifecycle', () => {
   const makeUnilateralProvider = (
     fundingAddress: string,
     state?: { sequence: number; stateVariables: Array<{ port: number; value: unknown }> },
+    opts: { amount?: bigint; tokenId?: string } = {},
   ) => {
     const commitment = state?.stateVariables.find(sv => sv.port === 102);
     return {
@@ -2463,8 +2464,8 @@ describe('@totemsdk/omnia — unilateral close lifecycle', () => {
         coinId: id,
         address: fundingAddress,
         // Node amounts are decimal MINIMA text; 1000 atoms is 1e-15 MINIMA.
-        amount: atomsToAmount(1000n),
-        tokenid: '0x00',
+        amount: atomsToAmount(opts.amount ?? 1000n),
+        tokenid: opts.tokenId ?? '0x00',
         spent: false,
         created: '100',
         state: [
@@ -2543,10 +2544,38 @@ describe('@totemsdk/omnia — unilateral close lifecycle', () => {
     expect(chainProvider.broadcastTxPoW).toHaveBeenCalledTimes(2);
 
     chainProvider.getTip.mockResolvedValueOnce({ block: started.contestDeadlineBlock + 1, hash: '0xconf' });
-    chainProvider.getTransaction.mockResolvedValueOnce({ txpowid: '0xsettle', block: 100, inputs: [], outputs: [] });
+    chainProvider.getTransaction.mockResolvedValueOnce({ txpowid: '0xsettle', block: 100, inputs: [{ coinId: UPDATE_COIN }], outputs: [] });
     const confirmed = await confirmUnilateralSettlement(finalized.channel, chainProvider as any, 1);
     expect(confirmed.status).toBe('closed');
     expect(confirmed.unilateralClose?.status).toBe('settlement_confirmed');
+  });
+
+  it('records a token-scale update coin using its raw atom amount (OMN-138)', async () => {
+    const tokenId = '0x' + '77'.repeat(32);
+    const tokenChannel = makeTestChannel({
+      tokenId,
+      tokenScale: 2,
+      totalValue: 10_000n,
+      balances: { alice: 6_000n, bob: 4_000n },
+    });
+    const { channel: updatedChannel, signedState } = await makeCompleteSignedState(
+      tokenChannel,
+      { alice: 6_000n, bob: 4_000n },
+    );
+    const chainProvider = makeUnilateralProvider(
+      updatedChannel.fundingAddress,
+      signedState,
+      { amount: 100n, tokenId },
+    );
+    const started = await startUnilateralClose(
+      { ...updatedChannel, latestState: signedState },
+      chainProvider as any,
+      MOCK_BROADCAST_PROOFS,
+    );
+
+    chainProvider.getTip.mockResolvedValueOnce({ block: 101, hash: '0x65' });
+    const recorded = await recordUnilateralUpdateCoin(started.channel, UPDATE_COIN, chainProvider as any);
+    expect(recorded.unilateralClose?.updateCoinId).toBe(UPDATE_COIN);
   });
 
   it('rejects an update coin that does not carry the signed state sequence (OMN-100)', async () => {
@@ -2609,6 +2638,44 @@ describe('@totemsdk/omnia — unilateral close lifecycle', () => {
     await expect(confirmUnilateralSettlement(broadcast.channel, chainProvider as any, 1))
       .rejects.toThrow(/not visible on chain/);
     expect(broadcast.channel.status).toBe('closing_unilateral');
+  });
+
+  it('rejects a settlement that does not spend the update coin or is in the tip block (OMN-140)', async () => {
+    const channel = makeTestChannel({
+      status: 'closing_unilateral',
+      unilateralClose: {
+        channelId: '0xdeadbeef00000001',
+        sequence: 1,
+        updateTxHex: '0x',
+        settlementTxHex: '0x',
+        contestStartBlock: 100,
+        contestDeadlineBlock: 400,
+        status: 'settlement_broadcast',
+        settlementTxpowId: '0xsettle',
+        updateCoinId: UPDATE_COIN,
+      } as any,
+    });
+    const provider = {
+      getTransaction: jest.fn(async () => ({
+        txpowid: '0xsettle', block: 100, inputs: [{ coinId: '0xother' }], outputs: [],
+      })),
+      getTip: jest.fn(async () => ({ block: 102, hash: '0x' })),
+    } as any;
+
+    await expect(confirmUnilateralSettlement(channel, provider, 1))
+      .rejects.toThrow(/does not spend update coin/);
+
+    provider.getTransaction.mockResolvedValue({
+      txpowid: '0xsettle', block: 102, inputs: [{ coinId: UPDATE_COIN }], outputs: [],
+    });
+    await expect(confirmUnilateralSettlement(channel, provider, 1))
+      .rejects.toThrow(/0 confirmation/);
+
+    provider.getTransaction.mockResolvedValue({
+      txpowid: '0xsettle', block: 101, inputs: [{ coinId: UPDATE_COIN }], outputs: [],
+    });
+    const closed = await confirmUnilateralSettlement(channel, provider, 1);
+    expect(closed.status).toBe('closed');
   });
 
   it('rejects an update coin whose transaction does not spend the channel coin (OMN-100)', async () => {

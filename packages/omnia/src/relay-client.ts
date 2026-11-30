@@ -25,7 +25,7 @@
 
 import { HostedRelaySwarmImpl } from './relay.js';
 import { createOmniaIntegration } from './integration.js';
-import { buildChannelOpening, finalizeChannelOpening, updateState } from './channel.js';
+import { attachCounterpartySignature, buildChannelOpening, finalizeChannelOpening, updateState } from './channel.js';
 import { proposeSettlement, markChannelClosing, markChannelClosed } from './settlement.js';
 import type { FundingWitnessBuilder } from './funding-witness.js';
 import type { OmniaSwarm, OmniaSwarmConfig } from './messaging-types.js';
@@ -216,13 +216,78 @@ export function createRelayOmniaOperations(
       channels.set(channelId, result.channel);
 
       const peer = await swarm.connectToPeer(remote.publicKeyDigest, channelId);
-      await peer.sendMessage({ type: 'STATE_UPDATE', channelId, nonce: Date.now(), payload: result.signedState });
+      const nonce = Date.now();
+      // OMN-136: a local signature is not a payment. Wait for the peer's ACK
+      // and merge its co-signature before reporting success.
+      const ack = await new Promise<{ ok: boolean; error?: string; partial?: Partial<SignedChannelState> }>((resolve) => {
+        let settled = false;
+        let unsubscribe = () => undefined as void;
+        const finish = (value: { ok: boolean; error?: string; partial?: Partial<SignedChannelState> }) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          unsubscribe();
+          resolve(value);
+        };
+        const timer = setTimeout(
+          () => finish({ ok: false, error: 'timed out waiting for the counterparty co-signature' }),
+          30_000,
+        );
+        unsubscribe = peer.onMessage((message) => {
+          if (message.channelId !== channelId || message.nonce !== nonce) return;
+          if (message.type === 'ERROR') {
+            finish({ ok: false, error: String((message.payload as { error?: unknown } | undefined)?.error ?? 'counterparty rejected the update') });
+            return;
+          }
+          if (message.type === 'ACK') {
+            const payload = message.payload as { partialState?: Partial<SignedChannelState> } | undefined;
+            finish({ ok: true, ...(payload?.partialState ? { partial: payload.partialState } : {}) });
+          }
+        });
+        peer.sendMessage({ type: 'STATE_UPDATE', channelId, nonce, payload: result.signedState })
+          .catch((error: unknown) => finish({ ok: false, error: String(error) }));
+      });
+
+      const partial = ack.partial;
+      const remoteSignature = partial?.signatures?.[remote.partyId];
+      const remoteIndices = partial?.signingIndices?.[remote.partyId];
+      if (!ack.ok || !partial || !remoteSignature || !remoteIndices) {
+        // Roll back the optimistic local write: nothing was co-signed.
+        channels.set(channelId, channel);
+        return {
+          success: false,
+          channelId,
+          error: ack.error ?? 'counterparty did not co-sign the update',
+          errorCode: 'PEER_NOT_COSIGNED',
+        };
+      }
+
+      let mergedChannel: OmniaChannel;
+      try {
+        mergedChannel = attachCounterpartySignature(
+          channel,
+          result.signedState,
+          remote.partyId,
+          remoteSignature,
+          remoteIndices,
+          partial.closePackage,
+        ).channel;
+      } catch (error) {
+        channels.set(channelId, channel);
+        return {
+          success: false,
+          channelId,
+          error: `counterparty co-signature is invalid: ${String(error)}`,
+          errorCode: 'PEER_NOT_COSIGNED',
+        };
+      }
+      channels.set(channelId, mergedChannel);
       return {
         success: true,
         channelId,
-        sequence: result.channel.currentSequence,
-        localBalance: result.channel.balances[localPartyId]?.toString(),
-        remoteBalance: result.channel.balances[remote.partyId]?.toString(),
+        sequence: mergedChannel.currentSequence,
+        localBalance: mergedChannel.balances[localPartyId]?.toString(),
+        remoteBalance: mergedChannel.balances[remote.partyId]?.toString(),
       };
     },
 
