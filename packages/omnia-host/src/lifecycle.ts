@@ -39,6 +39,7 @@ import { ReplyCache } from './reply-cache.js';
 import {
   acceptFactory,
   assertFactoryFinalized,
+  assertFactoryFinalizedWithChain,
   buildFactoryOpening,
   buildFactorySettlement,
   signFactorySettlement,
@@ -916,7 +917,9 @@ export function createOmniaHost(
               }
               // A known factory ID is not authority to replace its state: only
               // funding references and additional valid signatures may change.
-              const validated = assertFactoryFinalized(known, finalized, peer?.pubkey);
+              const validated = chainAdapter
+                ? await assertFactoryFinalizedWithChain(known, finalized, peer?.pubkey, chainAdapter)
+                : assertFactoryFinalized(known, finalized, peer?.pubkey, { allowInMemory: true });
               factories.set(validated.factoryId, validated);
               return null;
             }
