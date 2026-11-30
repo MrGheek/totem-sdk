@@ -19,6 +19,23 @@ export function canonicalSettlementAddress(
 }
 
 /**
+ * Per-party settlement address map derived only from the channel's own parties.
+ *
+ * Settlement builders take an optional map; every caller must therefore derive
+ * it with this helper rather than inventing a fallback. A map built from the raw
+ * `publicKeyDigest` is rejected by `resolveSettlementAddresses` (a digest is not
+ * a spendable address), which silently disabled cooperative close for every
+ * channel whose parties carry no explicit `settlementAddress`.
+ */
+export function canonicalSettlementAddresses(
+  parties: Pick<ChannelParticipant, 'partyId' | 'publicKeyDigest' | 'settlementAddress'>[],
+): Record<string, string> {
+  return Object.fromEntries(
+    parties.map((party) => [party.partyId, canonicalSettlementAddress(party)]),
+  );
+}
+
+/**
  * Resolve the per-party settlement address map.
  *
  * A supplied map (e.g. from a peer's settlement request) may only *confirm* the

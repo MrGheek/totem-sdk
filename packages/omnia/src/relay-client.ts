@@ -27,6 +27,7 @@ import { HostedRelaySwarmImpl } from './relay.js';
 import { createOmniaIntegration } from './integration.js';
 import { attachCounterpartySignature, buildChannelOpening, finalizeChannelOpening, signChannelProposal, updateState } from './channel.js';
 import { proposeSettlement, markChannelClosing, markChannelClosed } from './settlement.js';
+import { canonicalSettlementAddresses } from './addresses.js';
 import type { FundingWitnessBuilder } from './funding-witness.js';
 import type { OmniaSwarm, OmniaSwarmConfig } from './messaging-types.js';
 import type { ChannelParticipant, ChannelSigner, CreateChannelParams, OmniaChannel, SignedChannelState } from './types.js';
@@ -299,9 +300,7 @@ export function createRelayOmniaOperations(
       const settlement = await proposeSettlement(closing, leaseProvider, {
         signer,
         chainProvider,
-        partyAddresses: Object.fromEntries(
-          closing.parties.map((party) => [party.partyId, party.settlementAddress ?? party.publicKeyDigest]),
-        ),
+        partyAddresses: canonicalSettlementAddresses(closing.parties),
       });
       channels.set(channelId, markChannelClosed(closing));
       return {

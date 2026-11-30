@@ -248,6 +248,7 @@ export type { ChannelOpeningPlan, FinalizeChannelOpeningOptions, AcceptChannelOp
 
 export {
   canonicalSettlementAddress,
+  canonicalSettlementAddresses,
   resolveSettlementAddresses,
 } from './addresses.js';
 

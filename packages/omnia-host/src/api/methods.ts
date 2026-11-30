@@ -20,6 +20,7 @@ import {
   timeoutHTLC,
   updateState,
   attachCounterpartySignature,
+  canonicalSettlementAddresses,
   signInitialChannelState,
   signChannelProposal,
   verifyClosePackage,
@@ -1384,9 +1385,7 @@ function registerPreparedPayMethods(
       throw new Error(`Channel ${channelId} is not settleable (${channel.status})`);
     }
     const closing = markChannelClosing(channel, 'mutual');
-    const partyAddresses = Object.fromEntries(
-      closing.parties.map((party) => [party.partyId, party.settlementAddress ?? party.publicKeyDigest]),
-    );
+    const partyAddresses = canonicalSettlementAddresses(closing.parties);
     const remote = closing.parties.find((party) => party.partyId !== localPartyId);
     if (!remote) throw new Error('Channel counterparty not found');
     const request = buildSettlementSigningRequest(closing, { partyAddresses });
@@ -4157,9 +4156,7 @@ export function createHostMethods(context: HostApiContext): Map<string, JsonRpcH
       const channel = context.channels.get(channelId);
       if (!channel) throw new Error(`Channel ${channelId} not found`);
       const closing = markChannelClosing(channel, 'mutual');
-      const partyAddresses = Object.fromEntries(
-        closing.parties.map((party) => [party.partyId, party.settlementAddress ?? party.publicKeyDigest]),
-      );
+      const partyAddresses = canonicalSettlementAddresses(closing.parties);
 
       // Cooperative close needs both eltoo MULTISIG(2 A B) signatures. Build the
       // exact settlement draft, ask the counterparty to co-sign it, then include
