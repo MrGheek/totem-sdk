@@ -14,6 +14,7 @@
  * it when no confirmation arrives within the TTL).
  */
 
+import { bytesToHex } from '@totemsdk/core';
 import { verifyChannelSignature } from '@totemsdk/omnia';
 import type {
   OmniaChannel,
@@ -21,6 +22,7 @@ import type {
   OmniaCoordination,
   CoordinationContext,
   CoordinationHandlers,
+  CoordinationStore,
 } from '@totemsdk/omnia';
 import type {
   SpliceProposal,
@@ -34,6 +36,7 @@ import { proposeSpliceIn, proposeSpliceOut, acceptSplice, validateSpliceProposal
 import { finalizeSplice, type FinalizeSpliceOptions } from './finalize.js';
 import { quiesceChannel } from './quiesce.js';
 import { computeSpliceTxDigest } from './splice-tx.js';
+import { SpliceProposalReplayError } from './errors.js';
 
 export type VerifySignature = (signature: Uint8Array, digest: Uint8Array, publicKeyDigest: string) => boolean;
 export type ChannelStore = Map<string, OmniaChannel | QuiescedChannel>;
@@ -46,6 +49,28 @@ export interface SpliceApprovalRequest {
 }
 export type SpliceApproval = (request: SpliceApprovalRequest) => Promise<boolean>;
 
+/** Per-splice material handed to the finalize step. */
+export interface SpliceFinalizeContext {
+  channel: OmniaChannel | QuiescedChannel;
+  proposal: SpliceProposal;
+  acceptance?: SpliceAcceptance;
+}
+
+/** Serialized spending proof material for one splice (OMN-053/OMN-203). */
+export interface SpliceSpendingProofs {
+  coinProofs: Uint8Array[];
+  scriptProofs: Uint8Array[];
+}
+
+/**
+ * Finalize options may be static or a per-splice factory. The factory form is
+ * how a coordinator supplies data that only exists for a specific splice
+ * (spending proofs, a per-channel broadcaster) — OMN-203.
+ */
+export type SpliceFinalizeOptionsSource =
+  | FinalizeSpliceOptions
+  | ((context: SpliceFinalizeContext) => FinalizeSpliceOptions | Promise<FinalizeSpliceOptions>);
+
 export interface SpliceCoordinationDeps {
   /** This peer's known channels (its own quiesced copies). */
   channels: ChannelStore;
@@ -53,8 +78,22 @@ export interface SpliceCoordinationDeps {
   leaseProvider: SpliceLeaseProvider;
   /** Signature verifier; defaults to `verifyChannelSignature` (RFC-037). */
   verifySignature?: VerifySignature;
-  /** Extra finalize options (broadcast, mineDifficulty). */
-  finalizeOptions?: FinalizeSpliceOptions;
+  /**
+   * Finalize options (broadcast, mineDifficulty) — either fixed or resolved per
+   * splice. The `broadcast` function defaults to `leaseProvider.broadcast`.
+   */
+  finalizeOptions?: SpliceFinalizeOptionsSource;
+  /**
+   * Supply the coin/script proofs for a specific splice (OMN-203). Without it a
+   * coordinator can only finalize splices whose static finalize options already
+   * carry proofs.
+   */
+  proofProvider?: (context: SpliceFinalizeContext) => Promise<SpliceSpendingProofs> | SpliceSpendingProofs;
+  /**
+   * Require a working broadcaster before the acceptor quiesces and signs
+   * (default true). Set false only for in-process tests that do not publish.
+   */
+  requireBroadcast?: boolean;
   /** Consent gate for signing an acceptance (RFC-014 §6.3). */
   approval?: SpliceApproval;
   /** Called on the proposer when the splice finalizes. */
@@ -98,11 +137,93 @@ export function createSpliceCoordination(deps: SpliceCoordinationDeps): SpliceCo
   const { channels, leaseProvider, approval, onFinalized } = deps;
   const verify: VerifySignature =
     deps.verifySignature ?? ((sig, digest, pkd) => verifyChannelSignature(sig, digest, pkd));
-  const finalizeOptions: FinalizeSpliceOptions = {
-    ...deps.finalizeOptions,
-    verifySignature: deps.finalizeOptions?.verifySignature ?? verify,
-  };
+  const requireBroadcast = deps.requireBroadcast ?? true;
   const ttlMs = deps.ttlMs ?? DEFAULT_TTL_MS;
+
+  /**
+   * OMN-203: resolve the finalize options for one splice. Per-splice data
+   * (proofs, broadcaster) can now be supplied even though the coordination
+   * object itself is constructed once.
+   */
+  const resolveFinalizeOptions = async (
+    context: SpliceFinalizeContext,
+  ): Promise<FinalizeSpliceOptions> => {
+    const base: FinalizeSpliceOptions =
+      typeof deps.finalizeOptions === 'function'
+        ? await deps.finalizeOptions(context)
+        : deps.finalizeOptions ?? {};
+    const options: FinalizeSpliceOptions = {
+      ...base,
+      verifySignature: base.verifySignature ?? verify,
+    };
+    const broadcast = base.broadcast ?? leaseProvider.broadcast;
+    if (broadcast) options.broadcast = broadcast;
+    if (deps.proofProvider) {
+      const proofs = await deps.proofProvider(context);
+      options.coinProofs = proofs.coinProofs;
+      options.scriptProofs = proofs.scriptProofs;
+    }
+    return options;
+  };
+
+  /**
+   * OMN-203: fail before the acceptor quiesces and signs when this peer cannot
+   * actually publish the splice. A configured broadcast must be able to
+   * produce a real transaction, otherwise the acceptor would burn signing
+   * capacity for a splice that can never confirm.
+   */
+  const assertPublishable = (options: FinalizeSpliceOptions): void => {
+    if (typeof options.broadcast !== 'function') {
+      if (requireBroadcast) {
+        throw new Error(
+          'splice coordination requires a broadcast function ' +
+          '(deps.finalizeOptions.broadcast or deps.leaseProvider.broadcast)',
+        );
+      }
+      return;
+    }
+    if (!options.coinProofs?.length || !options.scriptProofs?.length) {
+      throw new Error(
+        'splice coordination requires coin and script proofs before quiescing ' +
+        '(supply deps.proofProvider)',
+      );
+    }
+  };
+
+  // OMN-201: acceptance dedupe keyed by (spliceId, digest). The acceptance is
+  // recorded in the coordination store, so it survives a restart when a durable
+  // store is supplied and is an in-process cache otherwise.
+  const acceptanceTag = (digestHex: string): string =>
+    `${leaseProvider.signer.publicKeyDigest}:${digestHex}`;
+
+  const recordedAcceptance = async (
+    store: CoordinationStore,
+    spliceId: string,
+  ): Promise<{ digestHex: string; acceptance: SpliceAcceptance } | undefined> => {
+    const prefix = `${leaseProvider.signer.publicKeyDigest}:`;
+    for (const record of await store.listAcceptances(spliceId)) {
+      if (!record.partyId.startsWith(prefix)) continue;
+      const acceptance = record.message.payload as SpliceAcceptance | undefined;
+      if (!acceptance || acceptance.spliceId !== spliceId) continue;
+      return { digestHex: record.partyId.slice(prefix.length), acceptance };
+    }
+    return undefined;
+  };
+
+  // OMN-201: serialise handling per spliceId so two concurrent deliveries of
+  // the same proposal cannot both reserve a leaf.
+  const spliceLocks = new Map<string, Promise<unknown>>();
+  const withSpliceLock = async <T>(spliceId: string, fn: () => Promise<T>): Promise<T> => {
+    const previous = spliceLocks.get(spliceId) ?? Promise.resolve();
+    const run = previous.then(fn, fn);
+    const tail = run.then(() => undefined, () => undefined);
+    spliceLocks.set(spliceId, tail);
+    try {
+      return await run;
+    } finally {
+      if (spliceLocks.get(spliceId) === tail) spliceLocks.delete(spliceId);
+    }
+  };
 
   // Acceptor-side reservations awaiting confirmation (commit) or TTL (burn).
   const pendingAcceptances = new Map<string, SpliceAcceptance>();
@@ -120,10 +241,38 @@ export function createSpliceCoordination(deps: SpliceCoordinationDeps): SpliceCo
     void leaseProvider.wotsLease.burnReservation(pending.acceptorReservationId, reason).catch(() => {});
   };
 
-  const handleProposal = async (ctx: CoordinationContext): Promise<void> => {
-    const proposal = ctx.message.payload as SpliceProposal;
+  /**
+   * Arm the reservation TTL. The timer is unref'd so a pending splice never
+   * keeps the host process alive: a restart simply re-reads the reservation's
+   * expiry from the lease journal.
+   */
+  const armBurnTimer = (spliceId: string): void => {
+    const timer = setTimeout(() => burnPending(spliceId, 'splice-finalize-timeout'), ttlMs);
+    if (typeof timer === 'object' && timer !== null && typeof timer.unref === 'function') {
+      timer.unref();
+    }
+    burnTimers.set(spliceId, timer);
+  };
+
+  const handleProposalOnce = async (
+    ctx: CoordinationContext,
+    proposal: SpliceProposal,
+  ): Promise<void> => {
     const channel = channels.get(proposal.channelId);
     if (!channel) throw new Error(`splice proposal for unknown channel ${proposal.channelId}`);
+
+    const digestHex = bytesToHex(computeSpliceTxDigest(proposal.spliceTxDraft));
+
+    // OMN-201: an identical retry resends the recorded acceptance and reserves
+    // nothing; a different digest for the same spliceId is rejected outright.
+    const recorded = await recordedAcceptance(ctx.store, proposal.spliceId);
+    if (recorded) {
+      if (recorded.digestHex !== digestHex) {
+        throw new SpliceProposalReplayError(proposal.spliceId);
+      }
+      await ctx.send('SPLICE_ACCEPT', recorded.acceptance);
+      return;
+    }
 
     // OMN-131: authenticate and validate the proposal before quiescing. A
     // hostile proposal must not be able to freeze the channel on its own.
@@ -146,6 +295,9 @@ export function createSpliceCoordination(deps: SpliceCoordinationDeps): SpliceCo
       if (!approved) throw new Error('splice acceptance rejected: approval required');
     }
 
+    // OMN-203: prove we can publish before spending a WOTS leaf.
+    assertPublishable(await resolveFinalizeOptions({ channel, proposal }));
+
     // OMN-157: a local entitlement reduction needs the approval above to be
     // presented to acceptSplice as the explicit authorization.
     const localBefore = channel.balances[localPartyId] ?? 0n;
@@ -167,13 +319,37 @@ export function createSpliceCoordination(deps: SpliceCoordinationDeps): SpliceCo
       throw error;
     }
 
+    // Record the acceptance under (spliceId, digest) before replying. A
+    // concurrent delivery that lost the race burns its own reservation.
+    const claimed = await ctx.store.recordAcceptance(proposal.spliceId, acceptanceTag(digestHex), {
+      type: 'SPLICE_ACCEPT',
+      channelId: proposal.channelId,
+      correlationId: proposal.spliceId,
+      nonce: ctx.message.nonce,
+      payload: acceptance,
+    });
+    if (!claimed) {
+      await leaseProvider.wotsLease.burnReservation(
+        acceptance.acceptorReservationId,
+        'splice-proposal-superseded',
+      );
+      const winner = await recordedAcceptance(ctx.store, proposal.spliceId);
+      if (winner) await ctx.send('SPLICE_ACCEPT', winner.acceptance);
+      return;
+    }
+
     pendingAcceptances.set(proposal.spliceId, acceptance);
-    burnTimers.set(
-      proposal.spliceId,
-      setTimeout(() => burnPending(proposal.spliceId, 'splice-finalize-timeout'), ttlMs),
-    );
+    armBurnTimer(proposal.spliceId);
 
     await ctx.send('SPLICE_ACCEPT', acceptance);
+  };
+
+  const handleProposal = async (ctx: CoordinationContext): Promise<void> => {
+    const proposal = ctx.message.payload as SpliceProposal;
+    if (!proposal || typeof proposal.spliceId !== 'string') {
+      throw new Error('splice proposal is missing a spliceId');
+    }
+    await withSpliceLock(proposal.spliceId, () => handleProposalOnce(ctx, proposal));
   };
 
   const handleAccept = async (ctx: CoordinationContext): Promise<void> => {
@@ -185,12 +361,23 @@ export function createSpliceCoordination(deps: SpliceCoordinationDeps): SpliceCo
     const channel = channels.get(proposal.channelId);
     if (!channel) throw new Error(`splice acceptance for unknown channel ${proposal.channelId}`);
 
+    // OMN-203: per-splice proofs and broadcaster, resolved before finalizing.
+    const options = await resolveFinalizeOptions({ channel, proposal, acceptance });
+    assertPublishable(options);
+
     // finalizeSplice verifies both signatures + draft binding, then commits the
     // proposer's OWN reservation.
     const spliced = await finalizeSplice(channel, proposal, acceptance, {
-      ...finalizeOptions,
+      ...options,
       proposerLeaseProvider: leaseProvider.wotsLease,
     });
+    if (!spliced.splicePublished && requireBroadcast) {
+      // OMN-203: never advance the channel or announce a splice whose
+      // transaction is not on the network.
+      throw new Error(
+        'splice finalize produced an unpublished transaction; refusing to advance the channel',
+      );
+    }
     channels.set(spliced.channelId, spliced);
     await ctx.store.setProposalState(ctx.correlationId, 'committed');
     onFinalized?.(spliced, ctx.peer);
@@ -222,6 +409,17 @@ export function createSpliceCoordination(deps: SpliceCoordinationDeps): SpliceCo
     channel: OmniaChannel | QuiescedChannel,
     params: SpliceProposeParams,
   ): Promise<SpliceProposal> => {
+    // OMN-203: a coordinator that cannot publish must not quiesce its own
+    // channel. A per-splice factory is validated at finalize time instead.
+    if (requireBroadcast && typeof deps.finalizeOptions !== 'function') {
+      const broadcast = deps.finalizeOptions?.broadcast ?? leaseProvider.broadcast;
+      if (typeof broadcast !== 'function') {
+        throw new Error(
+          'splice coordination requires a broadcast function ' +
+          '(deps.finalizeOptions.broadcast or deps.leaseProvider.broadcast)',
+        );
+      }
+    }
     const local = await ensureQuiesced(channel, leaseProvider);
     channels.set(local.channelId, local);
     const proposal =

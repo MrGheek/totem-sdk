@@ -977,6 +977,8 @@ describe('finalizeSplice', () => {
     const { q, proposal, acceptance, MINE_OPTS } = await fullSpliceIn();
     const spliced = await finalizeSplice(q, proposal, acceptance, {
       ...MINE_OPTS,
+      // OMN-203: only a published transaction retires the predecessor.
+      broadcast: async () => ({ txpowid: '0x' + '99'.repeat(32) }),
       chainProvider: activeObserver(q.fundingAddress, proposal.params.newTotalValue),
     });
     expect((q as unknown as OmniaChannel).status).toBe('spliced');
@@ -1104,6 +1106,9 @@ describe('Full splice lifecycle', () => {
       ...TEST_MINE_OPTS,
       proposerLeaseProvider: aliceLp.wotsLease,
       acceptorLeaseProvider: bobLp.wotsLease,
+      broadcast: async () => ({ txpowid: '0x' + '99'.repeat(32) }),
+      coinProofs: [new Uint8Array([1, 2, 3])],
+      scriptProofs: [new Uint8Array([4, 5, 6])],
     });
 
     expect(spliced.totalValue).toBe(1500n);
@@ -1129,6 +1134,9 @@ describe('Full splice lifecycle', () => {
       ...TEST_MINE_OPTS,
       proposerLeaseProvider: aliceLp.wotsLease,
       acceptorLeaseProvider: bobLp.wotsLease,
+      broadcast: async () => ({ txpowid: '0x' + '98'.repeat(32) }),
+      coinProofs: [new Uint8Array([1, 2, 3])],
+      scriptProofs: [new Uint8Array([4, 5, 6])],
       chainProvider: activeObserver(q.fundingAddress, proposal.params.newTotalValue),
     });
 

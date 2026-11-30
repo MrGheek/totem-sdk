@@ -109,31 +109,16 @@ function validateProposalParams(
     );
   }
 
-  if (params.type === 'splice_out' && withdrawAmount > channel.totalValue) {
-    throw new Error(
-      `Proposal integrity check failed: withdrawAmount (${params.withdrawAmount}) exceeds channel totalValue (${channel.totalValue})`,
-    );
-  }
-
-  const channelOutput = params.newTotalValue;
-  const withdrawSum = withdrawAmount;
+  // OMN-200: compare the explicit input and output totals. Every component was
+  // verified non-negative above, so a negative amount can never be used to
+  // satisfy this identity while producing an output the coin cannot fund.
   const extraSum = (params.extraOutputs ?? []).reduce((a, o) => a + o.amount, 0n);
-
-  if (params.type === 'splice_in') {
-    const expectedExistingInput = channelOutput + withdrawSum + extraSum - (params.additionalAmount ?? 0n);
-    if (expectedExistingInput !== channel.totalValue) {
-      throw new Error(
-        `Proposal integrity check failed: splice-in amounts inconsistent ` +
-        `(expected existing channel input ${channel.totalValue}, derived ${expectedExistingInput})`,
-      );
-    }
-  } else {
-    if (channelOutput + withdrawSum + extraSum !== channel.totalValue) {
-      throw new Error(
-        `Proposal integrity check failed: splice-out amounts do not sum to channel total ` +
-        `(${channelOutput} + ${withdrawSum} + ${extraSum} !== ${channel.totalValue})`,
-      );
-    }
+  const inputTotal = channel.totalValue + (params.type === 'splice_in' ? additionalAmount : 0n);
+  const outputTotal = params.newTotalValue + withdrawAmount + extraSum;
+  if (outputTotal !== inputTotal) {
+    throw new Error(
+      `Proposal integrity check failed: splice inputs (${inputTotal}) do not match outputs (${outputTotal})`,
+    );
   }
 }
 

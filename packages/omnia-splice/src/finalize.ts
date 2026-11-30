@@ -9,7 +9,7 @@ import type {
   SplicedChannel,
   QuiescedChannel,
 } from './types.js';
-import { buildSpliceTx, computeSpliceTxDigest, spliceDraftToMinimaBytes } from './splice-tx.js';
+import { buildSpliceTx, computeSpliceTxDigest, spliceAmountToRaw, spliceDraftToMinimaBytes } from './splice-tx.js';
 import {
   observeSpliceSuccessor,
   type PendingSpliceRecord,
@@ -307,43 +307,58 @@ export async function finalizeSplice(
     ...(options?.scriptProofs ? { scriptProofs: options.scriptProofs } : {}),
   });
 
+  // OMN-202: the successor is observed in raw atoms, like every on-chain coin.
+  const rawNewTotal = spliceAmountToRaw(
+    { tokenScale: (channel as unknown as OmniaChannel).tokenScale ?? 0 },
+    proposal.params.newTotalValue,
+  );
+
   let spliceFundingTxId: string;
+  let txHex: string;
+  let published = false;
+  let journal: PendingSpliceRecord | undefined;
 
   try {
     const difficulty = options?.mineDifficulty ?? TX_POW_MIN_DIFFICULTY;
     const txBody = serializeTxBody(txBytes, witnessBytes);
     const mined = await mineTxPoW(txBody, difficulty);
     const fullTxPoW = concatBytes(concatBytes(mined.minedHeaderBytes, new Uint8Array([0x01])), txBody);
-    const txHex = Buffer.from(fullTxPoW).toString('hex');
+    txHex = Buffer.from(fullTxPoW).toString('hex');
 
     spliceFundingTxId = Buffer.from(mined.txpowId).toString('hex');
 
+    // OMN-203: journal every mined splice, not only the broadcast branch. The
+    // exact TxPoW hex is the only way to publish or reconcile this transaction
+    // after a restart, so it must be recorded before the first publish attempt.
+    journal = {
+      spliceId: proposal.spliceId,
+      channelId: channel.channelId,
+      txHex,
+      txpowId: spliceFundingTxId,
+      broadcastAt: Date.now(),
+      published: false,
+      // OMN-075: name the successor this splice must produce. Recovery prefers
+      // this over the caller's global observation parameters, so two
+      // interrupted splices can never be reconciled against each other.
+      expected: {
+        address: (channel as unknown as OmniaChannel).fundingAddress,
+        tokenId: (channel as unknown as OmniaChannel).tokenId,
+        amount: rawNewTotal.toString(),
+      },
+    };
+    await options?.pendingSpliceStore?.save(journal);
+
     if (options?.broadcast) {
-      const record: PendingSpliceRecord = {
-        spliceId: proposal.spliceId,
-        channelId: channel.channelId,
-        txHex,
-        txpowId: spliceFundingTxId,
-        broadcastAt: Date.now(),
-        // OMN-075: name the successor this splice must produce. Recovery prefers
-        // this over the caller's global observation parameters, so two
-        // interrupted splices can never be reconciled against each other.
-        expected: {
-          address: (channel as unknown as OmniaChannel).fundingAddress,
-          tokenId: (channel as unknown as OmniaChannel).tokenId,
-          amount: proposal.params.newTotalValue.toString(),
-        },
-      };
-      await options.pendingSpliceStore?.save(record);
       const result = await options.broadcast(txHex);
-      if (result.txpowid) {
-        spliceFundingTxId = result.txpowid;
-        await options.pendingSpliceStore?.save({ ...record, txpowId: result.txpowid });
-      } else if (result.success === false) {
+      if (result.txpowid) spliceFundingTxId = result.txpowid;
+      if (result.success === false && !result.txpowid) {
         throw new Error(
           'Splice TX broadcast rejected by the network — channel state not advanced',
         );
       }
+      published = true;
+      journal = { ...journal, txpowId: spliceFundingTxId, published };
+      await options.pendingSpliceStore?.save(journal);
     }
 
     // Commit leases on confirmed splice TX
@@ -376,24 +391,46 @@ export async function finalizeSplice(
   // with no observer we cannot know, so it stays funding_pending (CAN-011).
   let spliceFundingCoinId = `${spliceFundingTxId}-0`;
   let successorStatus: 'active' | 'funding_pending' = 'funding_pending';
+  let observationError: string | undefined;
   if (options?.chainProvider) {
-    const observed = await observeSpliceSuccessor(options.chainProvider, {
-      address: (channel as unknown as OmniaChannel).fundingAddress,
-      tokenId: (channel as unknown as OmniaChannel).tokenId,
-      amount: params.newTotalValue,
-      confirmations: options.confirmations ?? 1,
-      timeoutMs: options.successorTimeoutMs ?? 30_000,
-      pollIntervalMs: options.successorPollMs ?? 1_000,
-      // OMN-074: the successor must be an output of this splice and the splice
-      // must consume the predecessor funding coin.
-      spliceTxId: spliceFundingTxId,
-      predecessorCoinId: (channel as unknown as OmniaChannel).fundingCoinId,
-      requireLineage: options.requireSuccessorLineage ?? true,
-    });
-    if (observed) {
-      spliceFundingCoinId = observed.coinId;
-      successorStatus = observed.confirmed ? 'active' : 'funding_pending';
-    } else {
+    const predecessorCoinId =
+      (channel as unknown as OmniaChannel).latestCoinId
+      ?? (channel as unknown as OmniaChannel).fundingCoinId;
+    try {
+      const observed = await observeSpliceSuccessor(options.chainProvider, {
+        address: (channel as unknown as OmniaChannel).fundingAddress,
+        tokenId: (channel as unknown as OmniaChannel).tokenId,
+        amount: rawNewTotal,
+        confirmations: options.confirmations ?? 1,
+        timeoutMs: options.successorTimeoutMs ?? 30_000,
+        pollIntervalMs: options.successorPollMs ?? 1_000,
+        // OMN-074: the successor must be an output of this splice and the splice
+        // must consume the predecessor coin.
+        spliceTxId: spliceFundingTxId,
+        // OMN-216: an updated channel spends `latestCoinId`, not the funding
+        // coin, so lineage must be anchored to the coin the splice actually
+        // consumed.
+        ...(predecessorCoinId ? { predecessorCoinId } : {}),
+        requireLineage: options.requireSuccessorLineage ?? true,
+      });
+      if (observed) {
+        spliceFundingCoinId = observed.coinId;
+        successorStatus = observed.confirmed ? 'active' : 'funding_pending';
+      } else {
+        successorStatus = 'funding_pending';
+      }
+    } catch (err) {
+      // OMN-216: once the transaction is published the splice cannot be
+      // un-published, so a lineage/observation failure must leave a recoverable
+      // journal entry and a `funding_pending` channel rather than discard the
+      // successor and orphan the on-chain coin. A mine-only finalize (nothing
+      // broadcast) still fails closed.
+      if (!published) throw err;
+      observationError = err instanceof Error ? err.message : String(err);
+      if (journal) {
+        journal = { ...journal, txpowId: spliceFundingTxId, published, lastError: observationError };
+        await options.pendingSpliceStore?.save(journal);
+      }
       successorStatus = 'funding_pending';
     }
   }
@@ -407,6 +444,11 @@ export async function finalizeSplice(
     spliceFundingCoinId,
     fundingTxId: spliceFundingTxId,
     fundingCoinId: spliceFundingCoinId,
+    // OMN-203: the mined TxPoW is always part of the result, so a caller that
+    // only mined (or whose broadcast failed later) can still publish it.
+    spliceTxHex: txHex,
+    splicePublished: published,
+    ...(observationError ? { spliceObservationError: observationError } : {}),
     totalValue: params.newTotalValue,
     balances: params.newBalances,
     currentSequence: proposal.spliceTxDraft.nextSequence,
@@ -434,11 +476,16 @@ export async function finalizeSplice(
     await options.persistSuccessor(splicedChannel);
   }
 
-  // Mark the old (quiesced) channel as spliced — it is now invalidated.
-  // Any further operations on `channel` should be rejected by status checks.
-  (channel as unknown as OmniaChannel).status = 'spliced';
+  // OMN-203: never retire a predecessor for a transaction that is not on the
+  // network. A mine-only finalize is the supported test/dry-run path (the hex
+  // is returned above) and leaves the quiesced channel intact.
+  if (published) {
+    // Mark the old (quiesced) channel as spliced — it is now invalidated.
+    // Any further operations on `channel` should be rejected by status checks.
+    (channel as unknown as OmniaChannel).status = 'spliced';
+  }
 
-  if (successorStatus === 'active') {
+  if (published && successorStatus === 'active') {
     await options?.pendingSpliceStore?.clear(proposal.spliceId);
   }
 

@@ -3,11 +3,12 @@
  * address, and the canonical witness.
  */
 
-import { amountToAtoms, deserializeTransaction } from '@totemsdk/core';
+import { amountToAtoms, atomsToAmount, deserializeTransaction } from '@totemsdk/core';
 import { buildSpliceTx, computeSpliceTxDigest, spliceDraftToMinimaBytes } from '../splice-tx.js';
 import { finalizeSplice } from '../finalize.js';
 import { acceptSplice, proposeSpliceIn } from '../splice.js';
 import { quiesceChannel } from '../quiesce.js';
+import { SpliceValueConservationError } from '../errors.js';
 import type { OmniaChannel } from '@totemsdk/omnia';
 import type { SpliceLeaseProvider } from '../types.js';
 
@@ -161,5 +162,141 @@ describe('OMN-053 splice witness is canonical and proof-backed', () => {
     expect(spliced.spliceFundingTxId).toBe('0x' + '77'.repeat(32));
     // The digest both parties signed covers the corrected encoding.
     expect(computeSpliceTxDigest(proposal.spliceTxDraft)).toHaveLength(32);
+  });
+});
+
+const COLOURED_TOKEN = '0x' + 'aa'.repeat(32);
+
+/** A coloured channel: 100 raw units at tokenScale 2 = 10_000 scaled units. */
+function colouredChannel(): OmniaChannel {
+  return channel({
+    tokenId: COLOURED_TOKEN,
+    tokenScale: 2,
+    totalValue: 10_000n,
+    balances: { alice: 6_000n, bob: 4_000n },
+  });
+}
+
+function totals(draft: ReturnType<typeof buildSpliceTx>): { inputs: bigint; outputs: bigint } {
+  return {
+    inputs: draft.inputs.reduce((sum, input) => sum + input.amount, 0n),
+    outputs: draft.outputs.reduce((sum, output) => sum + output.amount, 0n),
+  };
+}
+
+describe('OMN-200 splice drafts can never pay out more than they spend', () => {
+  it('rejects a negative withdrawAmount', () => {
+    expect(() => buildSpliceTx(channel(), {
+      type: 'splice_out',
+      withdrawAmount: -amountToAtoms('0.2'),
+      withdrawAddress: ADDRESS,
+      newTotalValue: amountToAtoms('1.2'),
+      newBalances: { alice: amountToAtoms('0.72'), bob: amountToAtoms('0.48') },
+    })).toThrow(/non-negative/);
+  });
+
+  it('rejects an inflated newTotalValue even though the balances conserve it', () => {
+    // Before the fix the signed identity (`sum(balances) === newTotalValue`)
+    // held and the builder emitted a 1.2 output funded by a 1 input.
+    expect(() => buildSpliceTx(channel(), {
+      type: 'splice_out',
+      withdrawAmount: 0n,
+      newTotalValue: amountToAtoms('1.2'),
+      newBalances: { alice: amountToAtoms('0.72'), bob: amountToAtoms('0.48') },
+    })).toThrow(SpliceValueConservationError);
+  });
+
+  it('rejects an inflated splice-in total too', () => {
+    expect(() => buildSpliceTx(channel(), {
+      type: 'splice_in',
+      additionalCoinId: COIN,
+      additionalCoinAddress: ADDRESS,
+      additionalAmount: amountToAtoms('0.1'),
+      newTotalValue: amountToAtoms('1.3'),
+      newBalances: { alice: amountToAtoms('0.78'), bob: amountToAtoms('0.52') },
+    })).toThrow(SpliceValueConservationError);
+  });
+
+  it('keeps honest drafts unchanged and allows an explicit fee', () => {
+    const honest = buildSpliceTx(channel(), {
+      type: 'splice_out',
+      withdrawAmount: amountToAtoms('0.25'),
+      withdrawAddress: ADDRESS,
+      newTotalValue: amountToAtoms('0.75'),
+      newBalances: { alice: amountToAtoms('0.5'), bob: amountToAtoms('0.25') },
+    });
+    expect(totals(honest)).toEqual({ inputs: amountToAtoms('1'), outputs: amountToAtoms('1') });
+
+    const withFee = buildSpliceTx(channel(), {
+      type: 'splice_out',
+      withdrawAmount: 0n,
+      newTotalValue: amountToAtoms('0.99'),
+      newBalances: { alice: amountToAtoms('0.6'), bob: amountToAtoms('0.39') },
+    });
+    const feeTotals = totals(withFee);
+    expect(feeTotals.inputs).toBe(amountToAtoms('1'));
+    expect(feeTotals.outputs).toBe(amountToAtoms('0.99'));
+  });
+});
+
+describe('OMN-202 coloured-channel drafts declare raw coin amounts', () => {
+  it('converts channel and additional amounts with tokenScale', () => {
+    const draft = buildSpliceTx(colouredChannel(), {
+      type: 'splice_in',
+      additionalCoinId: COIN,
+      additionalCoinAddress: ADDRESS,
+      additionalAmount: 5_000n,
+      newTotalValue: 15_000n,
+      newBalances: { alice: 9_000n, bob: 6_000n },
+    });
+
+    // The draft and the serialized transaction carry the raw coin amount.
+    expect(draft.inputs[0]!.amount).toBe(100n);
+    expect(draft.inputs[1]!.amount).toBe(50n);
+    expect(draft.outputs[0]!.amount).toBe(150n);
+
+    const decoded = deserializeTransaction(spliceDraftToMinimaBytes(draft));
+    expect(decoded.inputs[0]!.amount).toBe(atomsToAmount(100n));
+    expect(decoded.inputs[1]!.amount).toBe(atomsToAmount(50n));
+    expect(decoded.outputs[0]!.amount).toBe(atomsToAmount(150n));
+  });
+
+  it('balances a coloured splice-out round trip', () => {
+    const draft = buildSpliceTx(colouredChannel(), {
+      type: 'splice_out',
+      withdrawAmount: 2_000n,
+      withdrawAddress: ADDRESS,
+      newTotalValue: 8_000n,
+      newBalances: { alice: 4_800n, bob: 3_200n },
+    });
+
+    expect(totals(draft)).toEqual({ inputs: 100n, outputs: 100n });
+
+    const decoded = deserializeTransaction(spliceDraftToMinimaBytes(draft));
+    expect(decoded.inputs[0]!.amount).toBe(atomsToAmount(100n));
+    expect(decoded.outputs[0]!.amount).toBe(atomsToAmount(80n));
+    expect(decoded.outputs[1]!.amount).toBe(atomsToAmount(20n));
+  });
+
+  it('rejects a scaled amount that is not a whole raw unit', () => {
+    expect(() => buildSpliceTx(colouredChannel(), {
+      type: 'splice_out',
+      withdrawAmount: 2_050n,
+      withdrawAddress: ADDRESS,
+      newTotalValue: 7_950n,
+      newBalances: { alice: 4_770n, bob: 3_180n },
+    })).toThrow(/not divisible/);
+  });
+
+  it('leaves native channels unchanged', () => {
+    const draft = buildSpliceTx(channel(), {
+      type: 'splice_out',
+      withdrawAmount: amountToAtoms('0.25'),
+      withdrawAddress: ADDRESS,
+      newTotalValue: amountToAtoms('0.75'),
+      newBalances: { alice: amountToAtoms('0.5'), bob: amountToAtoms('0.25') },
+    });
+    expect(draft.inputs[0]!.amount).toBe(amountToAtoms('1'));
+    expect(draft.outputs[0]!.amount).toBe(amountToAtoms('0.75'));
   });
 });

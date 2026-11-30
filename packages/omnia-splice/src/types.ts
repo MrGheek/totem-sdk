@@ -40,6 +40,13 @@ export interface SpliceTxOutput {
   stateVarDomain?: string;
 }
 
+/**
+ * The unspent draft both parties sign.
+ *
+ * `inputs[].amount` and `outputs[].amount` are **raw atoms** (the on-chain
+ * amount), while `params` keeps the channel-scale values it was built from
+ * (OMN-202).
+ */
 export interface SpliceTxDraft {
   inputs: SpliceTxInput[];
   outputs: SpliceTxOutput[];
@@ -124,6 +131,20 @@ export type SplicedChannel = OmniaChannel & {
   spliceType: SpliceType;
   spliceFundingTxId: string;
   spliceFundingCoinId: string;
+  /**
+   * OMN-203: the exact TxPoW hex this splice mined (and broadcast, when a
+   * broadcaster is configured). Always set so an operator can publish or
+   * reconcile the transaction even when the coordination flow could not.
+   */
+  spliceTxHex?: string;
+  /** OMN-203: true when the transaction was handed to the network. */
+  splicePublished?: boolean;
+  /**
+   * OMN-216: set when the transaction was published but the successor coin
+   * could not be observed/verified. The channel is `funding_pending` until
+   * recovery binds it; the journal entry carries the same detail.
+   */
+  spliceObservationError?: string;
 };
 
 export interface SpliceLeaseProvider {

@@ -4,15 +4,35 @@ import {
   type StateVariable as CoreStateVariable,
 } from '@totemsdk/core';
 import type { OmniaChannel } from '@totemsdk/omnia';
-import { COINID_ELTOO, computeStateCommitmentV2 } from '@totemsdk/omnia';
+import { COINID_ELTOO, computeStateCommitmentV2, toRawMinima } from '@totemsdk/omnia';
 import { bytesToHex } from '@totemsdk/core';
 import type { SpliceParams, SpliceTxDraft, SpliceTxInput, SpliceTxOutput } from './types.js';
-import { SpliceBalanceConservationError, SpliceInsufficientFundsError } from './errors.js';
+import {
+  SpliceBalanceConservationError,
+  SpliceInsufficientFundsError,
+  SpliceValueConservationError,
+} from './errors.js';
 
 const STATE_SETTLEMENT_PORT = 100;
 const STATE_SEQUENCE_PORT = 101;
 const STATE_DOMAIN_PORT = 103;
 const STATE_COMMITMENT_V2_PORT = 102;
+
+/**
+ * Convert a channel (scaled token) amount into the raw atoms a splice draft
+ * carries on chain (OMN-202).
+ *
+ * `tokenAmount = rawAtoms × 10^tokenScale`, so the on-chain amount is
+ * `amount / 10^tokenScale`. Native Minima channels (`tokenScale = 0`) are
+ * unchanged. Throws when the amount is not a whole number of raw units —
+ * truncating would declare an amount the real coin cannot satisfy.
+ */
+export function spliceAmountToRaw(
+  channel: Pick<OmniaChannel, 'tokenScale'>,
+  scaledAmount: bigint,
+): bigint {
+  return toRawMinima(scaledAmount, channel.tokenScale ?? 0);
+}
 
 /**
  * Build a validated SpliceTxDraft from channel + splice params.
@@ -34,6 +54,7 @@ const STATE_COMMITMENT_V2_PORT = 102;
  * @param params  - Splice parameters (type, amounts, addresses).
  * @returns Validated SpliceTxDraft.
  * @throws {SpliceBalanceConservationError} If output amounts do not sum to newTotalValue.
+ * @throws {SpliceValueConservationError}   If the draft would pay out more than it spends (OMN-200).
  * @throws {SpliceInsufficientFundsError}   If splice-out exceeds channel holdings.
  */
 export function buildSpliceTx(
@@ -41,6 +62,11 @@ export function buildSpliceTx(
   params: SpliceParams,
 ): SpliceTxDraft {
   const tokenId = channel.tokenId ?? '0x00';
+  // OMN-202: `channel` and `params` amounts are in *scaled* token units
+  // (`tokenAmount = rawAtoms × 10^tokenScale`). The draft — like every other
+  // Omnia draft — carries raw atoms, so convert once here. Native channels
+  // (tokenScale 0) are unchanged.
+  const toRaw = (amount: bigint): bigint => spliceAmountToRaw(channel, amount);
 
   // OMN-156/OMN-160: every amount is non-negative and a positive withdrawal
   // must name an address, otherwise the output would be silently dropped.
@@ -84,7 +110,7 @@ export function buildSpliceTx(
     {
       coinId: COINID_ELTOO,
       address: channel.fundingAddress,
-      amount: channel.totalValue,
+      amount: toRaw(channel.totalValue),
       tokenId,
     },
   ];
@@ -98,7 +124,7 @@ export function buildSpliceTx(
     inputs.push({
       coinId: params.additionalCoinId,
       address: params.additionalCoinAddress,
-      amount: params.additionalAmount,
+      amount: toRaw(params.additionalAmount),
       tokenId,
     });
   }
@@ -123,7 +149,7 @@ export function buildSpliceTx(
   const outputs: SpliceTxOutput[] = [
     {
       address: channel.fundingAddress,
-      amount: balanceSum,
+      amount: toRaw(balanceSum),
       tokenId,
       storeState: true,
       stateVarSettlement: false,
@@ -139,7 +165,7 @@ export function buildSpliceTx(
   if (params.type === 'splice_out' && params.withdrawAmount && params.withdrawAmount > 0n && params.withdrawAddress) {
     outputs.push({
       address: params.withdrawAddress,
-      amount: params.withdrawAmount,
+      amount: toRaw(params.withdrawAmount),
       tokenId,
       storeState: false,
       stateVarSettlement: false,
@@ -150,12 +176,22 @@ export function buildSpliceTx(
   for (const extra of params.extraOutputs ?? []) {
     outputs.push({
       address: extra.address,
-      amount: extra.amount,
+      amount: toRaw(extra.amount),
       tokenId: extra.tokenId ?? tokenId,
       storeState: false,
       stateVarSettlement: false,
       stateVarSequence: 0,
     });
+  }
+
+  // OMN-200: prove value conservation on the actual draft instead of relying on
+  // the signed `newTotalValue` identity. A draft may keep a fee (inputs above
+  // outputs) but must never pay out more than it spends — that spend can never
+  // confirm, yet both parties would have signed it.
+  const inputTotal = inputs.reduce((sum, input) => sum + input.amount, 0n);
+  const outputTotal = outputs.reduce((sum, output) => sum + output.amount, 0n);
+  if (outputTotal > inputTotal) {
+    throw new SpliceValueConservationError(inputTotal, outputTotal);
   }
 
   return {

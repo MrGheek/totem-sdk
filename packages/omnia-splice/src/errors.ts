@@ -61,3 +61,34 @@ export class SpliceInsufficientFundsError extends SpliceError {
     this.name = 'SpliceInsufficientFundsError';
   }
 }
+
+/**
+ * OMN-200: the built draft pays out more than it spends. Balances may be
+ * conserved on paper while the transaction is unconfirmable, so the builder
+ * compares the actual input and output totals and fails before anyone signs.
+ */
+export class SpliceValueConservationError extends SpliceError {
+  constructor(inputTotal: bigint, outputTotal: bigint) {
+    super(
+      'VALUE_CONSERVATION',
+      `Splice draft outputs (${outputTotal}) exceed its inputs (${inputTotal}); ` +
+      'the transaction cannot confirm.',
+    );
+    this.name = 'SpliceValueConservationError';
+  }
+}
+
+/**
+ * OMN-201: a splice proposal was replayed with a different transaction digest
+ * for the same `spliceId`. The first acceptance is already bound to the earlier
+ * digest, so a second, different one can never be honoured.
+ */
+export class SpliceProposalReplayError extends SpliceError {
+  constructor(spliceId: string) {
+    super(
+      'PROPOSAL_REPLAY',
+      `Splice proposal ${spliceId} was already accepted for a different digest.`,
+    );
+    this.name = 'SpliceProposalReplayError';
+  }
+}

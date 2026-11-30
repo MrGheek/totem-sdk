@@ -11,11 +11,26 @@ import {
   createOmniaCoordination,
   DefaultEltooPaymentProgram,
 } from '@totemsdk/omnia';
-import type { OmniaChannel, ChannelSigner, OmniaPeer, OmniaMessage } from '@totemsdk/omnia';
+import type {
+  OmniaChannel,
+  ChannelSigner,
+  OmniaPeer,
+  OmniaMessage,
+  CoordinationContext,
+  CoordinationStore,
+} from '@totemsdk/omnia';
 import type { WotsLeaseProvider } from '@totemsdk/wots-lease';
 import { createSpliceCoordination } from '../coordination.js';
+import type { SpliceCoordinationDeps } from '../coordination.js';
 import { quiesceChannel, proposeSpliceIn } from '../index.js';
-import type { SpliceLeaseProvider, SplicedChannel } from '../index.js';
+import { SpliceProposalReplayError } from '../errors.js';
+import type {
+  SpliceLeaseProvider,
+  SpliceProposal,
+  SpliceAcceptance,
+  QuiescedChannel,
+  SplicedChannel,
+} from '../index.js';
 
 const PKD_ALICE = '0x' + 'aa'.repeat(32);
 const PKD_BOB = '0x' + 'bb'.repeat(32);
@@ -126,6 +141,63 @@ const tick = () => new Promise((r) => setTimeout(r, 10));
 
 const SPLICE_COIN_ADDRESS = 'Mx' + 'dd'.repeat(20);
 
+/** OMN-203: the coordinator must be able to publish and carry spending proofs. */
+const proofs = () => ({
+  coinProofs: [new Uint8Array([1, 2, 3])],
+  scriptProofs: [new Uint8Array([4, 5, 6])],
+});
+const broadcast = async () => ({ txpowid: '0x' + '77'.repeat(32) });
+
+function successorObserver(ch: OmniaChannel) {
+  return {
+    getCoins: async () => [{
+      coinid: '0x' + '77'.repeat(32),
+      amount: 1500,
+      address: ch.fundingAddress,
+      tokenid: '0x00',
+      spent: false,
+      created: '1',
+    }],
+    getTip: async () => ({ block: 100 }),
+    getTransaction: async (txpowid: string) => ({
+      txpowid,
+      inputs: [{ coinId: ch.fundingCoinId }],
+      outputs: [{
+        coinId: '0x' + '77'.repeat(32),
+        address: ch.fundingAddress,
+        amount: '1500',
+        tokenId: '0x00',
+      }],
+    }),
+  };
+}
+
+/** A direct coordination context so a handler can be driven deterministically. */
+function directContext(
+  proposal: SpliceProposal,
+  store: CoordinationStore,
+  sent: Array<{ type: string; payload: unknown }>,
+): CoordinationContext {
+  return {
+    peer: { pubkey: 'A' } as OmniaPeer,
+    from: 'A',
+    message: {
+      type: 'SPLICE_PROPOSAL',
+      channelId: proposal.channelId,
+      correlationId: proposal.spliceId,
+      nonce: 1,
+      payload: proposal,
+    },
+    correlationId: proposal.spliceId,
+    store,
+    policy: { autoAccept: true, ttlMs: 60_000 },
+    send: async (type: string, payload: unknown) => {
+      sent.push({ type, payload });
+    },
+    sendTo: async () => {},
+  } as unknown as CoordinationContext;
+}
+
 describe('splice coordination round-trip (RFC-035 B1)', () => {
   beforeEach(() => {
     _resetChannelWatermarks();
@@ -148,28 +220,10 @@ describe('splice coordination round-trip (RFC-035 B1)', () => {
       finalizeOptions: {
         mineDifficulty: MAX_HASH,
         verifySignature: mockVerify,
-        chainProvider: {
-          getCoins: async () => [{
-            coinid: '0x' + '77'.repeat(32),
-            amount: 1500,
-            address: ch.fundingAddress,
-            tokenid: '0x00',
-            spent: false,
-            created: '1',
-          }],
-          getTip: async () => ({ block: 100 }),
-          getTransaction: async (txpowid: string) => ({
-            txpowid,
-            inputs: [{ coinId: ch.fundingCoinId }],
-            outputs: [{
-              coinId: '0x' + '77'.repeat(32),
-              address: ch.fundingAddress,
-              amount: '1500',
-              tokenId: '0x00',
-            }],
-          }),
-        },
+        broadcast,
+        chainProvider: successorObserver(ch),
       },
+      proofProvider: proofs,
       onFinalized: (s) => {
         finalized = s;
       },
@@ -178,6 +232,12 @@ describe('splice coordination round-trip (RFC-035 B1)', () => {
       channels: bobChannels as never,
       leaseProvider: bob.lp,
       verifySignature: mockVerify,
+      finalizeOptions: {
+        mineDifficulty: MAX_HASH,
+        verifySignature: mockVerify,
+        broadcast,
+      },
+      proofProvider: proofs,
     });
 
     const aliceCoord = createOmniaCoordination({ policy: { autoAccept: true }, handlers: aliceSplice.handlers });
@@ -196,6 +256,9 @@ describe('splice coordination round-trip (RFC-035 B1)', () => {
 
     expect(finalized!.status).toBe('active');
     expect(finalized!.totalValue).toBe(1500n);
+    // OMN-203: the coordination flow publishes the exact transaction.
+    expect(finalized!.splicePublished).toBe(true);
+    expect(finalized!.spliceTxHex).toMatch(/^[0-9a-f]+$/);
     // proposer commit (via finalizeSplice) + acceptor commit (via SPLICE_FINALIZED)
     expect(alice.wotsLease.commitKeyUse).toHaveBeenCalled();
     expect(bob.wotsLease.commitKeyUse).toHaveBeenCalled();
@@ -216,28 +279,10 @@ describe('splice coordination round-trip (RFC-035 B1)', () => {
       finalizeOptions: {
         mineDifficulty: MAX_HASH,
         verifySignature: mockVerify,
-        chainProvider: {
-          getCoins: async () => [{
-            coinid: '0x' + '77'.repeat(32),
-            amount: 1500,
-            address: ch.fundingAddress,
-            tokenid: '0x00',
-            spent: false,
-            created: '1',
-          }],
-          getTip: async () => ({ block: 100 }),
-          getTransaction: async (txpowid: string) => ({
-            txpowid,
-            inputs: [{ coinId: ch.fundingCoinId }],
-            outputs: [{
-              coinId: '0x' + '77'.repeat(32),
-              address: ch.fundingAddress,
-              amount: '1500',
-              tokenId: '0x00',
-            }],
-          }),
-        },
+        broadcast,
+        chainProvider: successorObserver(ch),
       },
+      proofProvider: proofs,
       onFinalized: (s) => {
         finalized = s;
       },
@@ -281,6 +326,163 @@ describe('splice coordination round-trip (RFC-035 B1)', () => {
     emit('B', { type: 'SPLICE_PROPOSAL', channelId: ch.channelId, correlationId: bad.spliceId, nonce: 1, payload: bad });
     await tick();
 
+    expect(bob.wotsLease.reserveKeyUse).not.toHaveBeenCalled();
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// OMN-201 / OMN-203 — proposal replay dedupe and a publishable finalize path.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('splice coordination replay and publish gating', () => {
+  beforeEach(() => {
+    _resetChannelWatermarks();
+  });
+
+  async function quiescedProposal() {
+    const alice = makeLeaseProvider(PKD_ALICE);
+    const q = await quiesceChannel(makeChannel(), alice.lp);
+    const proposal = await proposeSpliceIn(q, NEW_COIN_ID, 500n, alice.lp, undefined, SPLICE_COIN_ADDRESS);
+    return { q, proposal };
+  }
+
+  function accepter(
+    quiesced: QuiescedChannel,
+    extra: Partial<Omit<SpliceCoordinationDeps, 'channels' | 'leaseProvider'>>,
+  ) {
+    const bob = makeLeaseProvider(PKD_BOB);
+    const channels: Map<string, OmniaChannel | QuiescedChannel> = new Map([
+      [quiesced.channelId, quiesced],
+    ]);
+    const splice = createSpliceCoordination({
+      channels,
+      leaseProvider: bob.lp,
+      verifySignature: mockVerify,
+      ...extra,
+    });
+    return { bob, splice };
+  }
+
+  it('OMN-201: N replays consume one leaf and resend the same acceptance', async () => {
+    const { q, proposal } = await quiescedProposal();
+    const store = createOmniaCoordination({}).store;
+    const { bob, splice } = accepter(q, {
+      finalizeOptions: { mineDifficulty: MAX_HASH, verifySignature: mockVerify, broadcast },
+      proofProvider: proofs,
+    });
+    const sent: Array<{ type: string; payload: unknown }> = [];
+    const handler = splice.handlers.SPLICE_PROPOSAL!;
+
+    await handler(directContext(proposal, store, sent));
+    expect(bob.wotsLease.reserveKeyUse).toHaveBeenCalledTimes(1);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.type).toBe('SPLICE_ACCEPT');
+    const first = sent[0]!.payload as SpliceAcceptance;
+
+    for (let i = 0; i < 3; i++) {
+      await handler(directContext(proposal, store, sent));
+    }
+
+    expect(bob.wotsLease.reserveKeyUse).toHaveBeenCalledTimes(1);
+    expect(sent).toHaveLength(4);
+    for (const message of sent) {
+      expect(message.type).toBe('SPLICE_ACCEPT');
+      expect(message.payload).toEqual(first);
+    }
+    expect(bob.wotsLease.burnReservation).not.toHaveBeenCalled();
+  });
+
+  it('OMN-201: rejects a different digest for an already accepted spliceId', async () => {
+    const { q, proposal } = await quiescedProposal();
+    const store = createOmniaCoordination({}).store;
+    const { bob, splice } = accepter(q, {
+      finalizeOptions: { mineDifficulty: MAX_HASH, verifySignature: mockVerify, broadcast },
+      proofProvider: proofs,
+    });
+    const sent: Array<{ type: string; payload: unknown }> = [];
+    const handler = splice.handlers.SPLICE_PROPOSAL!;
+
+    await handler(directContext(proposal, store, sent));
+    expect(bob.wotsLease.reserveKeyUse).toHaveBeenCalledTimes(1);
+
+    const tampered: SpliceProposal = {
+      ...proposal,
+      spliceTxDraft: {
+        ...proposal.spliceTxDraft,
+        nextSequence: proposal.spliceTxDraft.nextSequence + 1,
+      },
+    };
+
+    await expect(handler(directContext(tampered, store, sent)))
+      .rejects.toThrow(SpliceProposalReplayError);
+    expect(bob.wotsLease.reserveKeyUse).toHaveBeenCalledTimes(1);
+    expect(sent).toHaveLength(1);
+  });
+
+  it('OMN-203: refuses to quiesce or sign when no broadcaster is configured', async () => {
+    const ch = makeChannel();
+    const alice = makeLeaseProvider(PKD_ALICE);
+    const q = await quiesceChannel(ch, alice.lp);
+    const proposal = await proposeSpliceIn(q, NEW_COIN_ID, 500n, alice.lp, undefined, SPLICE_COIN_ADDRESS);
+
+    const store = createOmniaCoordination({}).store;
+    const bob = makeLeaseProvider(PKD_BOB);
+    const splice = createSpliceCoordination({
+      channels: new Map([[ch.channelId, ch]]) as never,
+      leaseProvider: bob.lp,
+      verifySignature: mockVerify,
+    });
+
+    await expect(splice.handlers.SPLICE_PROPOSAL!(directContext(proposal, store, [])))
+      .rejects.toThrow(/requires a broadcast function/);
+
+    // Nothing was quiesced and no WOTS leaf was spent.
+    expect(ch.status).toBe('active');
+    expect(bob.wotsLease.reserveKeyUse).not.toHaveBeenCalled();
+  });
+
+  it('OMN-203: the proposer refuses to quiesce without a broadcaster', async () => {
+    const ch = makeChannel();
+    const alice = makeLeaseProvider(PKD_ALICE);
+    const splice = createSpliceCoordination({
+      channels: new Map([[ch.channelId, ch]]) as never,
+      leaseProvider: alice.lp,
+      verifySignature: mockVerify,
+    });
+    const { A } = createLink();
+    const coordination = createOmniaCoordination({ policy: { autoAccept: true }, handlers: splice.handlers });
+    coordination.bindPeer(A);
+
+    await expect(splice.propose(A, coordination, ch, {
+      type: 'in',
+      additionalCoinId: NEW_COIN_ID,
+      additionalAmount: 500n,
+      additionalCoinAddress: SPLICE_COIN_ADDRESS,
+    })).rejects.toThrow(/requires a broadcast function/);
+
+    expect(ch.status).toBe('active');
+    expect(alice.wotsLease.reserveKeyUse).not.toHaveBeenCalled();
+  });
+
+  it('OMN-203: refuses to quiesce before spending proofs are available', async () => {
+    const ch = makeChannel();
+    const alice = makeLeaseProvider(PKD_ALICE);
+    const q = await quiesceChannel(ch, alice.lp);
+    const proposal = await proposeSpliceIn(q, NEW_COIN_ID, 500n, alice.lp, undefined, SPLICE_COIN_ADDRESS);
+
+    const store = createOmniaCoordination({}).store;
+    const bob = makeLeaseProvider(PKD_BOB);
+    const splice = createSpliceCoordination({
+      channels: new Map([[ch.channelId, ch]]) as never,
+      leaseProvider: bob.lp,
+      verifySignature: mockVerify,
+      finalizeOptions: { mineDifficulty: MAX_HASH, verifySignature: mockVerify, broadcast },
+    });
+
+    await expect(splice.handlers.SPLICE_PROPOSAL!(directContext(proposal, store, [])))
+      .rejects.toThrow(/requires coin and script proofs/);
+
+    expect(ch.status).toBe('active');
     expect(bob.wotsLease.reserveKeyUse).not.toHaveBeenCalled();
   });
 });

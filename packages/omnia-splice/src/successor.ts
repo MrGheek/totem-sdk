@@ -244,6 +244,14 @@ export interface PendingSpliceRecord {
   coinId?: string;
   broadcastAt: number;
   /**
+   * OMN-203: true once the exact TxPoW was handed to the network. A record with
+   * `published === false` is a mined-but-unpublished transaction that recovery
+   * may still publish.
+   */
+  published?: boolean;
+  /** OMN-216: last observation/lineage failure while reconciling this splice. */
+  lastError?: string;
+  /**
    * OMN-014: the successor this splice must produce. Recovery uses the record's
    * own address/token/amount (and coin id once observed) instead of applying one
    * global observation to every pending splice.

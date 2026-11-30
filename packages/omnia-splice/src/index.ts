@@ -2,7 +2,7 @@ export {
   quiesceChannel,
   type QuiesceOptions
 } from './quiesce.js';
-export { buildSpliceTx, spliceDraftToMinimaBytes, computeSpliceTxDigest } from './splice-tx.js';
+export { buildSpliceTx, spliceDraftToMinimaBytes, computeSpliceTxDigest, spliceAmountToRaw } from './splice-tx.js';
 export {
   proposeSpliceIn,
   proposeSpliceOut,
@@ -50,6 +50,8 @@ export {
   SpliceSignatureMismatchError,
   SpliceMissingPartyError,
   SpliceInsufficientFundsError,
+  SpliceValueConservationError,
+  SpliceProposalReplayError,
 } from './errors.js';
 
 export {
@@ -71,5 +73,8 @@ export {
   type SpliceProposeParams,
   type SpliceApproval,
   type SpliceApprovalRequest,
+  type SpliceFinalizeContext,
+  type SpliceFinalizeOptionsSource,
+  type SpliceSpendingProofs,
   type VerifySignature,
 } from './coordination.js';
