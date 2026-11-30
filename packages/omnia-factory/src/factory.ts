@@ -1,12 +1,13 @@
 import { sha3_256 } from '@totemsdk/core/wasm';
 import { concatBytes } from '@totemsdk/core/wasm';
-import { buildScriptProof, computeScriptAddress } from '@totemsdk/core';
+import { buildScriptProof, computeScriptAddress, coinAmountAtoms } from '@totemsdk/core';
 import {
   buildFundingTx,
   omniaDraftToMinimaBytes,
   computeOmniaTxDigest,
   minimaOutputCoinIdsForDraft,
   serializeOmniaWitness,
+  toRawMinima,
   verifyChannelSignature,
 } from '@totemsdk/omnia';
 import { mineTxPoW, resolveTxPowTarget, serializeTxBody } from '@totemsdk/txpow';
@@ -456,16 +457,20 @@ export async function finalizeFactoryOpening(
       fundingCoinId: plan.fundingCoinId,
     };
 
-    // OMN-063: submission is not finality. Only a coin observed at the required
-    // depth may become an active factory.
+    // OMN-063/OMN-169: submission is not finality. Only the funding coin this
+    // factory built may activate it, using the same evidence predicate as the
+    // peer path (address, raw amount, token, unspent, depth).
     const required = opts.minConfirmations ?? 1;
     if (required > 0) {
+      const evidence = await readFactoryFundingEvidence(chainProvider, factory, plan.fundingCoinId);
       let confirmed = false;
-      if (plan.fundingCoinId && typeof chainProvider.getTip === 'function') {
-        const coin = await chainProvider.getCoin(plan.fundingCoinId);
-        const tip = await chainProvider.getTip();
-        const created = Number((coin as { created?: unknown } | null)?.created ?? 0);
-        confirmed = Boolean(coin && !coin.spent && created > 0 && tip.block - created + 1 >= required);
+      if (evidence) {
+        try {
+          assertFactoryFundingEvidence(factory, evidence, required);
+          confirmed = true;
+        } catch {
+          confirmed = false;
+        }
       }
       if (!confirmed) {
         return { ...factory, pendingSignatures: { ...opts.openingSignatures } };
@@ -769,15 +774,142 @@ function factoryTermsFingerprint(f: ChannelFactory): string {
 }
 
 /**
+ * OMN-169: a factory funding coin as observed on chain.
+ *
+ * `amount` is in raw atoms (the value the funding output carries); read it with
+ * `readFactoryFundingEvidence` rather than from a peer payload.
+ */
+export interface FactoryFundingEvidence {
+  coinId: string;
+  address: string;
+  amount: bigint;
+  tokenId: string;
+  spent: boolean;
+  /** Blocks between the coin's creation and the observed tip. */
+  confirmations: number;
+}
+
+export interface FactoryFinalizedOptions {
+  /**
+   * OMN-169: funding coin observed by the caller. When supplied, activation must
+   * match it exactly (coin, address, raw amount, token, unspent, depth).
+   */
+  fundingEvidence?: FactoryFundingEvidence;
+  /**
+   * OMN-169: refuse an opening->active transition unless matching funding
+   * evidence was supplied. Host paths with a chain provider MUST set this —
+   * `assertFactoryFinalizedWithChain` does it for them.
+   */
+  requireFundingEvidence?: boolean;
+  /**
+   * OMN-169: explicit in-memory mode. A factory that is deliberately off-chain
+   * (tests, simulation) may activate without evidence only when this is set.
+   */
+  allowInMemory?: boolean;
+  /** Confirmations required of the funding coin. Default 1. */
+  minConfirmations?: number;
+  /** Signature verifier override (tests). Defaults to `verifyChannelSignature`. */
+  verify?: (sig: Uint8Array, commitment: Uint8Array, pkd: string) => boolean;
+}
+
+function sameHex(a: string | undefined, b: string | undefined): boolean {
+  return String(a ?? '').replace(/^0x/i, '').toLowerCase() === String(b ?? '').replace(/^0x/i, '').toLowerCase();
+}
+
+/**
+ * Read the funding coin of `factory` as chain evidence. Returns `null` when the
+ * coin is not visible (an unfunded activation), so callers fail closed.
+ */
+export async function readFactoryFundingEvidence(
+  chainProvider: ChainStateProvider,
+  factory: ChannelFactory,
+  coinId: string | undefined = factory.fundingCoinId,
+): Promise<FactoryFundingEvidence | null> {
+  if (!coinId) return null;
+  const coin = await chainProvider.getCoin(coinId);
+  if (!coin) return null;
+  const tip = await chainProvider.getTip();
+  const created = Number((coin as { created?: unknown }).created ?? 0);
+  return {
+    coinId,
+    address: coin.address,
+    amount: coinAmountAtoms(coin),
+    tokenId: coin.tokenid,
+    spent: coin.spent === true,
+    confirmations: created > 0 ? Math.max(0, tip.block - created + 1) : 0,
+  };
+}
+
+/** OMN-169: the funding coin must exist at the factory address/value and be unspent at depth. */
+function assertFactoryFundingEvidence(
+  factory: ChannelFactory,
+  evidence: FactoryFundingEvidence,
+  minConfirmations: number,
+): void {
+  if (!factory.fundingCoinId) {
+    throw new Error('FACTORY_FINALIZED carries funding evidence for a factory without a funding coin');
+  }
+  if (!sameHex(evidence.coinId, factory.fundingCoinId)) {
+    throw new Error(
+      `FACTORY_FINALIZED funding evidence is for coin ${evidence.coinId}, not the factory funding coin ${factory.fundingCoinId}`,
+    );
+  }
+  if (!sameHex(evidence.address, factory.fundingAddress)) {
+    throw new Error('FACTORY_FINALIZED funding evidence is not at the factory script address');
+  }
+  if (!sameHex(evidence.tokenId, factory.tokenId)) {
+    throw new Error(
+      `FACTORY_FINALIZED funding evidence carries token ${evidence.tokenId}, not ${factory.tokenId}`,
+    );
+  }
+  const expected = toRawMinima(factory.totalValue, factory.tokenScale);
+  if (evidence.amount !== expected) {
+    throw new Error(
+      `FACTORY_FINALIZED funding coin carries ${evidence.amount} atoms, not the factory total ${expected}`,
+    );
+  }
+  if (evidence.spent) {
+    throw new Error('FACTORY_FINALIZED funding coin is already spent');
+  }
+  if (!Number.isFinite(evidence.confirmations) || evidence.confirmations < minConfirmations) {
+    throw new Error(
+      `FACTORY_FINALIZED funding coin has ${evidence.confirmations} confirmations; ${minConfirmations} required`,
+    );
+  }
+}
+
+function assertFactoryActivationFunding(
+  factory: ChannelFactory,
+  options: FactoryFinalizedOptions,
+): void {
+  const { fundingEvidence, requireFundingEvidence, allowInMemory, minConfirmations = 1 } = options;
+  if (fundingEvidence) {
+    assertFactoryFundingEvidence(factory, fundingEvidence, minConfirmations);
+    return;
+  }
+  if (requireFundingEvidence && allowInMemory !== true) {
+    throw new Error(
+      'FACTORY_FINALIZED activates a factory without observed funding evidence — refusing to activate an unfunded factory. '
+      + 'Pass the funding coin evidence (readFactoryFundingEvidence) or allowInMemory: true for an explicitly off-chain factory.',
+    );
+  }
+}
+
+/**
  * Validate a peer-supplied `FACTORY_FINALIZED` transition against the locally
  * accepted factory. The peer may only fill in the funding references and add
  * valid opening signatures; every term, commitment and existing signature must
  * be identical. Returns the validated factory to store.
+ *
+ * OMN-169: pass `options.fundingEvidence` (or use
+ * `assertFactoryFinalizedWithChain`) so an opening cannot activate without a
+ * funding coin observed at the right address, amount, token and depth.
  */
 export function assertFactoryFinalized(
   known: ChannelFactory,
   incoming: ChannelFactory,
   senderPublicKeyDigest?: string,
+  options: FactoryFinalizedOptions = {},
 ): ChannelFactory {
   if (!incoming || incoming.factoryId !== known.factoryId) {
     throw new Error('FACTORY_FINALIZED for a different factory');
@@ -809,6 +941,18 @@ export function assertFactoryFinalized(
     throw new Error('FACTORY_FINALIZED cannot reopen a closed factory');
   }
 
+  // OMN-169: the peer may only *fill in* funding references, so the evidence is
+  // checked against the resulting effective factory, before any activation.
+  const effective: ChannelFactory = {
+    ...known,
+    fundingTxId:  known.fundingTxId ?? incoming.fundingTxId,
+    fundingCoinId: known.fundingCoinId ?? incoming.fundingCoinId,
+  };
+  const verify = options.verify ?? verifyChannelSignature;
+  if (options.fundingEvidence) {
+    assertFactoryFundingEvidence(effective, options.fundingEvidence, options.minConfirmations ?? 1);
+  }
+
   // The expected transition for a proposal this host accepted with every
   // participant signature present is the deterministic commit: sequence 1, an
   // 'accept' log entry, cleared pending commitment and signatures.
@@ -824,7 +968,7 @@ export function assertFactoryFinalized(
     for (const participant of known.participants) {
       const sig = signatures[participant.partyId];
       if (!sig) throw new Error(`FACTORY_FINALIZED activates a factory missing the signature for '${participant.partyId}'`);
-      if (!verifyChannelSignature(sig, commitment, participant.publicKeyDigest)) {
+      if (!verify(sig, commitment, participant.publicKeyDigest)) {
         throw new Error(`FACTORY_FINALIZED activates a factory with an invalid signature for '${participant.partyId}'`);
       }
     }
@@ -846,16 +990,20 @@ export function assertFactoryFinalized(
       throw new Error('FACTORY_FINALIZED changes allocations in the accept entry');
     }
     // Rebuild from local state: the peer may only supply the funding references.
-    return {
+    const activated: ChannelFactory = {
       ...known,
       status: 'active',
       currentSequence: 1,
       stateLog: [...(known.stateLog ?? []), last],
       pendingCommitment: undefined,
       pendingSignatures: {},
-      fundingTxId: incoming.fundingTxId ?? known.fundingTxId,
-      fundingCoinId: incoming.fundingCoinId ?? known.fundingCoinId,
+      fundingTxId: effective.fundingTxId,
+      fundingCoinId: effective.fundingCoinId,
     };
+    // OMN-169: an opening only becomes active when its funding is evidenced
+    // (or the caller explicitly declared an in-memory factory).
+    assertFactoryActivationFunding(activated, options);
+    return activated;
   }
 
   if (known.status === 'active' && incoming.status === 'active') {
@@ -878,8 +1026,8 @@ export function assertFactoryFinalized(
     }
     return {
       ...known,
-      fundingTxId: known.fundingTxId ?? incoming.fundingTxId,
-      fundingCoinId: known.fundingCoinId ?? incoming.fundingCoinId,
+      fundingTxId: effective.fundingTxId,
+      fundingCoinId: effective.fundingCoinId,
     };
   }
   if (known.status === 'opening' && incoming.status === 'opening') {
@@ -906,7 +1054,7 @@ export function assertFactoryFinalized(
       if (previous && Buffer.from(previous).toString('hex') !== Buffer.from(sig).toString('hex')) {
         throw new Error(`FACTORY_FINALIZED removes or alters the signature for '${partyId}'`);
       }
-      if (!verifyChannelSignature(sig, commitment, participant.publicKeyDigest)) {
+      if (!verify(sig, commitment, participant.publicKeyDigest)) {
         throw new Error(`FACTORY_FINALIZED carries an invalid signature for '${partyId}'`);
       }
     }
@@ -917,10 +1065,47 @@ export function assertFactoryFinalized(
     }
     return {
       ...known,
-      fundingTxId: known.fundingTxId ?? incoming.fundingTxId,
-      fundingCoinId: known.fundingCoinId ?? incoming.fundingCoinId,
+      fundingTxId: effective.fundingTxId,
+      fundingCoinId: effective.fundingCoinId,
       pendingSignatures: { ...incomingSigs },
     };
   }
   throw new Error('FACTORY_FINALIZED has an unsupported status transition');
+}
+
+/**
+ * OMN-169: the host-facing FACTORY_FINALIZED path. Reads the funding coin from
+ * `chainProvider`, then validates the transition with funding evidence
+ * **required** — an activation whose coin is missing, already spent, at the
+ * wrong address/value/token or below `minConfirmations` is refused.
+ *
+ * Wire this where the host currently calls `assertFactoryFinalized` whenever a
+ * chain adapter is available:
+ *
+ * ```ts
+ * const validated = chainAdapter
+ *   ? await assertFactoryFinalizedWithChain(known, finalized, peer?.pubkey, chainAdapter)
+ *   : assertFactoryFinalized(known, finalized, peer?.pubkey, { allowInMemory: true });
+ * ```
+ *
+ * `allowInMemory: true` remains the explicit opt-out for a deliberately
+ * off-chain factory.
+ */
+export async function assertFactoryFinalizedWithChain(
+  known: ChannelFactory,
+  incoming: ChannelFactory,
+  senderPublicKeyDigest: string | undefined,
+  chainProvider: ChainStateProvider,
+  options: Omit<FactoryFinalizedOptions, 'fundingEvidence' | 'requireFundingEvidence'> = {},
+): Promise<ChannelFactory> {
+  const evidence = await readFactoryFundingEvidence(
+    chainProvider,
+    incoming,
+    incoming.fundingCoinId ?? known.fundingCoinId,
+  );
+  return assertFactoryFinalized(known, incoming, senderPublicKeyDigest, {
+    ...options,
+    ...(evidence ? { fundingEvidence: evidence } : {}),
+    requireFundingEvidence: true,
+  });
 }

@@ -310,5 +310,61 @@ describe('virtual channel open coordination (RFC-035 B3)', () => {
     expect(bob.lease.commitKeyUse).toHaveBeenCalled();
     expect(bob.lease.burnReservation).not.toHaveBeenCalled();
   });
+
+  it('drops the accepted plan so a replayed VC_ACCEPT cannot re-apply it (OMN-171)', async () => {
+    const alice = makeBundle(PKD_ALICE);
+    const bob = makeBundle(PKD_BOB);
+    const { A, B } = createLink();
+    const factory = await makeActive(alice, bob);
+    const factories = new Map([[factory.factoryId, factory]]);
+
+    let openedVc: { channelId: string } | undefined;
+    let openedCount = 0;
+    const aliceFn = createFactoryCoordination({
+      factories,
+      bundle: alice.bundle,
+      verifySignature: () => true,
+      onVcOpened: (_f, channel) => {
+        openedVc = channel;
+        openedCount += 1;
+      },
+    });
+    const bobFn = createFactoryCoordination({
+      factories: new Map([[factory.factoryId, factory]]),
+      bundle: bob.bundle,
+      verifySignature: () => true,
+    });
+    const aliceCoord = createOmniaCoordination({ policy: { autoAccept: true }, handlers: aliceFn.handlers });
+    const bobCoord = createOmniaCoordination({ policy: { autoAccept: true }, handlers: bobFn.handlers });
+    aliceCoord.bindPeer(A);
+    bobCoord.bindPeer(B);
+
+    await aliceFn.openVirtualChannel(A, aliceCoord, factory, ['alice', 'bob'], { alice: 100n, bob: 200n });
+    await waitFor(() => openedVc !== undefined);
+
+    const accepted = factories.get(factory.factoryId)!;
+    const sequence = accepted.currentSequence;
+    expect(accepted.virtualChannels).toHaveLength(1);
+
+    // Bob's signature bytes for the accepted plan (mock signer: fill(pkd char)).
+    const duplicate = {
+      message: {
+        payload: {
+          factoryId: factory.factoryId,
+          partyId: 'bob',
+          signature: new Uint8Array(64).fill(PKD_BOB.charCodeAt(2)),
+        },
+      },
+      correlationId: openedVc!.channelId,
+      peer: A,
+    };
+    await expect((aliceFn.handlers.VC_ACCEPT as (ctx: unknown) => Promise<void>)(duplicate))
+      .rejects.toThrow(/no VC plan/);
+
+    const after = factories.get(factory.factoryId)!;
+    expect(after.currentSequence).toBe(sequence);
+    expect(after.virtualChannels).toHaveLength(1);
+    expect(openedCount).toBe(1);
+  });
 });
 

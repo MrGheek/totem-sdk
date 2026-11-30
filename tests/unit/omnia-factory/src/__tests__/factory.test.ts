@@ -1,9 +1,10 @@
-import { amountToAtoms, wotsAddressData } from '@totemsdk/core';
+import { amountToAtoms, atomsToAmount, wotsAddressData } from '@totemsdk/core';
 import {
   createFactory as createFactoryStrict,
   createFactoryFromPlan,
   buildFactoryOpening,
   proposeFactoryOpening,
+  finalizeFactoryOpening,
   acceptFactory,
   reallocate,
   enforceConservation,
@@ -29,6 +30,7 @@ import {
 import type {
   ChannelFactory,
   FactoryParticipant,
+  FactoryOpeningPlan,
   WotsLeaseBundle,
   OmniaChannel,
 } from '../index';
@@ -1024,5 +1026,92 @@ describe('plan-based factory opening', () => {
     const factory = await createFactoryFromPlan(plan, ALICE_BUNDLE);
     expect(factory.factoryId).toBe(plan.factory.factoryId);
     expect(factory.pendingSignatures.alice).toBeInstanceOf(Uint8Array);
+  });
+});
+
+// ─── 16. on-chain opening finality (OMN-063 / OMN-169) ───────────────────────
+
+describe('on-chain opening finality', () => {
+  const FUNDING_COIN = '0x' + 'cd'.repeat(32);
+  const FUNDING_ADDRESS = '0x' + 'ee'.repeat(32);
+
+  function plan(): FactoryOpeningPlan {
+    return {
+      factory: {
+        factoryId: 'f-funded',
+        participants: [ALICE, BOB],
+        totalValue: 1500n,
+        tokenId: TOKEN_A,
+        tokenScale: 0,
+        allocations: { alice: 1000n, bob: 500n },
+        virtualChannels: [],
+        currentSequence: 0,
+        status: 'opening',
+        stateLog: [{
+          sequence: 0,
+          timestamp: 1,
+          event: 'create',
+          allocations: { alice: 1000n, bob: 500n },
+          virtualChannelIds: [],
+        }],
+        fundingScript: 'RETURN TRUE',
+        fundingAddress: FUNDING_ADDRESS,
+        pendingCommitment: 'ab'.repeat(32),
+        pendingSignatures: {},
+      },
+      fundingTxBytes: new Uint8Array([1, 2, 3]),
+      fundingCoinId: FUNDING_COIN,
+      fundingMaterials: [ALICE, BOB].map((participant) => ({
+        partyId: participant.partyId,
+        coinProof: new Uint8Array([0x01]),
+        script: 'RETURN TRUE',
+      })),
+      onChain: true,
+    };
+  }
+
+  const openingSignatures = {
+    alice: new Uint8Array(64).fill(0x01),
+    bob: new Uint8Array(64).fill(0x02),
+  };
+
+  function chain(coinOverrides: Record<string, unknown> = {}) {
+    return {
+      submitTransaction: jest.fn(async () => ({ success: true, txpowid: 'tx-fund' })),
+      getCoin: jest.fn(async () => ({
+        coinid: FUNDING_COIN,
+        amount: atomsToAmount(1500n),
+        address: FUNDING_ADDRESS,
+        tokenid: TOKEN_A,
+        spent: false,
+        created: '95',
+        ...coinOverrides,
+      })),
+      getTip: jest.fn(async () => ({ block: 100, hash: '0x' + '99'.repeat(32) })),
+    } as never;
+  }
+
+  test('activates only when the funding coin matches the factory', async () => {
+    const active = await finalizeFactoryOpening(plan(), { fundingSignatures: openingSignatures, openingSignatures }, chain());
+    expect(active.status).toBe('active');
+    expect(active.fundingCoinId).toBe(FUNDING_COIN);
+  });
+
+  test('stays opening when the coin carries the wrong amount', async () => {
+    const pending = await finalizeFactoryOpening(
+      plan(),
+      { fundingSignatures: openingSignatures, openingSignatures },
+      chain({ amount: atomsToAmount(1499n) }),
+    );
+    expect(pending.status).toBe('opening');
+  });
+
+  test('stays opening when the coin has not reached the required depth', async () => {
+    const pending = await finalizeFactoryOpening(
+      plan(),
+      { fundingSignatures: openingSignatures, openingSignatures, minConfirmations: 10 },
+      chain({ created: '99' }),
+    );
+    expect(pending.status).toBe('opening');
   });
 });

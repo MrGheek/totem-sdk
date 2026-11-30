@@ -149,6 +149,10 @@ export function verifyFactorySettlementSignature(
 /**
  * Assemble N-of-N settlement signatures into the MULTISIG witness + payload, and
  * (when a `chainProvider` is given) mine + broadcast the settlement TxPoW.
+ *
+ * OMN-206: the digest and broadcast hex are re-derived from
+ * `draft.settlementDraft`; a draft whose claimed `txDigest`/`settlementTxHex`
+ * differ from its own transaction is rejected before any signature is checked.
  */
 export async function assembleFactorySettlement(
   factory: ChannelFactory,
@@ -161,11 +165,23 @@ export async function assembleFactorySettlement(
     coinProof?: Uint8Array;
   },
 ): Promise<FactorySettlementPayload> {
+  // OMN-206: never verify signatures over a digest (or broadcast bytes) that a
+  // peer-supplied draft merely *claims*. Derive both from the transaction
+  // itself; a mismatch means the draft was substituted after signing.
+  const derivedDigest = computeOmniaTxDigest(draft.settlementDraft);
+  if (Buffer.from(derivedDigest).toString('hex') !== Buffer.from(draft.txDigest).toString('hex')) {
+    throw new Error('settlement draft txDigest does not match its transaction');
+  }
+  const derivedHex = serializeTxDraft(draft.settlementDraft);
+  if (derivedHex.toLowerCase() !== String(draft.settlementTxHex).replace(/^0x/i, '').toLowerCase()) {
+    throw new Error('settlement draft hex does not match its transaction');
+  }
+
   const signaturesOut: Uint8Array[] = [];
   for (const p of factory.participants) {
     const s = signatures[p.partyId];
     if (!s) throw new Error(`Missing settlement signature for party '${p.partyId}' — close requires all N`);
-    if (!verifyFactorySettlementSignature(factory, draft.txDigest, p.partyId, s.signature, options?.verify)) {
+    if (!verifyFactorySettlementSignature(factory, derivedDigest, p.partyId, s.signature, options?.verify)) {
       throw new Error(`Settlement signature verification failed for party '${p.partyId}'`);
     }
     signaturesOut.push(s.signature);
@@ -174,7 +190,7 @@ export async function assembleFactorySettlement(
   const payload: FactorySettlementPayload = {
     factoryId:        factory.factoryId,
     sequence:         factory.currentSequence,
-    settlementTxHex:  draft.settlementTxHex,
+    settlementTxHex:  derivedHex,
     finalAllocations: { ...factory.allocations },
   };
 

@@ -39,7 +39,7 @@ export interface FactoryCheckpointParams {
   fundingCoinId: string;
   /** Absolute escape block, carried forward from the committed state. */
   escapeBlock: bigint | number;
-  /** New sequence; must be strictly greater than `previousSequence`. */
+  /** New sequence; must be exactly `previousSequence + 1` when that is given. */
   sequence: bigint | number;
   previousSequence?: bigint | number;
   /** Previous state variables of the spent coin (for PREVSTATE continuity). */
@@ -51,6 +51,8 @@ export interface FactoryCheckpoint {
   output: TxOutputDraft;
   stateVariables: StateValue[];
   sequence: bigint;
+  /** OMN-207: absolute escape block carried by the successor (STATE(103)). */
+  escapeBlock: bigint;
   partyRoot: string;
   balanceRoot: string;
 }
@@ -132,10 +134,12 @@ export function factoryCheckpointStateVariables(params: {
  */
 export function buildFactoryCheckpoint(params: FactoryCheckpointParams): FactoryCheckpoint {
   const sequence = toAtoms(params.sequence, 'sequence');
+  // OMN-207: the covenant requires STATE(104) EQ INC(PREVSTATE(104)) — exactly
+  // one step. Refuse to build a jump the funded script would reject.
   if (params.previousSequence !== undefined
-    && sequence <= toAtoms(params.previousSequence, 'previousSequence')) {
+    && sequence !== toAtoms(params.previousSequence, 'previousSequence') + 1n) {
     throw new Error(
-      `checkpoint sequence ${sequence} must be greater than ${params.previousSequence}`,
+      `checkpoint sequence ${sequence} must advance by exactly one from ${params.previousSequence}`,
     );
   }
 
@@ -179,6 +183,7 @@ export function buildFactoryCheckpoint(params: FactoryCheckpointParams): Factory
     output,
     stateVariables,
     sequence,
+    escapeBlock: toAtoms(params.escapeBlock, 'escapeBlock'),
     partyRoot: computeFactoryPartyRoot(params.participants),
     balanceRoot: computeFactoryBalanceRoot(params.allocations),
   };
@@ -189,6 +194,8 @@ export interface FactoryCheckpointSnapshot {
   tokenId: string;
   totalValue: bigint;
   sequence: bigint;
+  /** OMN-207: the escape clock the successor carries (STATE(103)). */
+  escapeBlock: bigint;
   partyRoot: string;
   balanceRoot: string;
   allocations: Record<string, bigint>;
@@ -212,8 +219,18 @@ export function assertFactoryCheckpointTransition(
   if (after.totalValue !== before.totalValue) {
     throw new Error('factory checkpoint must conserve the factory value');
   }
-  if (after.sequence <= before.sequence) {
-    throw new Error(`factory checkpoint sequence ${after.sequence} must advance from ${before.sequence}`);
+  // OMN-207: the covenant pins STATE(103) and requires the sequence to advance
+  // by exactly one (`INC(PREVSTATE(104))`). Modelling a looser rule certified
+  // checkpoints the funded script rejects — and hid a lowered escape clock.
+  if (after.escapeBlock !== before.escapeBlock) {
+    throw new Error(
+      `factory checkpoint must preserve the escape clock (${before.escapeBlock} → ${after.escapeBlock})`,
+    );
+  }
+  if (after.sequence !== before.sequence + 1n) {
+    throw new Error(
+      `factory checkpoint sequence ${after.sequence} must advance by exactly one from ${before.sequence}`,
+    );
   }
   if (after.partyRoot !== before.partyRoot) {
     throw new Error('factory checkpoint must preserve the committed party set');
@@ -253,6 +270,7 @@ export function factoryCheckpointSnapshot(
     tokenId: checkpoint.output.tokenId,
     totalValue: checkpoint.output.amount,
     sequence: checkpoint.sequence,
+    escapeBlock: checkpoint.escapeBlock,
     partyRoot: checkpoint.partyRoot,
     balanceRoot: checkpoint.balanceRoot,
     allocations,

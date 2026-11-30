@@ -90,8 +90,14 @@ export {
   verifyFactorySignature,
   applyFactorySignature,
   assertFactoryFinalized,
+  assertFactoryFinalizedWithChain,
+  readFactoryFundingEvidence,
 } from './factory.js';
-export type { FactoryOpeningSignature } from './factory.js';
+export type {
+  FactoryOpeningSignature,
+  FactoryFundingEvidence,
+  FactoryFinalizedOptions,
+} from './factory.js';
 
 // RFC-035 B2 — factory opening round-trip over the coordination transport.
 export {

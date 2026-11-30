@@ -83,7 +83,11 @@ describe('OMN-058 checkpoint transaction', () => {
   });
 
   it('rejects a non-advancing sequence', () => {
-    expect(() => checkpoint({ alice: 100n, bob: 100n }, 1n, 1n)).toThrow(/must be greater/);
+    expect(() => checkpoint({ alice: 100n, bob: 100n }, 1n, 1n)).toThrow(/must advance by exactly one/);
+  });
+
+  it('rejects a sequence jump (OMN-207)', () => {
+    expect(() => checkpoint({ alice: 100n, bob: 100n }, 3n, 1n)).toThrow(/must advance by exactly one/);
   });
 });
 
@@ -108,6 +112,23 @@ describe('OMN-058 checkpoint transition rules', () => {
   it('rejects a stale or equal sequence', () => {
     expect(() => assertFactoryCheckpointTransition(before, { ...after, sequence: 1n }))
       .toThrow(/must advance/);
+  });
+
+  it('rejects a sequence jump larger than one (OMN-207)', () => {
+    expect(() => assertFactoryCheckpointTransition(before, { ...after, sequence: 4n }))
+      .toThrow(/must advance by exactly one/);
+  });
+
+  it('rejects a changed escape clock (OMN-207)', () => {
+    expect(() => assertFactoryCheckpointTransition(before, { ...after, escapeBlock: 1_400n }))
+      .toThrow(/preserve the escape clock/);
+    expect(() => assertFactoryCheckpointTransition(before, { ...after, escapeBlock: 1_600n }))
+      .toThrow(/preserve the escape clock/);
+  });
+
+  it('carries the escape block into the snapshot', () => {
+    expect(before.escapeBlock).toBe(1_500n);
+    expect(after.escapeBlock).toBe(1_500n);
   });
 
   it('rejects a changed party set', () => {

@@ -394,6 +394,10 @@ export function createFactoryCoordination(deps: FactoryCoordinationDeps): Factor
     if (factory.participants.every((p) => sigs[p.partyId])) {
       const { factory: updated, channel } = assembleVirtualChannelOpen(factory, plan, sigs, verify);
       factories.set(factoryId, updated);
+      // OMN-171: the plan and its signatures are single-use. Keeping them would
+      // let a replayed VC_ACCEPT re-apply an accepted plan to a newer factory.
+      vcPlans.delete(ctx.correlationId);
+      vcSignatures.delete(ctx.correlationId);
       const own = Object.values(sigs).find((s) => s.reservationId);
       if (own?.reservationId) {
         await bundle.leaseProvider.commitKeyUse(own.reservationId, `vc-opened:${plan.vcId}`);

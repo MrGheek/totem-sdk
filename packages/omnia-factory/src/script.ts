@@ -398,15 +398,18 @@ export function factoryEscapeStateVariable(escapeBlock: number): { port: number;
  *   - **Unilateral escape** (after the absolute block in `STATE(103)`): any single
  *     party may withdraw its committed share `PREVSTATE(base+k)` to its own
  *     settlement address. With a remainder, the successor keeps the script, the
- *     other shares are untouched and the withdrawing port is zeroed.
+ *     other shares are untouched, the withdrawing port is zeroed, and the
+ *     escape clock, party root and sequence are pinned (`SAMESTATE`), so the
+ *     exiting party cannot rewrite the state the remaining parties rely on.
  *   - **Full distribution** (`settlement: 'full-distribution'`, after the same
  *     block): one transaction pays **every** committed share. The covenant pins
  *     the output count, each destination and each amount read from `PREVSTATE`,
  *     so a broadcaster cannot redirect or resize a payout. One participant
  *     signature is enough to trigger it.
  *
- * The escape branches are terminal (no successor state), so the state-continuity
- * assertions live in the cooperative path only.
+ * A whole-share escape is terminal (one output, no successor state); a
+ * partial escape leaves a remainder coin whose state continuity is asserted
+ * in the per-party branch. The cooperative branch pins the same fields.
  *
  * Minimum 2 participants required.
  */
@@ -474,6 +477,16 @@ export function buildFactoryScript(
       lines.push(`      ASSERT STATE(${FACTORY_BALANCE_PORT_BASE + j}) EQ PREVSTATE(${FACTORY_BALANCE_PORT_BASE + j})`);
     }
     lines.push(`      ASSERT STATE(${port}) EQ 0`);
+    // OMN-170: the remainder coin is a factory coin for the *same* party set
+    // and the same exit round. A single participant paying out one share must
+    // not lower the escape clock, rewrite the committed party root or move the
+    // checkpoint sequence (which would invalidate the other parties' signed
+    // checkpoints). STATE(112) is intentionally not pinned: the share set
+    // changed, KISSVM cannot recompute an MMR root, and the per-port balances
+    // above are the authoritative commitment for a remainder coin.
+    lines.push(`      ASSERT SAMESTATE(${FACTORY_ESCAPE_PORT} ${FACTORY_ESCAPE_PORT})`);
+    lines.push(`      ASSERT SAMESTATE(${FACTORY_PARTY_ROOT_PORT} ${FACTORY_PARTY_ROOT_PORT})`);
+    lines.push(`      ASSERT SAMESTATE(${FACTORY_CHECKPOINT_SEQUENCE_PORT} ${FACTORY_CHECKPOINT_SEQUENCE_PORT})`);
     lines.push('      RETURN VERIFYOUT(1 @ADDRESS @AMOUNT - share @TOKENID TRUE)');
     lines.push('    ENDIF');
     lines.push('  ENDIF');

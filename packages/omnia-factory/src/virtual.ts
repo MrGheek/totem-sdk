@@ -225,6 +225,27 @@ export function verifyVirtualChannelOpenSignature(
 }
 
 /**
+ * OMN-171: a plan is only valid against the factory it was built from. A peer
+ * that replays an accepted plan (or ships one built from an older base) must
+ * not roll the factory back to that snapshot.
+ */
+function assertPlanMatchesFactory(
+  label: string,
+  factory: ChannelFactory,
+  plan: { newSequence: number; commitment: Uint8Array },
+  rebuilt: { newSequence: number; commitment: Uint8Array },
+): void {
+  if (plan.newSequence !== factory.currentSequence + 1
+    || rebuilt.newSequence !== plan.newSequence
+    || Buffer.from(rebuilt.commitment).toString('hex') !== Buffer.from(plan.commitment).toString('hex')) {
+    throw new Error(
+      `${label} plan does not match the current factory state `
+      + `(plan sequence ${plan.newSequence}, factory sequence ${factory.currentSequence}); rebuild the plan`,
+    );
+  }
+}
+
+/**
  * Assemble N-of-N VC-open signatures into the updated factory + virtual channel.
  */
 export function assembleVirtualChannelOpen(
@@ -233,15 +254,20 @@ export function assembleVirtualChannelOpen(
   signatures: Record<string, VirtualChannelOpenSignature>,
   verify?: (sig: Uint8Array, digest: Uint8Array, pkd: string) => boolean,
 ): { factory: ChannelFactory; channel: OmniaChannel } {
+  // OMN-171: rebuild from the *current* factory and apply only the rebuilt
+  // plan. Nothing peer-supplied (allocations, VC ids, sequence) is stored.
+  const current = buildVirtualChannelOpen(factory, plan.parties, plan.amounts, plan.vcId);
+  assertPlanMatchesFactory('virtual-channel open', factory, plan, current);
+
   for (const p of factory.participants) {
     const s = signatures[p.partyId];
     if (!s) throw new Error(`Missing virtual-channel signature for party '${p.partyId}' — open requires all N`);
-    if (!verifyVirtualChannelOpenSignature(factory, plan.commitment, p.partyId, s.signature, verify)) {
+    if (!verifyVirtualChannelOpenSignature(factory, current.commitment, p.partyId, s.signature, verify)) {
       throw new Error(`Virtual-channel signature verification failed for party '${p.partyId}'`);
     }
   }
 
-  const [partyAId, partyBId] = plan.parties;
+  const [partyAId, partyBId] = current.parties;
   const partyAMeta = factory.participants.find(p => p.partyId === partyAId)!;
   const partyBMeta = factory.participants.find(p => p.partyId === partyBId)!;
   const now = Date.now();
@@ -262,7 +288,7 @@ export function assembleVirtualChannelOpen(
   };
 
   const channel: OmniaChannel = {
-    channelId:       plan.vcId,
+    channelId:       current.vcId,
     fundingTxId:     factory.fundingTxId ?? '',
     fundingCoinId:   factory.fundingCoinId ?? '',
     fundingScript:   factory.fundingScript,
@@ -271,9 +297,9 @@ export function assembleVirtualChannelOpen(
     fundingAddress:  factory.fundingAddress,
     tokenId:         factory.tokenId,
     tokenScale:      factory.tokenScale,
-    totalValue:      plan.amounts[partyAId] + plan.amounts[partyBId],
+    totalValue:      current.amounts[partyAId] + current.amounts[partyBId],
     parties:         [partyA, partyB],
-    balances:        { [partyAId]: plan.amounts[partyAId], [partyBId]: plan.amounts[partyBId] },
+    balances:        { [partyAId]: current.amounts[partyAId], [partyBId]: current.amounts[partyBId] },
     pendingHTLCs:    [],
     currentSequence: 0,
     latestState:     null,
@@ -286,18 +312,18 @@ export function assembleVirtualChannelOpen(
   };
 
   const logEntry: FactoryLogEntry = {
-    sequence:          plan.newSequence,
+    sequence:          current.newSequence,
     timestamp:         now,
     event:             'virtual_open',
-    allocations:       plan.newAllocations,
-    virtualChannelIds: plan.newVcIds,
+    allocations:       current.newAllocations,
+    virtualChannelIds: current.newVcIds,
   };
 
   const updated: ChannelFactory = {
     ...factory,
-    allocations:     plan.newAllocations,
+    allocations:     current.newAllocations,
     virtualChannels: [...factory.virtualChannels, channel],
-    currentSequence: plan.newSequence,
+    currentSequence: current.newSequence,
     stateLog:        [...factory.stateLog, logEntry],
   };
 
@@ -434,27 +460,39 @@ export function assembleVirtualChannelClose(
   signatures: Record<string, VirtualChannelOpenSignature>,
   verify?: (sig: Uint8Array, digest: Uint8Array, pkd: string) => boolean,
 ): ChannelFactory {
+  // OMN-171: rebuild the close from the *current* factory (and the channel it
+  // still holds) so a stale or replayed plan cannot regress the sequence or
+  // reopen a closed channel at its old split.
+  const existing = factory.virtualChannels.find(c => c.channelId === plan.vcId);
+  if (!existing) throw new Error(`Virtual channel '${plan.vcId}' not found in factory`);
+  const current = buildVirtualChannelClose(factory, {
+    ...existing,
+    balances: { ...plan.finalAllocations },
+    latestState: { balances: { ...plan.finalAllocations } } as OmniaChannel['latestState'],
+  });
+  assertPlanMatchesFactory('virtual-channel close', factory, plan, current);
+
   for (const p of factory.participants) {
     const s = signatures[p.partyId];
     if (!s) throw new Error(`Missing virtual-channel close signature for party '${p.partyId}' — close requires all N`);
-    if (!verifyVirtualChannelOpenSignature(factory, plan.commitment, p.partyId, s.signature, verify)) {
+    if (!verifyVirtualChannelOpenSignature(factory, current.commitment, p.partyId, s.signature, verify)) {
       throw new Error(`Virtual-channel close signature verification failed for party '${p.partyId}'`);
     }
   }
 
   const logEntry: FactoryLogEntry = {
-    sequence: plan.newSequence,
+    sequence: current.newSequence,
     timestamp: Date.now(),
     event: 'virtual_close',
-    allocations: plan.newAllocations,
-    virtualChannelIds: plan.newVcIds,
+    allocations: current.newAllocations,
+    virtualChannelIds: current.newVcIds,
   };
 
   const updated: ChannelFactory = {
     ...factory,
-    allocations: plan.newAllocations,
-    virtualChannels: factory.virtualChannels.filter(c => c.channelId !== plan.vcId),
-    currentSequence: plan.newSequence,
+    allocations: current.newAllocations,
+    virtualChannels: factory.virtualChannels.filter(c => c.channelId !== current.vcId),
+    currentSequence: current.newSequence,
     stateLog: [...factory.stateLog, logEntry],
   };
 
