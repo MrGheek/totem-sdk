@@ -1029,6 +1029,12 @@ importers:
 
   packages/edge-ros2:
     dependencies:
+      '@totemsdk/act-core':
+        specifier: workspace:^
+        version: link:../act-core
+      '@totemsdk/agent-policy':
+        specifier: workspace:^
+        version: link:../agent-policy
       '@totemsdk/edge':
         specifier: workspace:^
         version: link:../edge

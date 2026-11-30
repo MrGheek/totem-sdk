@@ -1,6 +1,6 @@
 # RFC-026: ROS 2 Action Semantics & Nav2 Profile — Extending `@totemsdk/edge-ros2`
 
-**Status:** Draft — design specification
+**Status:** Implemented (P0–P6) — action contract, gateway, RFC-022 async adapter, `@totemsdk/edge-ros2/governed` Nav2 profile, RFC-023 effects, reconnect/attach and the deterministic simulation harness; live ROS 2/Nav2 wire verification remains open (§9).
 **Created:** 2026-09-30
 **Authors:** Totem SDK Contributors
 **Reviewers:** [Pending stakeholder assignment]
@@ -215,26 +215,37 @@ flowchart TD
 
 ## 8. Implementation plan
 
+All stages landed in `packages/edge-ros2` for `0.3.0`:
+
 - **P0 — Action contract.** `Ros2ActionClient`, `createActionClient`, goal/
-  feedback/result types.
+  feedback/result types (`src/transport.ts`).
 - **P1 — Gateway methods.** `sendAction`/`getFeedback`/`getResult`/`cancelAction`/
-  `attachAction`.
-- **P2 — Adapter.** RFC-022 `AsyncOperationSupport` over the action client.
-- **P3 — Nav2 profile.** Destinations, plans, governed operations, safe-state.
-- **P4 — Physical effects.** speed/duration/geofence → RFC-023.
-- **P5 — Reconnect/restart.** `attach` + recovery tests.
-- **P6 — Simulation E2E.** Nav2 in simulation; adversarial case set.
+  `attachAction` with a per-action client cache (`src/gateway.ts`).
+- **P2 — Adapter.** RFC-022 `AsyncOperationSupport` over the action client;
+  the goal id is the durable operation id (`src/governed/adapter.ts`).
+- **P3 — Nav2 profile.** Destinations, plans, governed operations, safe-state
+  (`src/governed/{nav2,profile,adapter}.ts`).
+- **P4 — Physical effects.** speed/duration/geofence → RFC-023, with the
+  destination/plan ceilings enforced before authorization (`effects.ts`).
+- **P5 — Reconnect/restart.** `attach` + recovery tests; a forgotten goal is
+  reported `unknown`, never re-sent.
+- **P6 — Simulation E2E.** `runNav2Conformance` plus a deterministic simulated
+  Nav2 action server (`tests/qualification/edge-ros2/nav2-governed.integration.test.mjs`).
 
 ## 9. External dependencies to verify and pin
 
 > Claims from the originating review; unverified until the task is done.
 
-| Claim | Verification task |
-|---|---|
-| Nav2 exposes long-running navigation actions (`NavigateToPose`, `FollowWaypoints`) | Confirm action names/types and goal/feedback/result fields |
-| ROS 2 actions provide goal ids, feedback, result, cancellation | Confirm against the ROS 2 action interface |
-| The existing transport lacks an action-client contract | Confirmed in-repo (`transport.ts`, `gateway.ts`); no external verification needed |
-| A simulation harness is available for fault scenarios | Identify the simulator and integration path |
+| Claim | Verification task | Status |
+|---|---|---|
+| Nav2 exposes long-running navigation actions (`NavigateToPose`, `FollowWaypoints`) | Confirm action names/types and goal/feedback/result fields | **Open** — names/types pinned in `src/governed/profile.ts`; no live Nav2 run yet |
+| ROS 2 actions provide goal ids, feedback, result, cancellation | Confirm against the ROS 2 action interface | **Open** — modelled in the port; the injected transport owns the wire |
+| The existing transport lacks an action-client contract | Confirmed in-repo (`transport.ts`, `gateway.ts`); no external verification needed | Confirmed |
+| A simulation harness is available for fault scenarios | Identify the simulator and integration path | **Partially done** — the in-repo deterministic action-server simulation covers acceptance, cancel, drop/attach and spoofing; a Gazebo/Nav2 container run is not claimed |
+
+The wire codec is deliberately a port (`Nav2Codec`). Production rclnodejs or
+Cyclone DDS integrations supply a CDR codec for the pinned Nav2 types; the
+shipped `createJsonNav2Codec()` is the reference/simulation codec.
 
 ## 10. Open questions
 
@@ -248,10 +259,22 @@ flowchart TD
   hide which wire a goal travels over. RFC-027 builds on this action contract.
 - **Q2** How is "observed arrival" defined — action `succeeded`, TF readback, or
   both?
+  **Resolved 2026-11:** both, by default. `succeeded` is the action server's
+  claim; the adapter confirms only when TF shows the robot inside
+  `arrivalToleranceMetres` (default 0.25 m). A succeeded goal without readback
+  stays `running`; deployments that cannot provide TF may opt into
+  `confirmWithoutPoseReadback` explicitly.
 - **Q3** Do waypoint plans belong in the profile or in `act-core` core
   (shared with the flight mission envelope, RFC-025)?
+  **Resolved 2026-11:** the profile. A Nav2 plan is an ordered set of registered
+  destination resource keys with a canonical digest; the flight envelope has
+  different bounds (altitude/geofence) and no shared schema would be honest.
+  `act-core` keeps the generic `StepEffects.envelopes` reference.
 - **Q4** What is the reconnect/attach policy when the original goal id is no
   longer known to the action server?
+  **Resolved 2026-11:** report `unknown` and hold. The adapter never re-sends:
+  a second goal would duplicate motion. The durable operation record stays
+  reconcilable, and re-planning is an explicit new authorized operation.
 
 ## 11. References
 

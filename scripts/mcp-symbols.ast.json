@@ -7524,6 +7524,34 @@
           "kind": "interface",
           "signature": "export interface Ros2Server"
         },
+        "Ros2ActionClient": {
+          "kind": "interface",
+          "signature": "export interface Ros2ActionClient",
+          "doc": "Action client owned by the injected transport (RFC-026 §5.1).\n\n`attach` must not create a second goal: it re-establishes interest in an\nexisting goal id after a DDS reconnect or host restart."
+        },
+        "Ros2ActionGoal": {
+          "kind": "interface",
+          "signature": "export interface Ros2ActionGoal",
+          "doc": "A goal sent to an action server. `id` is the client-side correlation id."
+        },
+        "Ros2ActionFeedback": {
+          "kind": "interface",
+          "signature": "export interface Ros2ActionFeedback"
+        },
+        "Ros2ActionProgress": {
+          "kind": "interface",
+          "signature": "export interface Ros2ActionProgress",
+          "doc": "Progress reported by an action server."
+        },
+        "Ros2ActionResult": {
+          "kind": "interface",
+          "signature": "export interface Ros2ActionResult"
+        },
+        "Ros2ActionStatus": {
+          "kind": "type",
+          "signature": "export type Ros2ActionStatus = | 'accepted' | 'executing' | 'canceling' | 'succeeded' | 'aborted' | 'canceled' | 'unknown'",
+          "doc": "ROS 2 action terminal/non-terminal status (RFC-026 §5.1)."
+        },
         "createRos2Gateway": {
           "kind": "function",
           "signature": "createRos2Gateway(config: Ros2GatewayConfig): Ros2Gateway"

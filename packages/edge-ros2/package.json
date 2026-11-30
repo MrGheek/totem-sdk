@@ -1,6 +1,6 @@
 {
   "name": "@totemsdk/edge-ros2",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "description": "Edge runtime adapter for ROS 2 \u2014 robotics, DDS middleware, typed topics",
   "main": "dist/cjs/index.js",
   "types": "dist/cjs/index.d.ts",
@@ -14,6 +14,16 @@
         "types": "./dist/cjs/index.d.ts",
         "default": "./dist/cjs/index.js"
       }
+    },
+    "./governed": {
+      "import": {
+        "types": "./dist/governed/index.d.ts",
+        "default": "./dist/governed/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/governed/index.d.ts",
+        "default": "./dist/cjs/governed/index.js"
+      }
     }
   },
   "scripts": {
@@ -21,7 +31,8 @@
     "prepare": "tsc && tsc -p tsconfig.cjs.json && node -e \"require('fs').writeFileSync('dist/cjs/package.json', JSON.stringify({type:'commonjs'})+'\\n')\"",
     "clean": "rm -rf dist",
     "test": "jest --config ../../tests/jest/edge-ros2.cjs",
-    "test:integration": "node --test ../../tests/qualification/edge-ros2/integration.test.mjs"
+    "test:governed": "jest --config ../../tests/jest/edge-ros2.cjs governed",
+    "test:integration": "node --test ../../tests/qualification/edge-ros2/integration.test.mjs ../../tests/qualification/edge-ros2/nav2-governed.integration.test.mjs"
   },
   "files": [
     "dist",
@@ -30,7 +41,9 @@
     "NOTICE"
   ],
   "dependencies": {
-    "@totemsdk/edge": "workspace:^"
+    "@totemsdk/edge": "workspace:^",
+    "@totemsdk/act-core": "workspace:^",
+    "@totemsdk/agent-policy": "workspace:^"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",
@@ -57,6 +70,8 @@
     "blockchain",
     "edge",
     "ros2",
+    "nav2",
+    "actions",
     "transport"
   ],
   "bugs": {

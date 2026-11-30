@@ -794,7 +794,7 @@
     },
     {
       "name": "@totemsdk/edge-ros2",
-      "version": "0.2.2",
+      "version": "0.3.0",
       "description": "Edge runtime adapter for ROS 2 — robotics, DDS middleware, typed topics",
       "domain": "edge-computing",
       "keywords": [
@@ -803,10 +803,22 @@
         "dds"
       ],
       "dependencies": {
+        "@totemsdk/act-core": "^0.6.0",
+        "@totemsdk/agent-policy": "^0.6.0",
         "@totemsdk/edge": "^1.7.0"
       },
       "exports": {
-        ".": "dist/index.{js,d.ts}"
+        ".": "dist/index.{js,d.ts}",
+        "./governed": {
+          "import": {
+            "types": "./dist/governed/index.d.ts",
+            "default": "./dist/governed/index.js"
+          },
+          "require": {
+            "types": "./dist/cjs/governed/index.d.ts",
+            "default": "./dist/cjs/governed/index.js"
+          }
+        }
       },
       "exportsDescription": "createRos2Gateway, createRos2SensorBridge, Ros2GatewayConfig, Ros2TransportPort",
       "custody": {
