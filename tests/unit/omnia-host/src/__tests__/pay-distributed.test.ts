@@ -74,17 +74,21 @@ function harness() {
     publicKeyDigest: signing.publicKeyDigest,
     sign: jest.fn(async () => new Uint8Array(1088)),
   };
+  let leaf = 0;
   const context = {
     channels: new Map([[channel.channelId, channel]]),
     operations,
     routing: { getRoute: jest.fn() },
     signer,
     leaseProvider: {
-      reserveKeyUse: jest.fn(async () => ({
-        reservationId: 'lease-1',
-        indices: { addressIndex: 0, l1: 0, l2: 0 },
-        expiresAt: Date.now() + 1000,
-      })),
+      reserveKeyUse: jest.fn(async () => {
+        leaf += 1;
+        return {
+          reservationId: `lease-${leaf}`,
+          indices: { addressIndex: 0, l1: 0, l2: leaf },
+          expiresAt: Date.now() + 1000,
+        };
+      }),
       commitKeyUse: jest.fn(async () => undefined),
       burnReservation: jest.fn(async () => undefined),
     },

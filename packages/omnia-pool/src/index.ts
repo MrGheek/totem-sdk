@@ -31,6 +31,7 @@ export {
 export {
   allocatePositionCapital,
   releaseAllocation,
+  verifyAllocationRecovery,
   confirmAllocationRecovery,
   rebalancePoolCapital,
   quiescePosition,

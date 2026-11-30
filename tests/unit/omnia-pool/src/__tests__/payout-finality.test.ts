@@ -259,6 +259,45 @@ describe('omnia-pool payout finality (OMN-004)', () => {
     expect(result.position.amount).toBe(ctx.position.amount - ctx.approved.amount);
   });
 
+  it('refuses to re-approve a settled intent or reuse its evidence (OMN-149)', async () => {
+    const ctx = await approvedWithdrawal();
+    const verifier = passVerifier();
+    const first = await executePoolPayout(
+      {
+        pool: ctx.manifest,
+        position: ctx.position,
+        intent: ctx.approved,
+        recipientAddress: lp,
+        settlement: evidence(ctx, { depth: 6 }),
+        settlementVerifier: verifier,
+      },
+      ctx.registry,
+    );
+
+    expect(() => approveWithdrawal(first.intent, first.position, first.registry))
+      .toThrow(/only a requested/);
+
+    const { intent, state } = withdrawLiquidity(
+      ctx.manifest,
+      first.position,
+      { positionId: first.position.positionId, amount: '1000', recipientAddress: lp },
+      first.registry,
+    );
+    const second = approveWithdrawal(intent, first.position, state);
+
+    await expect(executePoolPayout(
+      {
+        pool: ctx.manifest,
+        position: first.position,
+        intent: second.intent,
+        recipientAddress: lp,
+        settlement: evidence({ ...ctx, approved: second.intent }, { depth: 6 }),
+        settlementVerifier: verifier,
+      },
+      second.registry,
+    )).rejects.toThrow(/already settled/);
+  });
+
   it('settles offchain-final evidence', async () => {
     const ctx = await approvedWithdrawal();
     const verifier = passVerifier();

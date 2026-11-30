@@ -23,6 +23,7 @@ import {
   buildFundingTx,
   buildUpdateTx,
   computeOmniaTxDigest,
+  STATE_SEQUENCE_PORT,
   type OmniaChannel,
   type OmniaTxDraft,
 } from '@totemsdk/omnia';
@@ -108,8 +109,36 @@ export function prepareRebalanceStep(
   agentId: string,
   step: PreparedRebalanceStep,
 ): { canonical: CanonicalAgentAction; prepared: PreparedStep } {
+  // OMN-151: the executed balances and the authorized draft must be the same
+  // transaction. Rebuild from the channel and require the digest to match.
+  if (step.channelUpdate && step.draft) {
+    const channel = step.channelUpdate.channel;
+    // The draft carries the sequence it was built for; the step's channel
+    // object may lag behind it.
+    const sequenceValue = step.draft.stateVariables?.find(
+      (entry) => entry.port === STATE_SEQUENCE_PORT,
+    )?.value;
+    const sequence = sequenceValue !== undefined
+      ? Number(sequenceValue)
+      : channel.currentSequence + 1;
+    const rebuilt = buildUpdateTx(
+      channel,
+      sequence,
+      step.channelUpdate.newBalances,
+      channel.pendingHTLCs,
+    );
+    if (
+      bytesToHex(computeOmniaTxDigest(rebuilt))
+      !== bytesToHex(computeOmniaTxDigest(step.draft))
+    ) {
+      throw new Error('rebalance step balances do not match the authorized draft');
+    }
+  }
   const channelId = step.channelUpdate?.channel.channelId ?? '';
-  const channelScriptAddress = step.channelUpdate?.channel.fundingAddress;
+  // The channel coin's own address is the boundary: an output to anything else
+  // is an external spend.
+  const channelScriptAddress = step.draft?.inputs?.[0]?.address
+    ?? step.channelUpdate?.channel.fundingAddress;
   // Security facts: only outputs that leave the channel's own script are spends.
   // A channel-internal rebalance (update tx) pays the full value back to the
   // channel script — that is a state change, not an external spend.

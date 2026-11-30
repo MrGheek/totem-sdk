@@ -70,6 +70,7 @@ import {
   withdrawLiquidity,
   approveWithdrawal,
   executePoolPayout,
+  verifyAllocationRecovery,
 } from '@totemsdk/omnia-pool';
 import {
   createEmptyLiquidityBondRegistryState,
@@ -2821,10 +2822,24 @@ function registerPreparedPayMethods(
     if (!check.valid) {
       throw new Error(`allocation recovery failed: ${check.reason ?? 'evidence not confirmed'}`);
     }
+    const recovery = await verifyAllocationRecovery({
+      verifyRecovery: async (input) => verifier({
+        positionId,
+        allocationId: input.allocation.allocationId,
+        amount: input.allocation.amount,
+        evidenceRef: input.evidenceRef,
+        recoveredAmount: input.recoveredAmount,
+      }),
+    }, {
+      allocation: stored.allocation,
+      position: stored.position,
+      evidenceRef,
+      recoveredAmount,
+    });
     const released = releaseAllocation({
       allocation: stored.allocation,
       position: stored.position,
-      recovery: { evidenceRef, recoveredAmount, verified: true },
+      recovery,
     }, poolRegistry);
     commitPoolRegistry(stored.position.poolId, released.registry);
     context.poolPositions.set(positionId, { ...stored, position: released.position, registry: released.registry, allocation: undefined });

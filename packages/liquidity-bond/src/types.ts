@@ -453,6 +453,11 @@ export interface LiquidityBondRegistryState {
   feeRecords: Record<string, LiquidityFeeRecord[]>;
   withdrawals: Record<string, WithdrawalIntent[]>;
   /**
+   * OMN-149: settlement evidence already consumed, keyed by normalised
+   * evidenceRef -> withdrawalId. Evidence is single-use.
+   */
+  payoutEvidence?: Record<string, string>;
+  /**
    * Verified, settled payouts available to back a fee claim/compound. Keyed by
    * `payoutId:nonce` (see `computeFeePayoutKey`). Only written by
    * `registerSettledFeePayout`, which requires a live settlement verifier, and

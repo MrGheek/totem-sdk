@@ -22,6 +22,8 @@ import {
 import type {
   AllocationTarget,
   AllocatePositionCapitalParams,
+  AllocationRecoveryEvidence,
+  AllocationRecoveryVerifier,
   AllocationResult,
   OmniaPoolAllocationContext,
   ReleaseAllocationParams,
@@ -288,12 +290,56 @@ export async function allocatePositionCapital(
  * position keeps its committed capital — availability only increases after
  * `confirmAllocationRecovery` verifies the recovery.
  */
+/** OMN-150: brand for evidence produced by a live verifier, not by JSON. */
+const VERIFIED_RECOVERY = Symbol('totemsdk.omnia-pool.verified-allocation-recovery');
+
+export type VerifiedAllocationRecovery = AllocationRecoveryEvidence & {
+  readonly [VERIFIED_RECOVERY]: true;
+};
+
+function isVerifiedRecovery(
+  evidence: AllocationRecoveryEvidence | undefined,
+): evidence is VerifiedAllocationRecovery {
+  return Boolean(
+    evidence
+    && evidence.verified === true
+    && (evidence as Partial<VerifiedAllocationRecovery>)[VERIFIED_RECOVERY] === true,
+  );
+}
+
+/**
+ * OMN-150: run recovery evidence through a live verifier and return a branded
+ * object. Only this helper can produce evidence that `releaseAllocation`
+ * treats as recovered; a caller-supplied `verified` flag cannot.
+ */
+export async function verifyAllocationRecovery(
+  verifier: AllocationRecoveryVerifier,
+  input: {
+    allocation: LiquidityAllocation;
+    position: LiquidityPosition;
+    evidenceRef: string;
+    recoveredAmount: bigint;
+  },
+): Promise<VerifiedAllocationRecovery> {
+  const verdict = await verifier.verifyRecovery(input);
+  if (!verdict || verdict.valid !== true) {
+    throw new Error(`allocation recovery not verified: ${verdict?.reason ?? 'no verdict'}`);
+  }
+  return {
+    evidenceRef: input.evidenceRef,
+    recoveredAmount: input.recoveredAmount,
+    verified: true,
+    [VERIFIED_RECOVERY]: true,
+  };
+}
+
 export function releaseAllocation(
   params: ReleaseAllocationParams,
   registry: LiquidityBondRegistryState,
 ): { allocation: LiquidityAllocation; position: LiquidityPosition; registry: LiquidityBondRegistryState; recovered: boolean } {
   const recovery = params.recovery;
-  const recovered = recovery?.verified === true && recovery.recoveredAmount >= params.allocation.amount;
+  const recovered = isVerifiedRecovery(recovery)
+    && recovery.recoveredAmount >= params.allocation.amount;
   if (!recovered) {
     const settling = markAllocationSettling(params.allocation);
     const allocations = { ...registry.allocations };
@@ -310,20 +356,26 @@ export function releaseAllocation(
   }
 
   const released = releaseLiquidityAllocation(params.allocation);
-  const active = (registry.allocations[params.position.positionId] ?? []).filter(
-    (a) => a.allocationId !== released.allocationId && a.status === 'active',
+  // OMN-152: settling allocations still consume capital until recovery is
+  // confirmed; only the allocation being released disappears.
+  const remaining = (registry.allocations[params.position.positionId] ?? []).filter(
+    (a) => a.allocationId !== released.allocationId
+      && (a.status === 'active' || a.status === 'settling'),
   );
-  const newAllocated = sumActiveAllocations(active);
+  const newAllocated = sumActiveAllocations(remaining);
   const total = params.position.effectiveAmount ?? params.position.amount;
+  const reserved = params.position.reservedAmount ?? 0n;
   const allocatedAmount = newAllocated > total ? total : newAllocated;
-  const availableAmount = total - allocatedAmount;
+  const availableAmount = total > allocatedAmount + reserved ? total - allocatedAmount - reserved : 0n;
 
   const updatedPosition: LiquidityPosition = {
     ...params.position,
     allocatedAmount,
-    reservedAmount: 0n,
+    reservedAmount: reserved,
     availableAmount,
-    status: allocatedAmount > 0n ? 'allocated' : 'active',
+    status: availableAmount > 0n
+      ? (allocatedAmount > 0n ? 'allocated' : 'active')
+      : (reserved > 0n ? 'fully-reserved' : 'allocated'),
     updatedAt: Date.now(),
   };
 
@@ -348,8 +400,8 @@ export function confirmAllocationRecovery(
   registry: LiquidityBondRegistryState,
 ): { allocation: LiquidityAllocation; position: LiquidityPosition; registry: LiquidityBondRegistryState } {
   const recovery = params.recovery;
-  if (recovery?.verified !== true) {
-    throw new Error('allocation recovery requires verified settlement evidence');
+  if (!isVerifiedRecovery(recovery)) {
+    throw new Error('allocation recovery requires evidence from a live verifier');
   }
   if (recovery.recoveredAmount < params.allocation.amount) {
     throw new Error(
@@ -375,8 +427,16 @@ export async function rebalancePoolCapital(
   position: LiquidityPosition;
   registry: LiquidityBondRegistryState;
 }> {
+  const recovery = params.recovery && params.recoveryVerifier
+    ? await verifyAllocationRecovery(params.recoveryVerifier, {
+        allocation: params.from,
+        position,
+        evidenceRef: params.recovery.evidenceRef,
+        recoveredAmount: params.recovery.recoveredAmount,
+      })
+    : params.recovery;
   const releasedResult = releaseAllocation(
-    { allocation: params.from, position, recovery: params.recovery },
+    { allocation: params.from, position, recovery },
     registry,
   );
   if (!releasedResult.recovered) {

@@ -394,17 +394,35 @@ export interface AllocationRecoveryEvidence {
   verified: boolean;
 }
 
+/**
+ * OMN-150: recovery must be produced by a live verifier. A plain
+ * `{ verified: true }` object is a caller assertion and is treated as
+ * unverified (the allocation stays parked as settling).
+ */
+export interface AllocationRecoveryVerifier {
+  verifyRecovery(input: {
+    allocation: LiquidityAllocation;
+    position: LiquidityPosition;
+    evidenceRef: string;
+    recoveredAmount: bigint;
+  }): Promise<{ valid: boolean; reason?: string }> | { valid: boolean; reason?: string };
+}
+
 export type ReleaseAllocationParams = {
   allocation: LiquidityAllocation;
   position: LiquidityPosition;
   /** Verified recovery evidence. Without it the release is parked as settling. */
   recovery?: AllocationRecoveryEvidence;
+  /** Required when `recovery.verified` is asserted; the verifier returns the evidence. */
+  recoveryVerifier?: AllocationRecoveryVerifier;
 };
 
 export type RebalanceAllocationParams = {
   from: LiquidityAllocation;
   /** OMN-114: verified recovery evidence for the source allocation. */
   recovery?: AllocationRecoveryEvidence;
+  /** OMN-150: verifier that must confirm the recovery before redeploying. */
+  recoveryVerifier?: AllocationRecoveryVerifier;
   toTarget: AllocationTarget;
   amount: string;
   ctx?: OmniaPoolAllocationContext;

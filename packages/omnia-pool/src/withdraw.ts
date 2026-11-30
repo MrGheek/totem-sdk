@@ -78,6 +78,9 @@ export function approveWithdrawal(
   position: LiquidityPosition,
   registry: LiquidityBondRegistryState,
 ): { intent: WithdrawalIntent; registry: LiquidityBondRegistryState } {
+  if (intent.status !== 'requested') {
+    throw new Error(`only a requested withdrawal can be approved (status '${intent.status}')`);
+  }
   const approved = approveWithdrawalIntent(intent);
   const withdrawals = { ...registry.withdrawals };
   const list = (withdrawals[position.positionId] ?? []).map((w) =>
@@ -284,6 +287,11 @@ export async function executePoolPayout(
   // any channel/VTXO side effect, let alone the accounting mutation below.
   if (paid.settlement) {
     await verifyPayoutFinality(paid);
+    const evidenceKey = paid.settlement.evidenceRef.trim();
+    const prior = registry.payoutEvidence?.[evidenceKey];
+    if (prior !== undefined) {
+      throw new Error(`settlement evidence '${evidenceKey}' already settled withdrawal ${prior}`);
+    }
   }
 
   let execution: unknown;
@@ -378,6 +386,15 @@ export async function executePoolPayout(
   withdrawals[position.positionId] = list;
 
   let nextRegistry: LiquidityBondRegistryState = { ...registry, withdrawals };
+  if (paid.settlement) {
+    nextRegistry = {
+      ...nextRegistry,
+      payoutEvidence: {
+        ...(nextRegistry.payoutEvidence ?? {}),
+        [paid.settlement.evidenceRef.trim()]: intent.withdrawalId,
+      },
+    };
+  }
 
   // ── OMN-092: a receipt-backed payout must consume its receipt ────────────
   if (position.receiptId !== undefined) {

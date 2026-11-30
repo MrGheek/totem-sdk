@@ -17,6 +17,7 @@ import {
   createPositionFromCommitment,
   allocatePositionCapital,
   releaseAllocation,
+  verifyAllocationRecovery,
   confirmAllocationRecovery,
   rebalancePoolCapital,
   recordPoolFee,
@@ -519,11 +520,11 @@ describe('omnia-pool', () => {
       state,
     );
 
-    const result = releaseAllocation({
-      allocation,
-      position: allocPos,
-      recovery: { evidenceRef: 'channel-close-tx', recoveredAmount: 60000n, verified: true },
-    }, allocReg);
+    const recovery = await verifyAllocationRecovery(
+      { verifyRecovery: () => ({ valid: true }) },
+      { allocation, position: allocPos, evidenceRef: 'channel-close-tx', recoveredAmount: 60000n },
+    );
+    const result = releaseAllocation({ allocation, position: allocPos, recovery }, allocReg);
     expect(result.position.allocatedAmount).toBe(0n);
     expect(result.position.availableAmount).toBe(100000n);
     expect(result.allocation.status).toBe('released');
@@ -620,10 +621,19 @@ describe('omnia-pool', () => {
     expect(parked.position.allocatedAmount).toBe(60000n);
     expect(parked.position.availableAmount).toBe(40000n);
 
+    const confirmedRecovery = await verifyAllocationRecovery(
+      { verifyRecovery: () => ({ valid: true }) },
+      {
+        allocation: parked.allocation,
+        position: parked.position,
+        evidenceRef: 'channel-close-tx',
+        recoveredAmount: 60000n,
+      },
+    );
     const confirmed = confirmAllocationRecovery({
       allocation: parked.allocation,
       position: parked.position,
-      recovery: { evidenceRef: 'channel-close-tx', recoveredAmount: 60000n, verified: true },
+      recovery: confirmedRecovery,
     }, parked.registry);
     expect(confirmed.allocation.status).toBe('released');
     expect(confirmed.position.allocatedAmount).toBe(0n);
@@ -633,7 +643,7 @@ describe('omnia-pool', () => {
       allocation: parked.allocation,
       position: parked.position,
       recovery: { evidenceRef: 'unverified', recoveredAmount: 60000n, verified: false },
-    }, parked.registry)).toThrow(/verified settlement evidence/);
+    }, parked.registry)).toThrow(/live verifier/);
   });
 
   it('rebalances capital between targets', async () => {
@@ -657,6 +667,7 @@ describe('omnia-pool', () => {
       {
         from: allocation,
         recovery: { evidenceRef: 'recovered', recoveredAmount: 50000n, verified: true },
+        recoveryVerifier: { verifyRecovery: () => ({ valid: true }) },
         toTarget: { type: 'reserve', purpose: 'new' },
         amount: '30000',
       },
@@ -700,6 +711,7 @@ describe('omnia-pool', () => {
       {
         from: allocation,
         recovery: { evidenceRef: 'recovered', recoveredAmount: 50000n, verified: true },
+        recoveryVerifier: { verifyRecovery: () => ({ valid: true }) },
         toTarget: { type: 'vtxo', pool: vtxoPool, params: { owner: lp, amount: 30000n, nonce: 'n2' } },
         amount: '30000',
         ctx: { vtxo: port },

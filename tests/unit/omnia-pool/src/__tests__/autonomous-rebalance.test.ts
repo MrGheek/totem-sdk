@@ -382,11 +382,32 @@ describe('autonomous rebalance slice', () => {
     );
 
     expect(result.outcome).toBe('approved');
-    expect(result.allocation?.released.status).toBe('released');
-    expect(result.allocation?.newAllocation.amount).toBe(30000n);
+    // OMN-150: an agent-supplied verified flag is not a verifier result, so the
+    // source allocation is parked instead of redeployed.
+    expect(result.allocation?.released.status).toBe('settling');
+    expect(result.allocation?.newAllocation.allocationId).toBe(allocation.allocationId);
 
     const graph = await policy.getRunReceiptGraph('run-3');
     expect(graph?.totals.committedSteps).toBe(2);
+  });
+
+  it('rejects a step whose balances differ from the authorized draft (OMN-151)', async () => {
+    const policy = await makePolicy();
+    await policy.openRun({ runId: 'run-bind', agentId: ADDR_AGENT, principal: PRINCIPAL_ID, grantProofIds: ['totem:mandate:owner'], profileId: 'channel-rebalance' });
+    const channel = makeChannel();
+    const draft = buildUpdateTx(channel, 1, { alice: 600n, bob: 400n }, []);
+
+    await expect(executeAutonomousRebalanceStep(
+      { policy, runId: 'run-bind', principal: PRINCIPAL_ID, agentId: ADDR_AGENT },
+      {
+        stepId: 'tampered',
+        action: 'pay',
+        nonce: 'tampered',
+        draft,
+        channelUpdate: { channel, newBalances: { alice: 0n, bob: 1000n }, operation: 'pay' },
+        simulation: { ok: true },
+      },
+    )).rejects.toThrow(/do not match/);
   });
 
   it('returns requires_human when the step exceeds the run ceiling', async () => {

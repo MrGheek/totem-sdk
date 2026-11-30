@@ -70,10 +70,11 @@ function hostWith(operations: OperationStore) {
     publicKeyDigest: '0x' + 'aa'.repeat(32),
     sign: async () => new Uint8Array(1088),
   };
+  let leaf = 0;
   const leaseProvider = {
     reserveKeyUse: async () => ({
-      reservationId: 'lease-1',
-      indices: { addressIndex: 0, l1: 0, l2: 0 },
+      reservationId: `lease-${++leaf}`,
+      indices: { addressIndex: 0, l1: 0, l2: leaf },
       expiresAt: Date.now() + 1000,
     }),
     commitKeyUse: async () => undefined,
