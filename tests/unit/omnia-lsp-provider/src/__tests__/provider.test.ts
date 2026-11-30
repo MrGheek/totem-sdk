@@ -123,6 +123,29 @@ describe('provider facade', () => {
     expect(host.closeChannel).toHaveBeenCalledWith('0xchannel');
   });
 
+  test('counts a redeemed quote against capacity until the channel closes (OMN-148)', async () => {
+    const m = manifest();
+    const base = m.assets[0];
+    const bounded = {
+      ...m,
+      assets: [{ ...base, minChannel: '1', maxChannel: '1000', inboundCapacity: '1000', outboundCapacity: '1000' }],
+    } as OmniaLspManifest;
+    let n = 0;
+    const host = {
+      openChannel: jest.fn(async () => ({ success: true, channelId: `0xchannel-${++n}` })),
+      closeChannel: jest.fn(async () => ({ success: true })),
+    };
+    const provider = createOmniaLspProvider({ manifest: bounded, host, signQuote: () => '0xsigned' });
+    const request = { ...baseRequest, localAmount: '500', remoteAmount: '500' };
+
+    expect((await provider.open(request)).success).toBe(true);
+    expect((await provider.open(request)).success).toBe(true);
+    await expect(provider.quote(request)).rejects.toThrow(/capacity is exhausted/);
+
+    await provider.close('0xchannel-1');
+    await expect(provider.quote(request)).resolves.toBeDefined();
+  });
+
   test('lets the host select a coin when no funding id is supplied', async () => {
     const host = {
       openChannel: jest.fn(async () => ({ success: true, channelId: '0xchannel' })),

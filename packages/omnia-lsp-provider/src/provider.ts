@@ -252,7 +252,11 @@ export function createOmniaLspProvider(config: OmniaLspProviderConfig): OmniaLsp
       quote,
       ...fundingInput(funding),
     });
-    if (result?.success !== true) {
+    if (result?.success === true && typeof result.channelId === 'string') {
+      // OMN-148: the commitment becomes real here; keep it counting until the
+      // channel closes.
+      await ledger.commit?.(quote.quoteId, result.channelId, now());
+    } else if (result?.success !== true) {
       // Nothing was funded, so the capacity goes back rather than being burned.
       await ledger.release(quote.quoteId, now());
     }
@@ -341,7 +345,11 @@ export function createOmniaLspProvider(config: OmniaLspProviderConfig): OmniaLsp
       if (!config.host.closeChannel) {
         return reject('Host does not implement closeChannel', 'UNSUPPORTED');
       }
-      return config.host.closeChannel(channelId);
+      const result = await config.host.closeChannel(channelId);
+      if (result?.success === true) {
+        await ledger.releaseChannel?.(channelId, now());
+      }
+      return result;
     },
   };
 }

@@ -12,7 +12,7 @@
  * small so that the durable version can make `consume` a single transaction.
  */
 
-export type QuoteReservationState = 'reserved' | 'consumed' | 'released';
+export type QuoteReservationState = 'reserved' | 'committed' | 'released';
 
 export interface OmniaLspQuoteReservation {
   quoteId: string;
@@ -24,6 +24,8 @@ export interface OmniaLspQuoteReservation {
   amountUnits: bigint;
   expiresAt: number;
   state: QuoteReservationState;
+  /** Channel funded from this reservation (set when the open succeeds). */
+  channelId?: string;
   updatedAt: number;
 }
 
@@ -47,6 +49,13 @@ export interface OmniaLspQuoteLedger {
   consume(quoteId: string, now?: number): Promise<ConsumeReservationResult> | ConsumeReservationResult;
   /** Free a reservation. No-op when unknown or already final. */
   release(quoteId: string, now?: number): Promise<void> | void;
+  /**
+   * OMN-148: bind a redeemed reservation to the channel it funded. A committed
+   * reservation keeps counting toward capacity until that channel closes.
+   */
+  commit?(quoteId: string, channelId: string, now?: number): Promise<void> | void;
+  /** Release the reservation bound to a closed channel. */
+  releaseChannel?(channelId: string, now?: number): Promise<void> | void;
   /** Sum of live reservations for a token and provider, in integer units. */
   outstanding(tokenId: string, providerId: string, now?: number): Promise<bigint> | bigint;
   /** Optional: drop final or expired entries. */
@@ -75,25 +84,49 @@ export function createMemoryQuoteLedger(): OmniaLspQuoteLedger {
       if (!entry) return 'unknown';
       if (entry.state !== 'reserved') return 'already-consumed';
       if (entry.expiresAt <= now) return 'expired';
-      entry.state = 'consumed';
+      // OMN-148: keep counting the commitment after redemption.
+      entry.state = 'committed';
       entry.updatedAt = now;
       return 'consumed';
     },
 
     release(quoteId, now = Date.now()) {
       const entry = entries.get(quoteId);
-      if (!entry || entry.state !== 'reserved') return;
-      entry.state = 'released';
+      if (!entry) return;
+      // A committed reservation with a channel is only released by that
+      // channel closing; a failed open has no channel and may be freed.
+      if (entry.state === 'reserved' || (entry.state === 'committed' && !entry.channelId)) {
+        entry.state = 'released';
+        entry.updatedAt = now;
+      }
+    },
+
+    commit(quoteId, channelId, now = Date.now()) {
+      const entry = entries.get(quoteId);
+      if (!entry || entry.state !== 'committed') return;
+      entry.channelId = channelId;
       entry.updatedAt = now;
+    },
+
+    releaseChannel(channelId, now = Date.now()) {
+      for (const entry of entries.values()) {
+        if (entry.state !== 'committed' || entry.channelId !== channelId) continue;
+        entry.state = 'released';
+        entry.updatedAt = now;
+      }
     },
 
     outstanding(tokenId, providerId, now = Date.now()) {
       let total = 0n;
       for (const entry of entries.values()) {
-        if (entry.state !== 'reserved') continue;
-        if (entry.expiresAt <= now) continue;
         if (entry.tokenId !== tokenId) continue;
         if (entry.providerId !== providerId) continue;
+        if (entry.state === 'committed') {
+          total += entry.amountUnits;
+          continue;
+        }
+        if (entry.state !== 'reserved') continue;
+        if (entry.expiresAt <= now) continue;
         total += entry.amountUnits;
       }
       return total;
@@ -101,7 +134,7 @@ export function createMemoryQuoteLedger(): OmniaLspQuoteLedger {
 
     prune(now = Date.now()) {
       for (const [id, entry] of entries) {
-        if (entry.state !== 'reserved' || entry.expiresAt <= now) entries.delete(id);
+        if ((entry.state === 'reserved' && entry.expiresAt <= now) || entry.state === 'released') entries.delete(id);
       }
     },
   };
