@@ -218,6 +218,15 @@ export function finalizeStateUpdateWithIndices(
   settlementSignature: ChannelSignature,
   settlementIndices: SigningIndices,
 ): Partial<SignedChannelState> {
+  // OMN-137: one one-time leaf must never sign two different digests. The
+  // update and its pre-signed settlement are different digests, so they must
+  // use different leaves at every call site (the host's submitPay guard is not
+  // enough on its own).
+  const leafKey = (indices: SigningIndices): string =>
+    `${indices.addressIndex}:${indices.l1}:${indices.l2}`;
+  if (leafKey(updateIndices) === leafKey(settlementIndices)) {
+    throw new Error('update and settlement signatures must use different WOTS leaves');
+  }
   const closePackage = addClosePackageSignature(
     unsigned.unsignedClosePackage,
     unsigned.signerPartyId,
@@ -548,6 +557,12 @@ function normalizeAddressValue(value: string): string {
   return value.replace(/^0x/i, '').toLowerCase();
 }
 
+function partyIdForDigest(channel: OmniaChannel, digest: string): string | undefined {
+  return channel.parties.find(
+    (party) => normalizeAddressValue(party.publicKeyDigest) === normalizeAddressValue(digest),
+  )?.partyId;
+}
+
 /**
  * Structural and lifecycle validation for peer-supplied pending HTLCs.
  *
@@ -617,7 +632,9 @@ function validateHtlcSet(
           errors.push(`HTLC ${h.htlcId} terms changed while still pending`);
         }
       }
-      // OMN-061: a terminal transition releases the lock, so it needs proof.
+      // OMN-061/133: a terminal transition releases the lock, so it needs both
+      // proof and the matching balance credit. Without the credit a payer can
+      // "fulfil" its own payment while keeping the value.
       if (prior.status === 'pending' && h.status === 'fulfilled') {
         const revealed = normalizePreimage(opts?.preimage);
         if (!revealed) {
@@ -625,12 +642,28 @@ function validateHtlcSet(
         } else if (sha3HexNormalized(revealed) !== normalizeHashlock(h.hashlock)) {
           errors.push(`HTLC ${h.htlcId} preimage does not match its hashlock`);
         }
+        const recipientPartyId = partyIdForDigest(channel, h.recipientPublicKeyDigest);
+        if (
+          recipientPartyId !== undefined
+          && (state.balances[recipientPartyId] ?? 0n)
+            !== (channel.balances[recipientPartyId] ?? 0n) + h.amount
+        ) {
+          errors.push(`HTLC ${h.htlcId} fulfilment does not credit its recipient`);
+        }
       }
       if (prior.status === 'pending' && h.status === 'timed_out') {
         if (opts?.chainHeight === undefined) {
           errors.push(`HTLC ${h.htlcId} cannot time out without authoritative chain height`);
         } else if (BigInt(opts.chainHeight) < h.timeoutBlock) {
           errors.push(`HTLC ${h.htlcId} timed out before block ${h.timeoutBlock}`);
+        }
+        const senderPartyId = partyIdForDigest(channel, h.senderPublicKeyDigest);
+        if (
+          senderPartyId !== undefined
+          && (state.balances[senderPartyId] ?? 0n)
+            !== (channel.balances[senderPartyId] ?? 0n) + h.amount
+        ) {
+          errors.push(`HTLC ${h.htlcId} timeout does not refund its sender`);
         }
       }
     } else if (h.status !== 'pending') {

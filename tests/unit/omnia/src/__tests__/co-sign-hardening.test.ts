@@ -108,6 +108,40 @@ describe('RFC-078 co-sign hardening', () => {
     expect(duplicate.errors).toEqual(expect.arrayContaining([expect.stringMatching(/duplicate/)]));
   });
 
+  it('requires a fulfilled HTLC to credit its recipient (OMN-133)', () => {
+    const { preimage, hash } = HTLCHelper.generateSecret();
+    const pending: HTLCRecord = {
+      htlcId: 'h1',
+      amount: 100n,
+      hashlock: hash,
+      timeoutBlock: 100n,
+      direction: 'offered',
+      status: 'pending',
+      htlcAddress: HTLCHelper.createHTLC(pkA, pkB, hash, 100n).address,
+      senderPublicKeyDigest: pkA,
+      recipientPublicKeyDigest: pkB,
+    };
+    const withHtlc = {
+      ...channel(),
+      balances: { alice: 500n, bob: 400n },
+      pendingHTLCs: [pending],
+    } as OmniaChannel;
+
+    const honest = validateStateForCoSign(withHtlc, state({
+      balances: { alice: 500n, bob: 500n },
+      pendingHTLCs: [{ ...pending, status: 'fulfilled' }],
+    }), { preimage });
+    expect(honest.errors.filter((error) => /credit its recipient/.test(error))).toEqual([]);
+
+    const reverted = validateStateForCoSign(withHtlc, state({
+      balances: { alice: 600n, bob: 400n },
+      pendingHTLCs: [{ ...pending, status: 'fulfilled' }],
+    }), { preimage });
+    expect(reverted.errors).toEqual(expect.arrayContaining([
+      expect.stringMatching(/fulfilment does not credit its recipient/),
+    ]));
+  });
+
   it('binds a pending HTLC payout address to its terms (OMN-128)', () => {
     const hashlock = '0x' + 'ab'.repeat(32);
     const derived = HTLCHelper.createHTLC(pkA, pkB, hashlock, 100n).address;

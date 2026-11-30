@@ -1,6 +1,6 @@
 # Canary findings
 
-Generated 2026-11-30T09:39:14.514Z. 241 findings, 103 open.
+Generated 2026-11-30T10:09:52.873Z. 241 findings, 95 open.
 
 sdk-defect: 207 · environment-blocked: 1 · sdk-gap: 31 · canary-coverage: 2
 
@@ -32,11 +32,11 @@ sdk-defect: 207 · environment-blocked: 1 · sdk-gap: 31 · canary-coverage: 2
 | `OMN-108` | critical | sdk-defect | fixed | `@totemsdk/omnia`, `@totemsdk/omnia-host` | Signing admission reads an unreadable journal as "no history" |
 | `OMN-110` | critical | sdk-defect | fixed | `@totemsdk/liquidity-bond`, `@totemsdk/omnia-pool` | A liquidity position can become active without funding evidence |
 | `OMN-111` | critical | sdk-defect | fixed | `@totemsdk/omnia-pool`, `@totemsdk/liquidity-bond` | One accepted commitment can create multiple liquidity positions |
-| `OMN-128` | critical | sdk-defect | open | `@totemsdk/omnia`, `@totemsdk/omnia-host` | A pending HTLC's payout address is not bound by the co-sign validator |
-| `OMN-129` | critical | sdk-defect | open | `@totemsdk/omnia`, `@totemsdk/omnia-host` | The acceptor adopts the initiator's settlement address for its own payout |
-| `OMN-130` | critical | sdk-defect | open | `@totemsdk/omnia-factory`, `@totemsdk/omnia-host` | Factory payout addresses are derived with the wrong encoding, making escape outputs unspendable |
-| `OMN-131` | critical | sdk-defect | open | `@totemsdk/omnia-host`, `@totemsdk/omnia-splice`, `@totemsdk/omnia` | An inbound SPLICE_PROPOSAL quiesces a live channel before authentication or validation, with no rollback |
-| `OMN-132` | critical | sdk-defect | open | `@totemsdk/omnia-host`, `@totemsdk/omnia-factory` | VC_FINALIZED stores the peer's channel object and may reuse an existing channel id |
+| `OMN-128` | critical | sdk-defect | fixed | `@totemsdk/omnia`, `@totemsdk/omnia-host` | A pending HTLC's payout address is not bound by the co-sign validator |
+| `OMN-129` | critical | sdk-defect | fixed | `@totemsdk/omnia`, `@totemsdk/omnia-host` | The acceptor adopts the initiator's settlement address for its own payout |
+| `OMN-130` | critical | sdk-defect | fixed | `@totemsdk/omnia-factory`, `@totemsdk/omnia-host` | Factory payout addresses are derived with the wrong encoding, making escape outputs unspendable |
+| `OMN-131` | critical | sdk-defect | fixed | `@totemsdk/omnia-host`, `@totemsdk/omnia-splice`, `@totemsdk/omnia` | An inbound SPLICE_PROPOSAL quiesces a live channel before authentication or validation, with no rollback |
+| `OMN-132` | critical | sdk-defect | fixed | `@totemsdk/omnia-host`, `@totemsdk/omnia-factory` | VC_FINALIZED stores the peer's channel object and may reuse an existing channel id |
 | `CAN-001` | high | sdk-defect | fixed | `@totemsdk/omnia`, `@totemsdk/omnia-host`, `@totemsdk/tx-builder` | Channel funding draft silently drops the unspent part of the funding coin |
 | `CAN-002` | high | sdk-defect | fixed | `@totemsdk/proof`, `@totemsdk/manifest` | Manifest proofs are not bound to the manifest they attest |
 | `CAN-004` | high | sdk-defect | fixed | `@totemsdk/omnia`, `@totemsdk/omnia-host` | Non-custodial channel open races the chain: the acceptor validates the funding coin before it can be mined |
@@ -159,8 +159,8 @@ sdk-defect: 207 · environment-blocked: 1 · sdk-gap: 31 · canary-coverage: 2
 | `OMN-153` | high | sdk-defect | open | `@totemsdk/omnia-relay`, `@totemsdk/omnia` | An intermediary forwards with a one-block HTLC gap and never enforces the contest window |
 | `OMN-154` | high | sdk-defect | open | `@totemsdk/omnia-relay`, `@totemsdk/omnia-host`, `@totemsdk/connect` | payMultiHop executes a caller-supplied route without binding it to amount, recipient or token |
 | `OMN-155` | high | sdk-defect | open | `@totemsdk/omnia-router` | Cross-token routing is fee-only, so a worse exchange rate is preferred |
-| `OMN-156` | high | sdk-defect | open | `@totemsdk/omnia-splice`, `@totemsdk/omnia-host` | A splice-out with an empty withdrawAddress signs a draft that burns the withdrawn value |
-| `OMN-157` | high | sdk-gap | open | `@totemsdk/omnia-splice`, `@totemsdk/omnia-relay` | acceptSplice signs an arbitrary balance split with no entitlement rule |
+| `OMN-156` | high | sdk-defect | fixed | `@totemsdk/omnia-splice`, `@totemsdk/omnia-host` | A splice-out with an empty withdrawAddress signs a draft that burns the withdrawn value |
+| `OMN-157` | high | sdk-gap | fixed | `@totemsdk/omnia-splice`, `@totemsdk/omnia-relay` | acceptSplice signs an arbitrary balance split with no entitlement rule |
 | `OMN-158` | high | sdk-defect | open | `@totemsdk/omnia-splice`, `@totemsdk/omnia-host` | The acceptor never persists or observes the successor channel after a splice |
 | `CAN-005` | medium | sdk-defect | open | `@totemsdk/omnia`, `@totemsdk/omnia-host` | The initiator discards the peer ERROR frame, so a rejected open reports only acknowledged=false |
 | `CAN-012` | medium | sdk-defect | fixed | `@totemsdk/omnia-splice` | Splice successor selection matches on address, token and amount only |
@@ -187,7 +187,7 @@ sdk-defect: 207 · environment-blocked: 1 · sdk-gap: 31 · canary-coverage: 2
 | `OMN-065` | medium | sdk-defect | fixed | `@totemsdk/kissvm`, `@totemsdk/core-wasm` | Rust/WASM CHECKSIG cannot verify a tree signature (the on-chain form) |
 | `OMN-073` | medium | sdk-defect | fixed | `@totemsdk/omnia-lsp-provider`, `@totemsdk/omnia-lsp` | Decimal parsing in the LSP truncates precision and mis-signs negative input |
 | `OMN-159` | medium | sdk-gap | open | `@totemsdk/omnia` | A STATE_UPDATE retry key ignores the program transition, so a different program state is ACKed without validation |
-| `OMN-160` | medium | sdk-gap | open | `@totemsdk/omnia` | acceptChannel never checks the funding coin's state, so a coin no update can spend is reported active |
+| `OMN-160` | medium | sdk-gap | fixed | `@totemsdk/omnia` | acceptChannel never checks the funding coin's state, so a coin no update can spend is reported active |
 | `OMN-161` | medium | sdk-defect | open | `@totemsdk/omnia` | confirmUpdateBroadcast reads coin state by array index while the rest of the SDK reads it by port |
 | `OMN-162` | medium | sdk-gap | open | `@totemsdk/omnia` | On the hosted relay, peer identity is whatever the relay puts in env.from |
 | `OMN-163` | medium | sdk-gap | open | `@totemsdk/omnia` | Program manifests and compositions are not bound to the program or the requested hash |
