@@ -109,7 +109,7 @@ Total: **78** publishable packages + **6** excluded entries = **84** workspace e
 | `@totemsdk/decision` | 0.3.2 | beta | outside | `packages/decision` |
 | `@totemsdk/edge-mesh` | 0.2.0 | beta | outside | `packages/edge-mesh` |
 | `@totemsdk/intelligence` | 0.3.0 | beta | outside | `packages/intelligence` |
-| `@totemsdk/qvac` | 0.3.0 | beta | outside | `packages/qvac` |
+| `@totemsdk/qvac` | 0.3.1 | beta | outside | `packages/qvac` |
 | `@totemsdk/entity` | 0.2.0 | alpha | outside | `packages/entity` |
 | `@totemsdk/experience` | 0.3.0 | alpha | outside | `packages/experience` |
 | `@totemsdk/replication` | 0.2.0 | alpha | outside | `packages/replication` |

@@ -1,6 +1,6 @@
 {
   "name": "@totemsdk/qvac",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "QVAC intelligence adapter \u2014 wraps @qvac/sdk into @totemsdk/intelligence's provider-neutral contracts",
   "main": "dist/cjs/index.js",
   "types": "dist/cjs/index.d.ts",

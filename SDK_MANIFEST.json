@@ -2241,7 +2241,7 @@
     },
     {
       "name": "@totemsdk/qvac",
-      "version": "0.3.0",
+      "version": "0.3.1",
       "description": "QVAC intelligence adapter — wraps @qvac/sdk into @totemsdk/intelligence provider-neutral contracts (with /edge and /raw subpaths)",
       "domain": "intelligence",
       "keywords": [
