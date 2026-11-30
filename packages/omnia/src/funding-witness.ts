@@ -4,6 +4,7 @@ import type { WotsLeaseProvider } from '@totemsdk/wots-lease';
 import type { ChannelOpeningPlan } from './channel.js';
 import type { ChannelSigner } from './types.js';
 import { serializeOmniaWitness } from './witness.js';
+import { computeOmniaTxDigest } from './transactions.js';
 
 export interface FundingWitnessBuilderInput {
   plan: ChannelOpeningPlan;
@@ -55,6 +56,13 @@ export function createWalletFundingWitnessBuilder(
 ): FundingWitnessBuilder {
   return {
     async build({ plan }) {
+      // OMN-167: sign only a digest the plan's own draft derives.
+      if (plan.fundingDraft) {
+        const expected = Buffer.from(computeOmniaTxDigest(plan.fundingDraft)).toString('hex');
+        if (expected !== Buffer.from(plan.fundingDigest).toString('hex')) {
+          throw new Error('funding plan digest does not match its draft');
+        }
+      }
       const purpose = options.purpose ?? 'channel-funding';
       const reservation = await options.leaseProvider.reserveKeyUse({
         treeId: `omnia-channel-${plan.channel.channelId}`,

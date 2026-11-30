@@ -40,7 +40,7 @@ function proposal(): ChannelProposal {
 const accept = (
   options: Parameters<typeof acceptChannel>[3],
   provider?: Parameters<typeof acceptChannel>[1],
-) => acceptChannel(proposal(), provider, 1, { allowShortContestDelay: true, ...options });
+) => acceptChannel(proposal(), provider, 1, { allowShortContestDelay: true, allowLegacyV1Proposal: true, ...options });
 
 describe('channel proposal identity binding', () => {
   it('accepts a proposal bound to the local signer and authenticated peer', async () => {
@@ -49,6 +49,13 @@ describe('channel proposal identity binding', () => {
       remoteTransportPubkey: alice.transportPubkey,
     });
     expect(channel.parties.map((p) => p.partyId)).toEqual(['bob', 'alice']);
+  });
+
+  it('rejects a fresh v1 proposal unless legacy acceptance is explicit (OMN-165)', async () => {
+    await expect(acceptChannel(proposal(), undefined, 1, {
+      allowShortContestDelay: true,
+      localPublicKeyDigest: bob.publicKeyDigest,
+    })).rejects.toThrow(/v2 channel domain/);
   });
 
   it('rejects a proposal whose local party is not this signer', async () => {
@@ -72,17 +79,20 @@ describe('channel proposal identity binding', () => {
 
     await expect(acceptChannel(withAddress, undefined, 1, {
       allowShortContestDelay: true,
+      allowLegacyV1Proposal: true,
       localPublicKeyDigest: alice.publicKeyDigest,
       localSettlementAddress: local,
     })).rejects.toThrow(/does not match this host/);
 
     await expect(acceptChannel(withAddress, undefined, 1, {
       allowShortContestDelay: true,
+      allowLegacyV1Proposal: true,
       localPublicKeyDigest: alice.publicKeyDigest,
     })).rejects.toThrow(/pass localSettlementAddress/);
 
     const channel = await acceptChannel(withAddress, undefined, 1, {
       allowShortContestDelay: true,
+      allowLegacyV1Proposal: true,
       localPublicKeyDigest: alice.publicKeyDigest,
       localSettlementAddress: attacker,
     });

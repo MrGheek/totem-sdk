@@ -103,6 +103,9 @@ export function planMeterTreasuryComposition(params: {
   if (!(config.payerPartyId in balances) || !(config.payeePartyId in balances)) {
     throw new Error('payment: unknown party');
   }
+  if ((balances[config.payerPartyId] ?? 0n) < charge) {
+    throw new Error(`payment: charge ${charge} exceeds the payer balance`);
+  }
   const newBalances: Record<string, bigint> = { ...balances };
   newBalances[config.payerPartyId] -= charge;
   newBalances[config.payeePartyId] += charge;

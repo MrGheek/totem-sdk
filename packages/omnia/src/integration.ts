@@ -196,6 +196,7 @@ function stateRequestKey(channelId: string, state: SignedChannelState): string {
     String(state.sequence),
     balances.join(','),
     htlcs.join(','),
+    JSON.stringify(state.programTransition ?? null, (_key, value) => (typeof value === 'bigint' ? `${value.toString()}n` : value)),
   ].join('|'))));
   return `${channelId}:${state.sequence}:${commitment}`;
 }

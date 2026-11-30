@@ -35,7 +35,7 @@ import { ChannelStatusError, SigningIndexMonotonicityError } from './errors.js';
 import { mergeClosePackages, verifyClosePackage } from './close-package.js';
 import { computeProgramUpdateDigestHex, resolveChannelProgram } from './program.js';
 import { enforceUpdateGuards, releaseUpdateGuard } from './guards.js';
-import { confirmationsAt } from './chain-truth.js';
+import { coinStateValue, confirmationsAt } from './chain-truth.js';
 import { canonicalizeProgramTransition } from './transition.js';
 
 /**
@@ -312,6 +312,12 @@ export async function finalizeChannelOpening(
     });
   }
 
+  // OMN-167: the bytes being broadcast must match the digest the witness signed.
+  if (Buffer.from(computeOmniaTxDigest(plan.fundingDraft)).toString('hex')
+    !== Buffer.from(plan.fundingDigest).toString('hex')) {
+    throw new Error('funding draft does not match the signed funding digest');
+  }
+
   let fundingTxId: string;
   if (chainProvider.submitTransaction) {
     const submitted = await chainProvider.submitTransaction(plan.fundingTxBytes, fundingWitness);
@@ -459,6 +465,12 @@ export interface AcceptChannelOptions {
   remoteTransportPubkey?: string;
   /** Reject network proposals when no chain provider is available. */
   requireChainProvider?: boolean;
+  /**
+   * OMN-165: accept a legacy v1 script (no channel domain) for a *new*
+   * proposal. Off by default; a fresh proposal must be v2 so two channels
+   * between the same parties cannot share one script.
+   */
+  allowLegacyV1Proposal?: boolean;
 }
 
 export async function acceptChannel(
@@ -539,8 +551,14 @@ export async function acceptChannel(
     domainId: proposal.channelId,
   });
   if (script !== proposal.fundingScript) {
-    // Legacy v1 proposal (no channel domain). New channels are always v2; accept
-    // an existing v1 proposal only when its script matches exactly.
+    // OMN-165: legacy v1 proposals are opt-in only. A new v1 channel would
+    // share its script with every other v1 channel between the same parties.
+    if (options?.allowLegacyV1Proposal !== true) {
+      throw new Error(
+        'Script mismatch: a new proposal must use the v2 channel domain '
+        + '(pass allowLegacyV1Proposal only to re-accept an existing v1 channel)',
+      );
+    }
     const legacy = program.buildScript(parties, { contestDelayBlocks: proposal.contestDelayBlocks });
     if (legacy !== proposal.fundingScript) {
       throw new Error('Script mismatch: recomputed script does not match proposal');
@@ -862,12 +880,6 @@ export function activateChannel(channel: OmniaChannel): OmniaChannel {
 export interface ConfirmUpdateOptions {
   /** Coin id of the confirmed update output. */
   coinId: string;
-}
-
-function coinStateValue(coin: { state?: unknown[] }, port: number): string | null {
-  const value = coin.state?.[port];
-  if (value === undefined || value === null) return null;
-  return String(value);
 }
 
 /**

@@ -632,6 +632,22 @@ function validateHtlcSet(
           errors.push(`HTLC ${h.htlcId} terms changed while still pending`);
         }
       }
+      // OMN-164: a terminal record is historical fact; it cannot be relabelled
+      // or edited by a later co-signed state.
+      if (prior.status !== 'pending') {
+        if (
+          prior.status !== h.status
+          || prior.amount !== h.amount
+          || prior.hashlock.toLowerCase() !== h.hashlock.toLowerCase()
+          || prior.timeoutBlock !== h.timeoutBlock
+          || prior.direction !== h.direction
+          || prior.senderPublicKeyDigest !== h.senderPublicKeyDigest
+          || prior.recipientPublicKeyDigest !== h.recipientPublicKeyDigest
+          || normalizeAddressValue(prior.htlcAddress) !== normalizeAddressValue(h.htlcAddress)
+        ) {
+          errors.push(`HTLC ${h.htlcId} terminal record was rewritten`);
+        }
+      }
       // OMN-061/133: a terminal transition releases the lock, so it needs both
       // proof and the matching balance credit. Without the credit a payer can
       // "fulfil" its own payment while keeping the value.
@@ -672,8 +688,12 @@ function validateHtlcSet(
   }
 
   for (const prior of channel.pendingHTLCs) {
-    if (prior.status === 'pending' && !seen.has(prior.htlcId)) {
-      errors.push(`pending HTLC ${prior.htlcId} was removed without a terminal transition`);
+    if (!seen.has(prior.htlcId)) {
+      errors.push(
+        prior.status === 'pending'
+          ? `pending HTLC ${prior.htlcId} was removed without a terminal transition`
+          : `terminal HTLC ${prior.htlcId} was removed from history`,
+      );
     }
   }
 }

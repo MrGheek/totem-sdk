@@ -709,7 +709,7 @@ describe('@totemsdk/omnia — acceptChannel', () => {
       fundingCoinId: '0x' + 'aa'.repeat(32),
     };
     const provider = makeConfirmingProvider(proposal.fundingCoinId, 1000n, '0x00', address);
-    const channel = await acceptChannel(proposal, provider as any, 1, { localPublicKeyDigest: ALICE_PKD, localSettlementAddress: ALICE_SETTLEMENT });
+    const channel = await acceptChannel(proposal, provider as any, 1, { allowLegacyV1Proposal: true, localPublicKeyDigest: ALICE_PKD, localSettlementAddress: ALICE_SETTLEMENT });
     expect(channel.status).toBe('active');
     expect(channel.totalValue).toBe(1000n);
     expect(channel.balances.alice).toBe(600n);
@@ -732,7 +732,7 @@ describe('@totemsdk/omnia — acceptChannel', () => {
       fundingCoinId: '0x' + 'aa'.repeat(32),
       contestDelayBlocks: 0,
     };
-    await expect(acceptChannel(proposal as any, undefined, 1, { localPublicKeyDigest: ALICE_PKD, localSettlementAddress: ALICE_SETTLEMENT }))
+    await expect(acceptChannel(proposal as any, undefined, 1, { allowLegacyV1Proposal: true, localPublicKeyDigest: ALICE_PKD, localSettlementAddress: ALICE_SETTLEMENT }))
       .rejects.toThrow(/below the 256-block minimum/);
   });
 
@@ -750,7 +750,7 @@ describe('@totemsdk/omnia — acceptChannel', () => {
       fundingCoinId: '0x' + 'aa'.repeat(32),
       contestDelayBlocks: 0,
     };
-    const channel = await acceptChannel(proposal as any, undefined, 1, { allowShortContestDelay: true, ...{ localPublicKeyDigest: ALICE_PKD, localSettlementAddress: ALICE_SETTLEMENT } });
+    const channel = await acceptChannel(proposal as any, undefined, 1, { allowShortContestDelay: true, allowLegacyV1Proposal: true, localPublicKeyDigest: ALICE_PKD, localSettlementAddress: ALICE_SETTLEMENT });
     expect(channel.status).toBe('funding_pending');
   });
 
@@ -766,7 +766,7 @@ describe('@totemsdk/omnia — acceptChannel', () => {
       fundingTxId: '0xtxpow0',
       fundingCoinId: '0x' + 'aa'.repeat(32),
     };
-    await expect(acceptChannel(proposal, undefined, 1, { localPublicKeyDigest: ALICE_PKD, localSettlementAddress: ALICE_SETTLEMENT })).rejects.toThrow('Script mismatch');
+    await expect(acceptChannel(proposal, undefined, 1, { allowLegacyV1Proposal: true, localPublicKeyDigest: ALICE_PKD, localSettlementAddress: ALICE_SETTLEMENT })).rejects.toThrow('Script mismatch');
   });
 });
 
@@ -2457,9 +2457,12 @@ describe('@totemsdk/omnia — unilateral close lifecycle', () => {
     return {
       ...makeMockChainProvider(),
       getTip: jest.fn(async () => ({ block: 100, hash: '0x64' })),
-      // No transaction body by default: the lineage check is skipped, which is
-      // the documented behaviour for adapters that cannot look transactions up.
-      getTransaction: jest.fn(async () => null),
+      // The update transaction spends the channel's funding coin (OMN-166).
+      getTransaction: jest.fn(async (txpowid: string) => ({
+        txpowid,
+        inputs: [{ coinId: '0x' + 'aa'.repeat(32) }],
+        outputs: [],
+      })),
       getCoin: jest.fn(async (id: string) => ({
         coinId: id,
         address: fundingAddress,
@@ -2624,7 +2627,6 @@ describe('@totemsdk/omnia — unilateral close lifecycle', () => {
       { alice: 500n, bob: 500n },
     );
     const chainProvider = makeUnilateralProvider(updatedChannel.fundingAddress, signedState);
-    chainProvider.getTransaction.mockResolvedValue(null);
     const started = await startUnilateralClose(
       { ...updatedChannel, latestState: signedState },
       chainProvider as any,
@@ -2632,6 +2634,8 @@ describe('@totemsdk/omnia — unilateral close lifecycle', () => {
     );
     chainProvider.getTip.mockResolvedValueOnce({ block: 101, hash: '0x65' });
     const recorded = await recordUnilateralUpdateCoin(started.channel, UPDATE_COIN, chainProvider as any);
+    // The settlement transaction is not visible to the confirmation step.
+    chainProvider.getTransaction.mockResolvedValue(null);
     chainProvider.getTip.mockResolvedValueOnce({ block: started.contestDeadlineBlock, hash: '0xready' });
     const broadcast = await finalizeUnilateralClose(recorded, chainProvider as any, MOCK_BROADCAST_PROOFS);
 
@@ -3561,7 +3565,7 @@ describe('@totemsdk/omnia — chain truth', () => {
         }),
         getTip: jest.fn(async () => ({ block: 2, hash: '0x02' })),
       };
-      const pending = acceptChannel(proposalFor(script) as any, provider as any, 1, { localPublicKeyDigest: ALICE_PKD, localSettlementAddress: ALICE_SETTLEMENT });
+      const pending = acceptChannel(proposalFor(script) as any, provider as any, 1, { allowLegacyV1Proposal: true, localPublicKeyDigest: ALICE_PKD, localSettlementAddress: ALICE_SETTLEMENT });
       await jest.advanceTimersByTimeAsync(2500);
       const channel = await pending;
       expect(provider.getCoin.mock.calls.length).toBeGreaterThanOrEqual(3);
@@ -3579,7 +3583,7 @@ describe('@totemsdk/omnia — chain truth', () => {
       })),
       getTip: jest.fn(async () => ({ block: 10, hash: '0x0a' })),
     };
-    const channel = await acceptChannel(proposalFor(script) as any, provider as any, 1, { localPublicKeyDigest: ALICE_PKD, localSettlementAddress: ALICE_SETTLEMENT });
+    const channel = await acceptChannel(proposalFor(script) as any, provider as any, 1, { allowLegacyV1Proposal: true, localPublicKeyDigest: ALICE_PKD, localSettlementAddress: ALICE_SETTLEMENT });
     expect(channel.status).toBe('funding_pending');
   });
 
@@ -3591,7 +3595,7 @@ describe('@totemsdk/omnia — chain truth', () => {
       })),
       getTip: jest.fn(async () => ({ block: 10, hash: '0x0a' })),
     };
-    const channel = await acceptChannel(proposalFor(script) as any, provider as any, 1, { localPublicKeyDigest: ALICE_PKD, localSettlementAddress: ALICE_SETTLEMENT });
+    const channel = await acceptChannel(proposalFor(script) as any, provider as any, 1, { allowLegacyV1Proposal: true, localPublicKeyDigest: ALICE_PKD, localSettlementAddress: ALICE_SETTLEMENT });
     expect(channel.status).toBe('funding_pending');
   });
 

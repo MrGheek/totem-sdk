@@ -244,6 +244,13 @@ export function validateProgramComposition(
       throw new Error(`program-composition: unknown manifest ${component.manifestHash}`);
     }
     validateChannelProgramManifest(manifest);
+    // OMN-163: the resolver must return the manifest the component named.
+    if (manifest.semanticHash !== component.manifestHash) {
+      throw new Error(
+        `program-composition: resolver returned manifest ${manifest.semanticHash} `
+        + `for requested hash ${component.manifestHash}`,
+      );
+    }
     manifests.set(component.instanceId, manifest);
   }
 

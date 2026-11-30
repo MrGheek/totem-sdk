@@ -187,12 +187,22 @@ describe('RelayOmniaOperations', () => {
     expect(result.settlementTxId).toBe('t1');
   });
 
-  it('closeChannel marks the channel closed', async () => {
-    const channels = new Map([['c1', channel()]]);
-    const { operations } = ops(channels);
-    const result = (await operations.closeChannel!({ channelId: 'c1' })) as { success: boolean };
+  it('refuses to close a live channel and records a closing one (OMN-168)', async () => {
+    const live = new Map([['c1', channel()]]);
+    const { operations } = ops(live);
+    const refused = (await operations.closeChannel!({ channelId: 'c1' })) as {
+      success: boolean;
+      errorCode: string;
+    };
+    expect(refused.success).toBe(false);
+    expect(refused.errorCode).toBe('CHANNEL_LIVE');
+    expect(live.get('c1')?.status).toBe('active');
+
+    const closing = new Map([['c1', channel({ status: 'closing_mutual' })]]);
+    const { operations: closingOps } = ops(closing);
+    const result = (await closingOps.closeChannel!({ channelId: 'c1' })) as { success: boolean };
     expect(result.success).toBe(true);
-    expect(channels.get('c1')?.status).toBe('closed');
+    expect(closing.get('c1')?.status).toBe('closed');
   });
 
   it('throws on an unknown channel', async () => {

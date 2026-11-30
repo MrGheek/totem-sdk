@@ -318,7 +318,20 @@ export function createRelayOmniaOperations(
       const channelId = reqString(params, 'channelId');
       const channel = channels.get(channelId);
       if (!channel) throw new Error(`Channel ${channelId} not found`);
-      channels.set(channelId, markChannelClosed(channel));
+      // OMN-168: closing is not a local status flip. A live channel must be
+      // settled or unilaterally closed; this helper only records a channel that
+      // is already closing/closed.
+      if (channel.status === 'active' || channel.status === 'funding_pending') {
+        return {
+          success: false,
+          channelId,
+          error: 'Channel is live: settle it or start a unilateral close first',
+          errorCode: 'CHANNEL_LIVE',
+        };
+      }
+      if (channel.status !== 'closed') {
+        channels.set(channelId, markChannelClosed(channel));
+      }
       return { success: true, channelId };
     },
   };

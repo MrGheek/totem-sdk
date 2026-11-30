@@ -142,6 +142,34 @@ describe('RFC-078 co-sign hardening', () => {
     ]));
   });
 
+  it('rejects rewriting a terminal HTLC record (OMN-164)', () => {
+    const hashlock = '0x' + 'ab'.repeat(32);
+    const terminal: HTLCRecord = {
+      htlcId: 'h1',
+      amount: 100n,
+      hashlock,
+      timeoutBlock: 100n,
+      direction: 'offered',
+      status: 'fulfilled',
+      htlcAddress: HTLCHelper.createHTLC(pkA, pkB, hashlock, 100n).address,
+      senderPublicKeyDigest: pkA,
+      recipientPublicKeyDigest: pkB,
+    };
+    const channelWithHistory = {
+      ...channel(),
+      balances: { alice: 500n, bob: 500n },
+      pendingHTLCs: [terminal],
+    } as OmniaChannel;
+
+    const verdict = validateStateForCoSign(channelWithHistory, state({
+      balances: { alice: 500n, bob: 500n },
+      pendingHTLCs: [{ ...terminal, status: 'timed_out' }],
+    }));
+    expect(verdict.errors).toEqual(expect.arrayContaining([
+      expect.stringMatching(/terminal record was rewritten/),
+    ]));
+  });
+
   it('binds a pending HTLC payout address to its terms (OMN-128)', () => {
     const hashlock = '0x' + 'ab'.repeat(32);
     const derived = HTLCHelper.createHTLC(pkA, pkB, hashlock, 100n).address;

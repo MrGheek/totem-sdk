@@ -16,6 +16,26 @@ export interface ChainCoinView {
  * confirmation height silently treats an unconfirmed coin as deeply confirmed.
  * Calling code must treat `null` as unconfirmed (fail closed).
  */
+/** OMN-161: read a state port from either a port-object list or an index array. */
+export function coinStateValue(
+  coin: { state?: unknown[] } | null | undefined,
+  port: number,
+): string | null {
+  const state = coin?.state;
+  if (!Array.isArray(state)) return null;
+  const portEntries = state.filter(
+    (entry) => entry !== null && typeof entry === 'object' && 'port' in (entry as object),
+  );
+  if (portEntries.length > 0) {
+    const match = portEntries.find((entry) => Number((entry as { port: unknown }).port) === port);
+    if (!match) return null;
+    const value = (match as { value?: unknown }).value;
+    return value === undefined || value === null ? null : String(value);
+  }
+  const indexed = state[port];
+  return indexed === undefined || indexed === null ? null : String(indexed);
+}
+
 export function coinCreatedBlock(coin: ChainCoinView | null | undefined): number | null {
   if (!coin || coin.created === undefined || coin.created === null) return null;
   const value = Number(coin.created);

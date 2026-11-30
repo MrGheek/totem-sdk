@@ -1,6 +1,6 @@
 # Canary findings
 
-Generated 2026-11-30T10:57:24.640Z. 241 findings, 71 open.
+Generated 2026-11-30T11:20:46.929Z. 241 findings, 61 open.
 
 sdk-defect: 207 · environment-blocked: 1 · sdk-gap: 31 · canary-coverage: 2
 
@@ -186,16 +186,16 @@ sdk-defect: 207 · environment-blocked: 1 · sdk-gap: 31 · canary-coverage: 2
 | `OMN-060` | medium | sdk-defect | fixed | `@totemsdk/omnia-factory` | Factory funding omitted the participant-root commitment its script pins |
 | `OMN-065` | medium | sdk-defect | fixed | `@totemsdk/kissvm`, `@totemsdk/core-wasm` | Rust/WASM CHECKSIG cannot verify a tree signature (the on-chain form) |
 | `OMN-073` | medium | sdk-defect | fixed | `@totemsdk/omnia-lsp-provider`, `@totemsdk/omnia-lsp` | Decimal parsing in the LSP truncates precision and mis-signs negative input |
-| `OMN-159` | medium | sdk-gap | open | `@totemsdk/omnia` | A STATE_UPDATE retry key ignores the program transition, so a different program state is ACKed without validation |
+| `OMN-159` | medium | sdk-gap | fixed | `@totemsdk/omnia` | A STATE_UPDATE retry key ignores the program transition, so a different program state is ACKed without validation |
 | `OMN-160` | medium | sdk-gap | fixed | `@totemsdk/omnia` | acceptChannel never checks the funding coin's state, so a coin no update can spend is reported active |
-| `OMN-161` | medium | sdk-defect | open | `@totemsdk/omnia` | confirmUpdateBroadcast reads coin state by array index while the rest of the SDK reads it by port |
+| `OMN-161` | medium | sdk-defect | fixed | `@totemsdk/omnia` | confirmUpdateBroadcast reads coin state by array index while the rest of the SDK reads it by port |
 | `OMN-162` | medium | sdk-gap | open | `@totemsdk/omnia` | On the hosted relay, peer identity is whatever the relay puts in env.from |
-| `OMN-163` | medium | sdk-gap | open | `@totemsdk/omnia` | Program manifests and compositions are not bound to the program or the requested hash |
-| `OMN-164` | medium | sdk-gap | open | `@totemsdk/omnia` | Terminal HTLC records are outside the signed bytes and can be rewritten or relabelled |
-| `OMN-165` | medium | sdk-defect | open | `@totemsdk/omnia`, `@totemsdk/omnia-host` | The legacy v1 script fallback lets a peer open a new channel without the OMN-097 domain |
-| `OMN-166` | medium | sdk-defect | open | `@totemsdk/omnia` | The OMN-100 lineage guard queries a coin id as a txpow id and inverts the spend predicate |
-| `OMN-167` | medium | sdk-gap | open | `@totemsdk/omnia` | The reference funding-witness builder signs an unverified caller-supplied plan digest |
-| `OMN-168` | medium | sdk-defect | open | `@totemsdk/omnia` | The relay client's closeChannel marks a live channel closed and reports success |
+| `OMN-163` | medium | sdk-gap | fixed | `@totemsdk/omnia` | Program manifests and compositions are not bound to the program or the requested hash |
+| `OMN-164` | medium | sdk-gap | fixed | `@totemsdk/omnia` | Terminal HTLC records are outside the signed bytes and can be rewritten or relabelled |
+| `OMN-165` | medium | sdk-defect | fixed | `@totemsdk/omnia`, `@totemsdk/omnia-host` | The legacy v1 script fallback lets a peer open a new channel without the OMN-097 domain |
+| `OMN-166` | medium | sdk-defect | fixed | `@totemsdk/omnia` | The OMN-100 lineage guard queries a coin id as a txpow id and inverts the spend predicate |
+| `OMN-167` | medium | sdk-gap | fixed | `@totemsdk/omnia` | The reference funding-witness builder signs an unverified caller-supplied plan digest |
+| `OMN-168` | medium | sdk-defect | fixed | `@totemsdk/omnia` | The relay client's closeChannel marks a live channel closed and reports success |
 | `OMN-169` | medium | sdk-gap | open | `@totemsdk/omnia-factory`, `@totemsdk/omnia-host` | FACTORY_FINALIZED can activate an unfunded factory with peer-chosen funding references |
 | `OMN-170` | medium | sdk-gap | open | `@totemsdk/omnia-factory` | The per-party escape successor is not pinned to the escape clock, party root or sequence |
 | `OMN-171` | medium | sdk-gap | open | `@totemsdk/omnia-factory` | Virtual-channel plans are applied without being bound to the factory state they were built from |
@@ -234,8 +234,8 @@ sdk-defect: 207 · environment-blocked: 1 · sdk-gap: 31 · canary-coverage: 2
 | `sdk-gap:integration-gates` | medium | sdk-gap | open | `@totemsdk/agent-policy`, `@totemsdk/authority`, `@totemsdk/chain-provider`, `@totemsdk/connect`, `@totemsdk/decision`, `@totemsdk/edge`, `@totemsdk/governance`, `@totemsdk/identity`, `@totemsdk/intelligence`, `@totemsdk/kissvm`, `@totemsdk/liquidity-bond`, `@totemsdk/lookup-client`, `@totemsdk/lookup-node`, `@totemsdk/lookup-protocol`, `@totemsdk/manifest`, `@totemsdk/mcp-server`, `@totemsdk/omnia-factory`, `@totemsdk/omnia-host`, `@totemsdk/omnia-lsp`, `@totemsdk/omnia-lsp-provider`, `@totemsdk/omnia-pool`, `@totemsdk/omnia-router`, `@totemsdk/p2p-hub`, `@totemsdk/pear`, `@totemsdk/provider-bond`, `@totemsdk/minima-rpc`, `@totemsdk/pubsub-transport`, `@totemsdk/qvac`, `@totemsdk/realtime`, `@totemsdk/recursive-mast`, `@totemsdk/root-identity`, `@totemsdk/se-server`, `@totemsdk/server`, `@totemsdk/storage`, `@totemsdk/stream-transport`, `@totemsdk/tx-builder`, `@totemsdk/txpow`, `@totemsdk/wallet-adapter`, `@totemsdk/wots-lease`, `@totemsdk/entity`, `@totemsdk/eefi`, `@totemsdk/replication`, `@totemsdk/vtxo`, `@totemsdk/claim`, `@totemsdk/experience` | 45 publishable packages declare no test:integration gate |
 | `CAN-003` | low | sdk-defect | fixed | `@totemsdk/omnia-host`, `@totemsdk/lookup-node` | Two unit suites exceed Jest's 5s default timeout under load |
 | `OMN-018` | low | sdk-gap | open | `@totemsdk/omnia-host` | Auto-approval has no mandatory bound (hardening, not a defect) |
-| `OMN-204` | low | sdk-defect | open | `@totemsdk/omnia` | planMeterTreasuryComposition charges more than the payer holds |
-| `OMN-205` | low | sdk-defect | open | `@totemsdk/omnia` | The signing watermark is not released when durable-intent admission throws |
+| `OMN-204` | low | sdk-defect | fixed | `@totemsdk/omnia` | planMeterTreasuryComposition charges more than the payer holds |
+| `OMN-205` | low | sdk-defect | fixed | `@totemsdk/omnia` | The signing watermark is not released when durable-intent admission throws |
 | `OMN-206` | low | sdk-gap | open | `@totemsdk/omnia-factory` | assembleFactorySettlement verifies signatures against a digest it never recomputes |
 | `OMN-207` | low | sdk-defect | open | `@totemsdk/omnia-factory` | assertFactoryCheckpointTransition does not model the covenant it documents |
 | `OMN-208` | low | sdk-defect | open | `@totemsdk/omnia-host` | config.readOnly is ignored when signing dependencies are injected |

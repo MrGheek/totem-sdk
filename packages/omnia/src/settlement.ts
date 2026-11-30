@@ -28,7 +28,7 @@ import { toRawMinima } from './transactions.js';
 import { verifyClosePackage } from './close-package.js';
 import { verifyChannelSignature } from './wots.js';
 import { resolveSettlementAddresses } from './addresses.js';
-import { channelContestDelay, coinCreatedBlock, confirmationsAt } from './chain-truth.js';
+import { channelContestDelay, coinCreatedBlock, coinStateValue, confirmationsAt } from './chain-truth.js';
 import {
   assertBroadcastProofs,
   closePackageSignatureBytes,
@@ -41,14 +41,6 @@ function normalizeHex(value: string): string {
 }
 
 /** Read a state port from a coin as a string. */
-function coinStateValue(coin: { state?: unknown[] }, port: number): string | null {
-  const entry = coin.state
-    ?.map((sv) => sv as { port?: number; value?: unknown })
-    .find((sv) => sv.port === port);
-  if (!entry || entry.value === undefined || entry.value === null) return null;
-  return String(entry.value);
-}
-
 export interface ProposeSettlementOptions {
   /** Explicit signer — falls back to channel.localSigner when not provided. */
   signer?: ChannelSigner;
@@ -574,15 +566,29 @@ export async function recordUnilateralUpdateCoin(
     throw new Error(`Update output coin ${coinId} carries token ${coin.tokenid}, not ${channel.tokenId}`);
   }
 
-  // Lineage, when the adapter can serve the transaction body: the update must
-  // spend the live channel coin. Only the transaction proves provenance.
-  const transaction = await chainProvider.getTransaction?.(channel.latestCoinId ?? channel.fundingCoinId);
-  if (transaction && transaction.txpowid) {
+  // OMN-166: the update must be produced by the recorded update transaction,
+  // and that transaction must spend the live channel coin.
+  if (chainProvider.getTransaction) {
+    const updateTxpowId = closeState.updateTxpowId;
+    if (!updateTxpowId) {
+      throw new Error('Cannot prove update coin lineage: no update transaction id was recorded');
+    }
+    const transaction = await chainProvider.getTransaction(updateTxpowId);
+    if (!transaction) {
+      throw new Error(`Cannot prove update coin lineage: transaction ${updateTxpowId} is not visible`);
+    }
+    const predecessor = channel.latestCoinId ?? channel.fundingCoinId;
     const spendsPredecessor = transaction.inputs.some(
-      (input) => normalizeHex(input.coinId) === normalizeHex(channel.latestCoinId ?? channel.fundingCoinId),
+      (input) => normalizeHex(input.coinId) === normalizeHex(predecessor),
     );
     if (!spendsPredecessor) {
       throw new Error(`Update output coin ${coinId} was not produced by a transaction spending the channel coin`);
+    }
+    const produced = transaction.outputs.some(
+      (output) => output.coinId !== undefined && normalizeHex(output.coinId) === normalizeHex(coinId),
+    );
+    if (transaction.outputs.length > 0 && !produced) {
+      throw new Error(`Update output coin ${coinId} is not an output of transaction ${updateTxpowId}`);
     }
   }
 
