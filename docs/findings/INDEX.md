@@ -1,8 +1,8 @@
 # Canary findings
 
-Generated 2026-11-27T06:45:41.835Z. 152 findings, 14 open.
+Generated 2026-11-30T09:39:14.514Z. 241 findings, 103 open.
 
-sdk-defect: 143 · environment-blocked: 1 · sdk-gap: 6 · canary-coverage: 2
+sdk-defect: 207 · environment-blocked: 1 · sdk-gap: 31 · canary-coverage: 2
 
 | id | severity | kind | status | packages | title |
 |---|---|---|---|---|---|
@@ -32,6 +32,11 @@ sdk-defect: 143 · environment-blocked: 1 · sdk-gap: 6 · canary-coverage: 2
 | `OMN-108` | critical | sdk-defect | fixed | `@totemsdk/omnia`, `@totemsdk/omnia-host` | Signing admission reads an unreadable journal as "no history" |
 | `OMN-110` | critical | sdk-defect | fixed | `@totemsdk/liquidity-bond`, `@totemsdk/omnia-pool` | A liquidity position can become active without funding evidence |
 | `OMN-111` | critical | sdk-defect | fixed | `@totemsdk/omnia-pool`, `@totemsdk/liquidity-bond` | One accepted commitment can create multiple liquidity positions |
+| `OMN-128` | critical | sdk-defect | open | `@totemsdk/omnia`, `@totemsdk/omnia-host` | A pending HTLC's payout address is not bound by the co-sign validator |
+| `OMN-129` | critical | sdk-defect | open | `@totemsdk/omnia`, `@totemsdk/omnia-host` | The acceptor adopts the initiator's settlement address for its own payout |
+| `OMN-130` | critical | sdk-defect | open | `@totemsdk/omnia-factory`, `@totemsdk/omnia-host` | Factory payout addresses are derived with the wrong encoding, making escape outputs unspendable |
+| `OMN-131` | critical | sdk-defect | open | `@totemsdk/omnia-host`, `@totemsdk/omnia-splice`, `@totemsdk/omnia` | An inbound SPLICE_PROPOSAL quiesces a live channel before authentication or validation, with no rollback |
+| `OMN-132` | critical | sdk-defect | open | `@totemsdk/omnia-host`, `@totemsdk/omnia-factory` | VC_FINALIZED stores the peer's channel object and may reuse an existing channel id |
 | `CAN-001` | high | sdk-defect | fixed | `@totemsdk/omnia`, `@totemsdk/omnia-host`, `@totemsdk/tx-builder` | Channel funding draft silently drops the unspent part of the funding coin |
 | `CAN-002` | high | sdk-defect | fixed | `@totemsdk/proof`, `@totemsdk/manifest` | Manifest proofs are not bound to the manifest they attest |
 | `CAN-004` | high | sdk-defect | fixed | `@totemsdk/omnia`, `@totemsdk/omnia-host` | Non-custodial channel open races the chain: the acceptor validates the funding coin before it can be mined |
@@ -131,6 +136,32 @@ sdk-defect: 143 · environment-blocked: 1 · sdk-gap: 6 · canary-coverage: 2
 | `OMN-125` | high | sdk-defect | fixed | `@totemsdk/omnia-pool`, `@totemsdk/liquidity-bond` | Fee earn-proofs can be appended more than once |
 | `OMN-126` | high | sdk-defect | fixed | `@totemsdk/txpow` | The TxPoW work verifier fails open when parsing fails |
 | `OMN-127` | high | sdk-defect | fixed | `@totemsdk/omnia-factory` | Virtual-channel planning accepts the same participant twice |
+| `OMN-133` | high | sdk-defect | open | `@totemsdk/omnia`, `@totemsdk/omnia-host` | A fulfilled HTLC is not bound to a credit for its recipient, so the payer can reverse a locked payment |
+| `OMN-134` | high | sdk-gap | open | `@totemsdk/omnia` | Meter updates carry their own price, so the charge is chosen by the proposer |
+| `OMN-135` | high | sdk-gap | open | `@totemsdk/omnia`, `@totemsdk/omnia-pool` | Registry-root anchoring verifies a field no signature covers |
+| `OMN-136` | high | sdk-defect | open | `@totemsdk/omnia` | The relay client's pay reports success before the counterparty co-signs |
+| `OMN-137` | high | sdk-gap | open | `@totemsdk/omnia`, `@totemsdk/omnia-host` | The state finalizer does not enforce WOTS leaf separation, and submitSplice skips the host's guard |
+| `OMN-138` | high | sdk-defect | open | `@totemsdk/omnia` | Token-scale channels can never record their unilateral update coin |
+| `OMN-139` | high | sdk-defect | open | `@totemsdk/omnia` | Treasury spend cap is not bound to any movement of funds |
+| `OMN-140` | high | sdk-defect | open | `@totemsdk/omnia` | Unilateral settlement confirmation accepts any visible transaction and counts the tip block as a confirmation |
+| `OMN-141` | high | sdk-defect | open | `@totemsdk/omnia-factory` | Coloured-token factory checkpoints and escapes mix scaled token units with raw atoms |
+| `OMN-142` | high | sdk-defect | open | `@totemsdk/omnia-factory` | saveFactory accepts a different record at the same sequence, rolling back status and allocations |
+| `OMN-143` | high | sdk-defect | open | `@totemsdk/omnia-factory`, `@totemsdk/omnia`, `@totemsdk/omnia-relay` | The coordination factory handler signs a peer-supplied funding commitment without rebuilding it |
+| `OMN-144` | high | sdk-defect | open | `@totemsdk/omnia-host` | MFA accepts a TOTP code generated at any past time and never consumes challenge attempts |
+| `OMN-145` | high | sdk-defect | open | `@totemsdk/omnia-host`, `@totemsdk/omnia` | Prepared submissions commit the prepare-time snapshot, discarding newer co-signed state |
+| `OMN-146` | high | sdk-defect | open | `@totemsdk/omnia-host`, `@totemsdk/omnia` | The custody and MFA signing gate is unreachable for every host signing path |
+| `OMN-147` | high | sdk-defect | open | `@totemsdk/omnia-host`, `@totemsdk/omnia-factory` | Two outstanding virtual-channel acceptances can be finalized out of order, creating unbacked capacity |
+| `OMN-148` | high | sdk-defect | open | `@totemsdk/omnia-lsp-provider` | Provider capacity stops counting a commitment the moment its quote is redeemed |
+| `OMN-149` | high | sdk-defect | open | `@totemsdk/omnia-pool`, `@totemsdk/liquidity-bond` | A settled withdrawal can be re-approved and settled again with the same evidence |
+| `OMN-150` | high | sdk-gap | open | `@totemsdk/omnia-pool` | Allocation recovery is a caller-asserted verified flag, not a verifier result |
+| `OMN-151` | high | sdk-defect | open | `@totemsdk/omnia-pool`, `@totemsdk/agent-policy` | Autonomous rebalance authorizes one transaction draft and executes different balances |
+| `OMN-152` | high | sdk-defect | open | `@totemsdk/omnia-pool` | releaseAllocation frees the capital of allocations parked as settling |
+| `OMN-153` | high | sdk-defect | open | `@totemsdk/omnia-relay`, `@totemsdk/omnia` | An intermediary forwards with a one-block HTLC gap and never enforces the contest window |
+| `OMN-154` | high | sdk-defect | open | `@totemsdk/omnia-relay`, `@totemsdk/omnia-host`, `@totemsdk/connect` | payMultiHop executes a caller-supplied route without binding it to amount, recipient or token |
+| `OMN-155` | high | sdk-defect | open | `@totemsdk/omnia-router` | Cross-token routing is fee-only, so a worse exchange rate is preferred |
+| `OMN-156` | high | sdk-defect | open | `@totemsdk/omnia-splice`, `@totemsdk/omnia-host` | A splice-out with an empty withdrawAddress signs a draft that burns the withdrawn value |
+| `OMN-157` | high | sdk-gap | open | `@totemsdk/omnia-splice`, `@totemsdk/omnia-relay` | acceptSplice signs an arbitrary balance split with no entitlement rule |
+| `OMN-158` | high | sdk-defect | open | `@totemsdk/omnia-splice`, `@totemsdk/omnia-host` | The acceptor never persists or observes the successor channel after a splice |
 | `CAN-005` | medium | sdk-defect | open | `@totemsdk/omnia`, `@totemsdk/omnia-host` | The initiator discards the peer ERROR frame, so a rejected open reports only acknowledged=false |
 | `CAN-012` | medium | sdk-defect | fixed | `@totemsdk/omnia-splice` | Splice successor selection matches on address, token and amount only |
 | `CAN-015` | medium | sdk-defect | fixed | `@totemsdk/omnia-router` | Router rollback cannot release HTLCs early and reports failure as if liquidity were returned |
@@ -155,8 +186,66 @@ sdk-defect: 143 · environment-blocked: 1 · sdk-gap: 6 · canary-coverage: 2
 | `OMN-060` | medium | sdk-defect | fixed | `@totemsdk/omnia-factory` | Factory funding omitted the participant-root commitment its script pins |
 | `OMN-065` | medium | sdk-defect | fixed | `@totemsdk/kissvm`, `@totemsdk/core-wasm` | Rust/WASM CHECKSIG cannot verify a tree signature (the on-chain form) |
 | `OMN-073` | medium | sdk-defect | fixed | `@totemsdk/omnia-lsp-provider`, `@totemsdk/omnia-lsp` | Decimal parsing in the LSP truncates precision and mis-signs negative input |
-| `sdk-gap:integration-gates` | medium | sdk-gap | open | `@totemsdk/agent-policy`, `@totemsdk/authority`, `@totemsdk/chain-provider`, `@totemsdk/connect`, `@totemsdk/decision`, `@totemsdk/edge`, `@totemsdk/governance`, `@totemsdk/identity`, `@totemsdk/intelligence`, `@totemsdk/kissvm`, `@totemsdk/liquidity-bond`, `@totemsdk/lookup-client`, `@totemsdk/lookup-node`, `@totemsdk/lookup-protocol`, `@totemsdk/manifest`, `@totemsdk/mcp-server`, `@totemsdk/omnia-factory`, `@totemsdk/omnia-host`, `@totemsdk/omnia-lsp`, `@totemsdk/omnia-lsp-provider`, `@totemsdk/omnia-pool`, `@totemsdk/omnia-router`, `@totemsdk/p2p-hub`, `@totemsdk/pear`, `@totemsdk/provider-bond`, `@totemsdk/minima-rpc`, `@totemsdk/pubsub-transport`, `@totemsdk/qvac`, `@totemsdk/realtime`, `@totemsdk/recursive-mast`, `@totemsdk/root-identity`, `@totemsdk/se-server`, `@totemsdk/server`, `@totemsdk/storage`, `@totemsdk/stream-transport`, `@totemsdk/tx-builder`, `@totemsdk/txpow`, `@totemsdk/wallet-adapter`, `@totemsdk/wots-lease`, `@totemsdk/entity`, `@totemsdk/eefi`, `@totemsdk/replication`, `@totemsdk/vtxo`, `@totemsdk/claim` | 44 publishable packages declare no test:integration gate |
+| `OMN-159` | medium | sdk-gap | open | `@totemsdk/omnia` | A STATE_UPDATE retry key ignores the program transition, so a different program state is ACKed without validation |
+| `OMN-160` | medium | sdk-gap | open | `@totemsdk/omnia` | acceptChannel never checks the funding coin's state, so a coin no update can spend is reported active |
+| `OMN-161` | medium | sdk-defect | open | `@totemsdk/omnia` | confirmUpdateBroadcast reads coin state by array index while the rest of the SDK reads it by port |
+| `OMN-162` | medium | sdk-gap | open | `@totemsdk/omnia` | On the hosted relay, peer identity is whatever the relay puts in env.from |
+| `OMN-163` | medium | sdk-gap | open | `@totemsdk/omnia` | Program manifests and compositions are not bound to the program or the requested hash |
+| `OMN-164` | medium | sdk-gap | open | `@totemsdk/omnia` | Terminal HTLC records are outside the signed bytes and can be rewritten or relabelled |
+| `OMN-165` | medium | sdk-defect | open | `@totemsdk/omnia`, `@totemsdk/omnia-host` | The legacy v1 script fallback lets a peer open a new channel without the OMN-097 domain |
+| `OMN-166` | medium | sdk-defect | open | `@totemsdk/omnia` | The OMN-100 lineage guard queries a coin id as a txpow id and inverts the spend predicate |
+| `OMN-167` | medium | sdk-gap | open | `@totemsdk/omnia` | The reference funding-witness builder signs an unverified caller-supplied plan digest |
+| `OMN-168` | medium | sdk-defect | open | `@totemsdk/omnia` | The relay client's closeChannel marks a live channel closed and reports success |
+| `OMN-169` | medium | sdk-gap | open | `@totemsdk/omnia-factory`, `@totemsdk/omnia-host` | FACTORY_FINALIZED can activate an unfunded factory with peer-chosen funding references |
+| `OMN-170` | medium | sdk-gap | open | `@totemsdk/omnia-factory` | The per-party escape successor is not pinned to the escape clock, party root or sequence |
+| `OMN-171` | medium | sdk-gap | open | `@totemsdk/omnia-factory` | Virtual-channel plans are applied without being bound to the factory state they were built from |
+| `OMN-172` | medium | sdk-defect | open | `@totemsdk/omnia-host`, `@totemsdk/omnia` | Cooperative settlement and factory close are recorded as complete on broadcast |
+| `OMN-173` | medium | sdk-defect | open | `@totemsdk/omnia-host` | Durable host namespaces overlap by prefix, so maps resolve records of other types |
+| `OMN-174` | medium | sdk-defect | open | `@totemsdk/omnia-host`, `@totemsdk/omnia-router` | GoRoutingProvider never removes edges, drops targetTokenId and turns router failure into an unhandled rejection |
+| `OMN-175` | medium | sdk-defect | open | `@totemsdk/omnia-host` | MFA assertions accept a stale TOTP code because issuedAt is client-controlled |
+| `OMN-176` | medium | sdk-gap | open | `@totemsdk/omnia-host` | openChannel funds from any node-wallet coin the caller names; the configured source is only a default |
+| `OMN-177` | medium | sdk-defect | open | `@totemsdk/omnia-host` | Pairing accepts absent origins, trusts a body-supplied origin and never proves the device key |
+| `OMN-178` | medium | sdk-defect | open | `@totemsdk/omnia-host`, `@totemsdk/liquidity-bond` | Pool registry updates are read-modify-write across awaits with no pool-level lock |
+| `OMN-179` | medium | sdk-defect | open | `@totemsdk/omnia-host`, `@totemsdk/omnia-splice` | prepareSpliceIn/Out sends an unsigned placeholder that a conforming acceptor rejects after quiescing |
+| `OMN-180` | medium | sdk-defect | open | `@totemsdk/omnia-host` | The chain adapter's polling loop has no rejection handler and can crash the host |
+| `OMN-181` | medium | sdk-defect | open | `@totemsdk/omnia-host` | The reply cache is shared across peers and caches ERROR replies |
+| `OMN-182` | medium | sdk-defect | open | `@totemsdk/omnia-lsp` | OMN-073 left a second truncating decimal parser in ranking.ts |
+| `OMN-183` | medium | sdk-gap | open | `@totemsdk/omnia-lsp` | Quote verification never recomputes fees from the manifest |
+| `OMN-184` | medium | sdk-defect | open | `@totemsdk/omnia-lsp`, `@totemsdk/omnia-lsp-provider` | quoteId is outside the signed terms and redemption never binds the reservation |
+| `OMN-185` | medium | sdk-defect | open | `@totemsdk/omnia-lsp-provider` | A failed open permanently burns the consumer's quote |
+| `OMN-186` | medium | sdk-gap | open | `@totemsdk/omnia-lsp-provider` | The provider facade forwards a caller-supplied funding witness for its own input |
+| `OMN-187` | medium | sdk-defect | open | `@totemsdk/omnia-pool` | computePoolNAV counts unverified manual adjustments and written-off positions |
+| `OMN-188` | medium | sdk-gap | open | `@totemsdk/omnia-pool` | recordPoolFee derives the LP/operator split from a caller-supplied pool manifest |
+| `OMN-189` | medium | sdk-defect | open | `@totemsdk/omnia-pool`, `@totemsdk/omnia` | The live execution port cannot produce a channel settlement when a chain provider is configured |
+| `OMN-190` | medium | sdk-gap | open | `@totemsdk/omnia-pool` | The payout channel is taken from caller-controlled position metadata |
+| `OMN-191` | medium | sdk-gap | open | `@totemsdk/omnia-pool` | Withdraw, allocate and compound treat the caller's position as authoritative and write it over the registry |
+| `OMN-192` | medium | sdk-gap | open | `@totemsdk/omnia-pool`, `@totemsdk/liquidity-bond` | Withdrawal intents and payout evidence carry no asset binding |
+| `OMN-193` | medium | sdk-defect | open | `@totemsdk/omnia-relay` | payMultiHop locks the first hop before validating the onward expiry plan |
+| `OMN-194` | medium | sdk-defect | open | `@totemsdk/omnia-relay` | payMultiHop uses a fixed, caller-overridable 10-block spread and ignores contest windows |
+| `OMN-195` | medium | sdk-defect | open | `@totemsdk/omnia-relay` | The inbound forwarding handler accepts instructions from any bound peer |
+| `OMN-196` | medium | sdk-gap | open | `@totemsdk/omnia-relay`, `@totemsdk/core` | The wallet signer rewinds the one-time WOTS counter to the caller's leaf |
+| `OMN-197` | medium | sdk-defect | open | `@totemsdk/omnia-router` | executeCrossTokenPayment never binds the route to the payment request |
+| `OMN-198` | medium | sdk-defect | open | `@totemsdk/omnia-router` | planRouteExpiry ignores a swap hop's outbound channel |
+| `OMN-199` | medium | sdk-gap | open | `@totemsdk/omnia-router` | Router settlement is not journaled and the durable segment ledger has no caller |
+| `OMN-200` | medium | sdk-defect | open | `@totemsdk/omnia-splice` | A negative withdrawAmount satisfies conservation and builds a draft paying out more than the channel holds |
+| `OMN-201` | medium | sdk-defect | open | `@totemsdk/omnia-splice`, `@totemsdk/wots-lease` | A replayed SPLICE_PROPOSAL burns a fresh WOTS leaf and orphans the previous reservation |
+| `OMN-202` | medium | sdk-defect | open | `@totemsdk/omnia-splice`, `@totemsdk/omnia` | splice-tx ignores tokenScale, declaring coloured-channel amounts 10^scale too large |
+| `OMN-203` | medium | sdk-defect | open | `@totemsdk/omnia-splice` | The coordination finalize path can never broadcast a splice and silently advances without one |
+| `sdk-gap:integration-gates` | medium | sdk-gap | open | `@totemsdk/agent-policy`, `@totemsdk/authority`, `@totemsdk/chain-provider`, `@totemsdk/connect`, `@totemsdk/decision`, `@totemsdk/edge`, `@totemsdk/governance`, `@totemsdk/identity`, `@totemsdk/intelligence`, `@totemsdk/kissvm`, `@totemsdk/liquidity-bond`, `@totemsdk/lookup-client`, `@totemsdk/lookup-node`, `@totemsdk/lookup-protocol`, `@totemsdk/manifest`, `@totemsdk/mcp-server`, `@totemsdk/omnia-factory`, `@totemsdk/omnia-host`, `@totemsdk/omnia-lsp`, `@totemsdk/omnia-lsp-provider`, `@totemsdk/omnia-pool`, `@totemsdk/omnia-router`, `@totemsdk/p2p-hub`, `@totemsdk/pear`, `@totemsdk/provider-bond`, `@totemsdk/minima-rpc`, `@totemsdk/pubsub-transport`, `@totemsdk/qvac`, `@totemsdk/realtime`, `@totemsdk/recursive-mast`, `@totemsdk/root-identity`, `@totemsdk/se-server`, `@totemsdk/server`, `@totemsdk/storage`, `@totemsdk/stream-transport`, `@totemsdk/tx-builder`, `@totemsdk/txpow`, `@totemsdk/wallet-adapter`, `@totemsdk/wots-lease`, `@totemsdk/entity`, `@totemsdk/eefi`, `@totemsdk/replication`, `@totemsdk/vtxo`, `@totemsdk/claim`, `@totemsdk/experience` | 45 publishable packages declare no test:integration gate |
 | `CAN-003` | low | sdk-defect | fixed | `@totemsdk/omnia-host`, `@totemsdk/lookup-node` | Two unit suites exceed Jest's 5s default timeout under load |
 | `OMN-018` | low | sdk-gap | open | `@totemsdk/omnia-host` | Auto-approval has no mandatory bound (hardening, not a defect) |
+| `OMN-204` | low | sdk-defect | open | `@totemsdk/omnia` | planMeterTreasuryComposition charges more than the payer holds |
+| `OMN-205` | low | sdk-defect | open | `@totemsdk/omnia` | The signing watermark is not released when durable-intent admission throws |
+| `OMN-206` | low | sdk-gap | open | `@totemsdk/omnia-factory` | assembleFactorySettlement verifies signatures against a digest it never recomputes |
+| `OMN-207` | low | sdk-defect | open | `@totemsdk/omnia-factory` | assertFactoryCheckpointTransition does not model the covenant it documents |
+| `OMN-208` | low | sdk-defect | open | `@totemsdk/omnia-host` | config.readOnly is ignored when signing dependencies are injected |
+| `OMN-209` | low | sdk-defect | open | `@totemsdk/omnia-host` | start() after close() reuses handles close() closed, and start is not single-flight |
+| `OMN-210` | low | sdk-defect | open | `@totemsdk/omnia-host` | The pairing store regenerates the node identity on any read error and writes non-atomically |
+| `OMN-211` | low | sdk-gap | open | `@totemsdk/omnia-host` | TotemNodeAdapter.waitForConfirmation ignores minConfirmations |
+| `OMN-212` | low | sdk-defect | open | `@totemsdk/omnia-lsp` | Fractional basis points pass manifest validation then throw from admission |
+| `OMN-213` | low | sdk-defect | open | `@totemsdk/omnia-pool` | saveChannelSnapshot silently succeeds without a writable store |
+| `OMN-214` | low | sdk-defect | open | `@totemsdk/omnia-relay` | The link journal treats an unreadable document as empty and then overwrites it |
+| `OMN-215` | low | sdk-defect | open | `@totemsdk/omnia-router` | maxHops is unbounded and allocates maxHops+1 layers |
+| `OMN-216` | low | sdk-defect | open | `@totemsdk/omnia-splice` | finalizeSplice anchors successor lineage to fundingCoinId rather than the live coin |
 
 Per-finding agent briefs are in `agent/`. Each one is self-contained.
