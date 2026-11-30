@@ -99,7 +99,8 @@ export function createOmniaCoordination(config: OmniaCoordinationConfig = {}): O
       const handler: CoordinationHandler | undefined = handlers[message.type as CoordinationKind];
       if (!handler) return;
       const correlationId = message.correlationId;
-      handler(makeContext(peer, message, correlationId)).catch(() => {
+      handler(makeContext(peer, message, correlationId)).catch((err) => {
+        if (process.env.OMNIA_DEBUG) console.error('[coord] handler failed', message.type, err);
         void send(peer, 'ERROR', message.channelId, correlationId, {
           error: `${message.type} handler failed`,
         }).catch(() => {});

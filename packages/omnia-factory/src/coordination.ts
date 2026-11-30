@@ -31,11 +31,13 @@ import type {
   WotsLeaseBundle,
 } from './types.js';
 import {
+  buildFactoryOpening,
   signFactoryOpening,
   verifyFactorySignature,
   applyFactorySignature,
   type FactoryOpeningSignature,
 } from './factory.js';
+import { computeFactoryStateCommitment } from './commitment.js';
 import {
   buildFactorySettlement,
   signFactorySettlement,
@@ -167,8 +169,51 @@ export function createFactoryCoordination(deps: FactoryCoordinationDeps): Factor
     if (!factory.participants.find((p) => p.publicKeyDigest === bundle.signer.publicKeyDigest)) {
       throw new Error('local signer is not a factory participant');
     }
+    // OMN-143: never sign a peer-supplied commitment. Rebuild the opening from
+    // the factory terms and require the digest to match.
+    let signingFactory = factory;
+    if (factory.participants.every((participant) => participant.fundingCoinId)) {
+      if (!chainProvider) {
+        throw new Error('factory proposal with on-chain funding requires a chain provider');
+      }
+      const funding = await Promise.all(factory.participants.map(async (participant) => {
+        const coin = await chainProvider.getCoin(participant.fundingCoinId!);
+        if (!coin) throw new Error(`factory funding coin ${participant.fundingCoinId} not found`);
+        return {
+          partyId: participant.partyId,
+          coinId: participant.fundingCoinId!,
+          coinAddress: coin.address,
+          // Only the address is needed to rebuild the funding digest.
+          coinProof: new Uint8Array(),
+        };
+      }));
+      const plan = await buildFactoryOpening(
+        factory.participants,
+        factory.tokenId,
+        factory.tokenScale ?? 0,
+        chainProvider,
+        funding,
+      );
+      if (!plan.factory.pendingCommitment
+        || plan.factory.pendingCommitment.replace(/^0x/i, '').toLowerCase()
+          !== String(factory.pendingCommitment).replace(/^0x/i, '').toLowerCase()) {
+        throw new Error('factory proposal commitment does not match the locally rebuilt funding transaction');
+      }
+      signingFactory = plan.factory;
+    } else {
+      const expected = Buffer.from(computeFactoryStateCommitment(
+        factory.factoryId,
+        1,
+        factory.allocations,
+        (factory.virtualChannels ?? []).map((channel) => channel.channelId),
+      )).toString('hex');
+      if (expected !== String(factory.pendingCommitment).replace(/^0x/i, '').toLowerCase()) {
+        if (process.env.OMNIA_DEBUG) console.error('[factory-coord] commitment mismatch', expected, factory.pendingCommitment);
+        throw new Error('factory proposal commitment does not match the local factory state');
+      }
+    }
     for (const [partyId, sig] of Object.entries(factory.pendingSignatures ?? {})) {
-      if (!verifyFactorySignature(factory, partyId, sig as Uint8Array, verify)) {
+      if (!verifyFactorySignature(signingFactory, partyId, sig as Uint8Array, verify)) {
         throw new Error(`factory proposal: invalid signature for '${partyId}'`);
       }
     }
@@ -179,7 +224,7 @@ export function createFactoryCoordination(deps: FactoryCoordinationDeps): Factor
       if (!approved) throw new Error('factory opening rejected: approval required');
     }
 
-    const opening = await signFactoryOpening(factory, bundle);
+    const opening = await signFactoryOpening(signingFactory, bundle);
     pendingOpenings.set(factory.factoryId, opening);
     scheduleBurn(factory.factoryId, opening.reservationId, 'factory-open-timeout');
 

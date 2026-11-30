@@ -99,6 +99,24 @@ describe('createDurableFactoryStore', () => {
       expect((await store.getFactory(factory.factoryId))?.currentSequence).toBe(newer.currentSequence);
     });
 
+    it('OMN-142: refuses a conflicting write at the same sequence', async () => {
+      const store = createDurableFactoryStore(new MemoryStore(), VOLATILE);
+      const factory = await factoryMidSigningRound();
+      const closed: ChannelFactory = {
+        ...factory,
+        currentSequence: factory.currentSequence + 1,
+        status: 'closed',
+      };
+      await store.saveFactory(closed);
+
+      await expect(store.saveFactory({ ...closed, status: 'active' }))
+        .rejects.toMatchObject({ code: 'write-failed' });
+      expect((await store.getFactory(factory.factoryId))?.status).toBe('closed');
+
+      // An identical replay is still a no-op.
+      await store.saveFactory(closed);
+    });
+
     it('lists all factories', async () => {
       const store = createDurableFactoryStore(new MemoryStore(), VOLATILE);
       const f = await createFactory([ALICE, BOB], '0x00', makeMockBundle(ALICE.publicKeyDigest));

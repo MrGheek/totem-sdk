@@ -11,6 +11,7 @@ import { evaluateScript } from '@totemsdk/kissvm';
 import type { TxContext } from '@totemsdk/kissvm';
 
 import { buildFactoryOpening, reallocate } from '../factory.js';
+import { buildFactoryCheckpoint } from '../checkpoint.js';
 import { buildVirtualChannelClose, buildVirtualChannelOpen } from '../virtual.js';
 import {
   assertFactoryDistributable,
@@ -48,6 +49,38 @@ describe('OMN-130 canonical factory payout addresses', () => {
     const mx = encodeMx(hexToBytes(addressData));
     expect(factoryPayoutAddress({ ...withAddress, settlementAddress: mx })).toBe('AB'.repeat(32));
     expect(() => factoryPayoutAddress({ ...withAddress, settlementAddress: '0xnot-an-address' })).toThrow(/Mx address or 64-hex/);
+  });
+});
+
+describe('OMN-141 token-scale factory units', () => {
+  test('checkpoint ports and drafts use raw atoms', () => {
+    const participants = [party('a', '11', 100_000n), party('b', '22', 100_000n)];
+    const checkpoint = buildFactoryCheckpoint({
+      participants,
+      allocations: { a: 100_000n, b: 100_000n },
+      tokenId: '0x' + '77'.repeat(32),
+      tokenScale: 2,
+      totalValue: 200_000n,
+      fundingAddress: '0x' + '33'.repeat(32),
+      fundingCoinId: '0x' + '44'.repeat(32),
+      escapeBlock: 100n,
+      sequence: 1n,
+    });
+    expect(checkpoint.output.amount).toBe(2000n);
+    expect(checkpoint.draft.inputs[0].amount).toBe(2000n);
+    expect(checkpoint.stateVariables.find((sv) => sv.port === FACTORY_BALANCE_PORT_BASE)?.value).toBe(1000n);
+  });
+
+  test('distribution payouts and input are raw atoms', () => {
+    const f = factory(
+      [party('a', '11', 100_000n), party('b', '22', 100_000n)],
+      { a: 100_000n, b: 100_000n },
+    );
+    const scaled = { ...f, tokenScale: 2, totalValue: 200_000n };
+    const payouts = factoryDistributionPayouts(scaled);
+    expect(payouts.map((p) => p.amount)).toEqual([1000n, 1000n]);
+    const built = buildFactoryDistribution(scaled, { fundingCoinId: '0x' + '44'.repeat(32) });
+    expect(built.draft.inputs[0].amount).toBe(2000n);
   });
 });
 

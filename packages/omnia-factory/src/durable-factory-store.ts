@@ -79,6 +79,25 @@ export function createDurableFactoryStore(
     await snapshots.mutate(fn);
   }
 
+/** OMN-142: deterministic content comparison for same-sequence writes. */
+function canonicalValue(value: unknown): unknown {
+  if (typeof value === 'bigint') return `${value.toString()}n`;
+  if (value instanceof Uint8Array) return `0x${Buffer.from(value).toString('hex')}`;
+  if (Array.isArray(value)) return value.map(canonicalValue);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([key, entry]) => [key, canonicalValue(entry)]),
+    );
+  }
+  return value;
+}
+
+function sameFactory(a: ChannelFactory, b: ChannelFactory): boolean {
+  return JSON.stringify(canonicalValue(a)) === JSON.stringify(canonicalValue(b));
+}
+
   return {
     async saveFactory(factory: ChannelFactory): Promise<void> {
       await mutate((state) => {
@@ -90,6 +109,17 @@ export function createDurableFactoryStore(
           throw new StorageError(
             `refusing to overwrite factory ${factory.factoryId} sequence ${existing.currentSequence} `
             + `with stale sequence ${factory.currentSequence}`,
+            'write-failed',
+            { key: factory.factoryId },
+          );
+        }
+        if (
+          existing
+          && factory.currentSequence === existing.currentSequence
+          && !sameFactory(existing, factory)
+        ) {
+          throw new StorageError(
+            `refusing a conflicting write at factory ${factory.factoryId} sequence ${factory.currentSequence}`,
             'write-failed',
             { key: factory.factoryId },
           );

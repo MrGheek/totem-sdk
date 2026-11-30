@@ -131,6 +131,34 @@ describe('factory opening coordination (RFC-035 B2)', () => {
     expect(bob.lease.burnReservation).not.toHaveBeenCalled();
   });
 
+  it('rejects a proposal whose commitment does not match the rebuilt factory (OMN-143)', async () => {
+    const alice = makeBundle(PKD_ALICE);
+    const bob = makeBundle(PKD_BOB);
+    const { A, B } = createLink();
+    const opening = await createFactory([ALICE, BOB], TOKEN_A, alice.bundle);
+    const tampered: ChannelFactory = { ...opening, pendingCommitment: '0x' + 'ee'.repeat(32) };
+
+    const aliceFn = createFactoryCoordination({
+      factories: new Map([[opening.factoryId, opening]]),
+      bundle: alice.bundle,
+      verifySignature: () => true,
+    });
+    const bobFn = createFactoryCoordination({
+      factories: new Map(),
+      bundle: bob.bundle,
+      verifySignature: () => true,
+    });
+    const aliceCoord = createOmniaCoordination({ policy: { autoAccept: true }, handlers: aliceFn.handlers });
+    const bobCoord = createOmniaCoordination({ policy: { autoAccept: true }, handlers: bobFn.handlers });
+    aliceCoord.bindPeer(A);
+    bobCoord.bindPeer(B);
+
+    await aliceFn.openFactory(A, aliceCoord, tampered).catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(bob.lease.reserveKeyUse).not.toHaveBeenCalled();
+    expect(bob.lease.commitKeyUse).not.toHaveBeenCalled();
+  });
+
   it('the co-signer does not sign when approval is denied', async () => {
     const alice = makeBundle(PKD_ALICE);
     const bob = makeBundle(PKD_BOB);

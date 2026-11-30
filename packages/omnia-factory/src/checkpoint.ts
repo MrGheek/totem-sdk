@@ -25,6 +25,7 @@ import {
   FACTORY_PARTY_ROOT_PORT,
 } from './script.js';
 import type { FactoryParticipant } from './types.js';
+import { toRawMinima } from '@totemsdk/omnia';
 
 export interface FactoryCheckpointParams {
   participants: FactoryParticipant[];
@@ -68,6 +69,7 @@ export function factoryCheckpointStateVariables(params: {
   participants: FactoryParticipant[];
   allocations: Record<string, bigint>;
   tokenId: string;
+  tokenScale?: number;
   totalValue: bigint;
   escapeBlock: bigint | number;
   sequence: bigint | number;
@@ -88,7 +90,8 @@ export function factoryCheckpointStateVariables(params: {
     sum += amount;
     return {
       port: FACTORY_BALANCE_PORT_BASE + index,
-      value: amount,
+      // OMN-141: the covenant compares these ports with the coin's raw atoms.
+      value: toRawMinima(amount, params.tokenScale ?? 0),
       type: 'number' as const,
       // Exact payout amounts read by the escape branch: scale 44, like a coin.
       scale: MINIMA_DECIMALS,
@@ -140,14 +143,16 @@ export function buildFactoryCheckpoint(params: FactoryCheckpointParams): Factory
     participants: params.participants,
     allocations: params.allocations,
     tokenId: params.tokenId,
+    tokenScale: params.tokenScale,
     totalValue: params.totalValue,
     escapeBlock: params.escapeBlock,
     sequence,
   });
 
+  const rawTotal = toRawMinima(params.totalValue, params.tokenScale ?? 0);
   const output: TxOutputDraft = {
     address: params.fundingAddress,
-    amount: params.totalValue,
+    amount: rawTotal,
     tokenId: params.tokenId,
     storeState: true,
     stateVariables,
@@ -158,7 +163,7 @@ export function buildFactoryCheckpoint(params: FactoryCheckpointParams): Factory
     inputs: [{
       coinId: params.fundingCoinId,
       address: params.fundingAddress,
-      amount: params.totalValue,
+      amount: rawTotal,
       tokenId: params.tokenId,
       scriptHex: '',
       storeState: true,

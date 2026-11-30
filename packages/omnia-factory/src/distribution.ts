@@ -11,6 +11,7 @@
  * newer off-chain state is not covered until the contestable protocol lands.
  */
 
+import { toRawMinima } from '@totemsdk/omnia';
 import type { OmniaTxDraft, TxOutputDraft } from '@totemsdk/omnia';
 import { factoryPayoutAddress } from './script.js';
 
@@ -77,13 +78,19 @@ export function factoryDistributionPayouts(factory: ChannelFactory): Array<{
       );
     }
     sum += amount;
-    return { partyId: participant.partyId, address: factoryPayoutAddress(participant), amount };
+    return {
+      partyId: participant.partyId,
+      address: factoryPayoutAddress(participant),
+      amount: toRawMinima(amount, factory.tokenScale ?? 0),
+    };
   });
 
   const vcReserve = (factory.virtualChannels ?? [])
     .filter((channel) => channel.status !== 'closed')
     .reduce((total, channel) => total + channel.totalValue, 0n);
-  if (sum + vcReserve !== factory.totalValue) {
+  const rawTotal = toRawMinima(factory.totalValue, factory.tokenScale ?? 0);
+  const rawSum = toRawMinima(sum + vcReserve, factory.tokenScale ?? 0);
+  if (rawSum !== rawTotal) {
     throw new Error(
       `factory allocations (${sum}) plus virtual-channel reserves (${vcReserve}) do not equal the factory total (${factory.totalValue})`,
     );
@@ -126,7 +133,7 @@ export function buildFactoryDistribution(
     inputs: [{
       coinId: params.fundingCoinId,
       address,
-      amount: factory.totalValue,
+      amount: toRawMinima(factory.totalValue, factory.tokenScale ?? 0),
       tokenId: factory.tokenId,
       scriptHex: '',
       storeState: true,
