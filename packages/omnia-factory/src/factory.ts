@@ -322,6 +322,8 @@ export async function buildFactoryOpening(
   let fundingCoinId: string | undefined;
   let pendingCommitment: Uint8Array;
   let seededStateVariables: FactoryOpeningPlan['fundingStateVariables'];
+  /** Recorded so a later cooperative close can reproduce `STATE(103)`. */
+  let factoryEscapeBlock: number | undefined;
 
   const allHaveCoinId = participants.every(p => p.fundingCoinId);
   if (allHaveCoinId && chainProvider) {
@@ -337,6 +339,7 @@ export async function buildFactoryOpening(
     }
     const tip = await chainProvider.getTip();
     const escapeBlock = tip.block + FACTORY_ESCAPE_DELAY_BLOCKS;
+    factoryEscapeBlock = escapeBlock;
     const fundingStateVariables = [
       ...factoryBalanceStateVariables(participants),
       factoryEscapeStateVariable(escapeBlock),
@@ -389,6 +392,7 @@ export async function buildFactoryOpening(
     fundingAddress: address,
     fundingTxId: undefined,
     fundingCoinId: undefined,
+    ...(factoryEscapeBlock !== undefined ? { escapeBlock: factoryEscapeBlock } : {}),
     pendingCommitment: Buffer.from(pendingCommitment).toString('hex'),
     pendingSignatures: {},
     enforceCheckpoints: scriptOptions.enforceCheckpoints === true,

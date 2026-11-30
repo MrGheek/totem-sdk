@@ -167,6 +167,18 @@ export interface ChannelFactory {
   fundingCoinId?: string;
 
   /**
+   * Absolute block at which any single party may unilaterally escape
+   * (`STATE(103)` on the funding coin).
+   *
+   * The covenant asserts `SAMESTATE(103 103)` on every cooperative spend, so a
+   * settlement transaction must carry this exact value. It is recorded at
+   * opening because it is derived from the chain tip at funding time and cannot
+   * be recomputed later. Absent on factories funded before this field existed;
+   * their cooperative close cannot satisfy the covenant (it never could).
+   */
+  escapeBlock?: number;
+
+  /**
    * Hex-encoded commitment (TX draft digest or state hash) that all participants
    * must sign during the current opening or signing round.
    * Set by `createFactory`; cleared when the factory becomes 'active'.

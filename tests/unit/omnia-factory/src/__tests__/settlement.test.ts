@@ -127,3 +127,24 @@ describe('assembleFactorySettlement (OMN-206)', () => {
     );
   });
 });
+
+describe('factory cooperative close carries the covenant state', () => {
+  it('settlement state carries the escape clock and party root', () => {
+    const withEscape: ChannelFactory = { ...factory, escapeBlock: 1_234 };
+    const state = buildFactorySettlement(withEscape).settlementDraft.stateVariables ?? [];
+    const byPort = new Map(state.map((entry) => [entry.port, entry]));
+
+    // Settlement marker.
+    expect(byPort.get(100)).toMatchObject({ value: true });
+    // SAMESTATE(103 103) — the escape clock the funding coin carries.
+    expect(byPort.get(103)).toMatchObject({ value: 1_234n });
+    // SAMESTATE(111 111) — the committed party-set root.
+    expect(byPort.get(111)).toBeDefined();
+  });
+
+  it('omits the escape port only for a legacy factory that never recorded it', () => {
+    const state = buildFactorySettlement(factory).settlementDraft.stateVariables ?? [];
+    expect(state.some((entry) => entry.port === 103)).toBe(false);
+    expect(state.some((entry) => entry.port === 111)).toBe(true);
+  });
+});

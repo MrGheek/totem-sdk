@@ -12,6 +12,13 @@ import type { OmniaTxDraft } from '@totemsdk/omnia';
 import { mineTxPoW, resolveTxPowTarget, serializeTxBody } from '@totemsdk/txpow';
 import type { ChainStateProvider } from '@totemsdk/chain-provider';
 import { factoryPayoutAddress } from './script.js';
+import {
+  computeFactoryBalanceRoot,
+  computeFactoryPartyRoot,
+  factoryBalanceRootStateVariable,
+  factoryEscapeStateVariable,
+  factoryPartyRootStateVariable,
+} from './script.js';
 import type {
   ChannelFactory,
   FactorySettlementPayload,
@@ -79,7 +86,17 @@ export function buildFactorySettlement(factory: ChannelFactory): FactorySettleme
     }],
     outputs,
     storeState:     true,
-    stateVariables: [{ port: 100, value: true, type: 'bool' }],
+    // The covenant asserts SAMESTATE(103)/SAMESTATE(111) on every cooperative
+    // spend, so this transaction must carry the same escape clock and party root
+    // as the funding coin. Without them the close is rejected on chain and the
+    // factory can only be exited after the escape block — i.e. never, if nobody
+    // has the funding state.
+    stateVariables: [
+      { port: 100, value: true, type: 'bool' as const },
+      ...(factory.escapeBlock !== undefined ? [factoryEscapeStateVariable(factory.escapeBlock)] : []),
+      factoryPartyRootStateVariable(computeFactoryPartyRoot(factory.participants)),
+      factoryBalanceRootStateVariable(computeFactoryBalanceRoot(factory.allocations)),
+    ],
   };
 
   return {
