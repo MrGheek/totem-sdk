@@ -47,7 +47,7 @@ import {
   buildVirtualChannelOpen,
   buildVirtualChannelClose,
 } from '@totemsdk/omnia-factory';
-import { acceptSplice, quiesceChannel, validateSpliceProposal, previewQuiescedChannel } from '@totemsdk/omnia-splice';
+import { acceptSplice, quiesceChannel, validateSpliceProposal, previewQuiescedChannel, observeSpliceSuccessor } from '@totemsdk/omnia-splice';
 import type { ChannelFactory, FactoryFundingMaterial, FactoryParticipant, WotsLeaseBundle } from '@totemsdk/omnia-factory';
 import type { SpliceAcceptance, SpliceLeaseProvider, SpliceProposal } from '@totemsdk/omnia-splice';
 import { channelLockKey, withChannelLock } from './channel-lock.js';
@@ -536,13 +536,46 @@ export function createOmniaHost(
                 });
               }
             }
+            const localSpliceChannel = payload.channelId
+              ? (channelStore?.get(String(payload.channelId)) as OmniaChannel | undefined)
+              : undefined;
             const { acceptance, channel } = assertSpliceFinalized(
               spliceAcceptances,
               payload,
               spliceExpectations,
-              payload.channelId ? channelStore?.get(String(payload.channelId)) : undefined,
+              localSpliceChannel,
             );
-            channelStore.set(channel.channelId, channel);
+            // OMN-158: the acceptor observes the successor itself; a peer-named
+            // coin is not evidence.
+            if (!chainAdapter) {
+              throw new Error('SPLICE_FINALIZED requires a chain provider to observe the successor');
+            }
+            const expected = spliceExpectations.get(spliceId);
+            const txId = typeof (payload as { txId?: unknown }).txId === 'string'
+              ? (payload as { txId: string }).txId
+              : (channel as unknown as { spliceFundingTxId?: string }).spliceFundingTxId;
+            if (!txId) throw new Error('SPLICE_FINALIZED carries no splice transaction id');
+            const predecessor = localSpliceChannel ?? channel;
+            const observed = await observeSpliceSuccessor(chainAdapter, {
+              address: channel.fundingAddress,
+              tokenId: channel.tokenId,
+              amount: expected?.totalValue ?? channel.totalValue,
+              confirmations: 1,
+              spliceTxId: txId,
+              predecessorCoinId: predecessor.latestCoinId ?? predecessor.fundingCoinId,
+              requireLineage: true,
+            });
+            if (!observed) {
+              throw new Error('Splice successor was not observed on chain');
+            }
+            const finalizedChannel: OmniaChannel = {
+              ...channel,
+              fundingCoinId: observed.coinId,
+              status: observed.confirmed ? 'active' : 'funding_pending',
+              currentSequence: predecessor.currentSequence,
+              updatedAt: Date.now(),
+            };
+            channelStore.set(finalizedChannel.channelId, finalizedChannel);
             void observation?.emit({
               domain: 'splice', kind: 'splice.finalized', phase: 'confirmed',
               entity: { type: 'channel', id: channel.channelId },

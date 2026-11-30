@@ -74,6 +74,71 @@ describe('omnia preparePay / submitPay', () => {
     expect(prepared).toMatchObject({ success: true, status: 'signature-required' });
   });
 
+  it('rejects a submission whose channel moved since prepare (OMN-145)', async () => {
+    const channel: OmniaChannel = {
+      channelId: '0x' + 'ce'.repeat(32),
+      fundingTxId: '0x' + 'ef'.repeat(32),
+      fundingCoinId: '0x' + 'cc'.repeat(32),
+      fundingScript: 'RETURN TRUE',
+      programId: DefaultEltooPaymentProgram.id,
+      programVersion: DefaultEltooPaymentProgram.version,
+      fundingAddress: '0x' + 'dd'.repeat(32),
+      tokenId: '0x00',
+      tokenScale: 0,
+      totalValue: atoms('1000'),
+      parties: [
+        { partyId: 'alice', publicKeyDigest: '0x' + 'aa'.repeat(32), addressIndex: 0 },
+        { partyId: 'bob', publicKeyDigest: '0x' + 'bb'.repeat(32), addressIndex: 1 },
+      ],
+      balances: { alice: atoms('600'), bob: atoms('400') },
+      pendingHTLCs: [],
+      currentSequence: 1,
+      latestState: null,
+      stateLog: [],
+      status: 'active',
+      channelType: 'direct',
+      createdAt: 1_000,
+      updatedAt: 1_000,
+    };
+    const context = {
+      channels: new Map([[channel.channelId, channel]]),
+      preparedPay: new Map(),
+      coordinator: true,
+      operations: {
+        get: () => undefined,
+        create: () => ({ operationId: 'op', status: 'pending' }),
+        transition: () => ({ operationId: 'op', status: 'committed' }),
+        listByStatus: () => [],
+      },
+      localParticipant: { partyId: 'alice', publicKeyDigest: '0x' + 'aa'.repeat(32), addressIndex: 0 },
+      custodyMode: 'self',
+    } as unknown as HostApiContext;
+    const methods = createHostMethods(context);
+
+    await methods.get('omnia/preparePay')!({
+      operationId: 'prep-stale',
+      channelId: channel.channelId,
+      amount: '100',
+    });
+    // A peer update lands before the wallet submits.
+    context.channels.set(channel.channelId, {
+      ...channel,
+      currentSequence: 2,
+      balances: { alice: atoms('500'), bob: atoms('500') },
+    });
+
+    await expect(methods.get('omnia/submitPay')!({
+      operationId: 'submit-stale',
+      preparedOperationId: 'prep-stale',
+      intentSignature: '0x00',
+      updateSignature: '0x00',
+      settlementSignature: '0x00',
+      updateIndices: { addressIndex: 0, l1: 0, l2: 0 },
+      settlementIndices: { addressIndex: 0, l1: 0, l2: 1 },
+    })).rejects.toThrow(/stale/);
+    expect(context.channels.get(channel.channelId)!.currentSequence).toBe(2);
+  });
+
   it('prepares requests, verifies wallet signatures, applies the state and sends it', async () => {
     const config = loadConfigFromEnv({ OMNIA_HOST_SEED: HEX_SEED, OMNIA_HOST_DB: dbPath });
     const signing = createHostSigning(config);

@@ -63,6 +63,30 @@ describe('createLocalSignerPort', () => {
     expect(verifyChannelSignature(signature, digest, signing.publicKeyDigest)).toBe(true);
   });
 
+  it('refuses a self-labelled request when the policy requires hosted custody (OMN-146)', async () => {
+    const custody = makeHostedCustody({
+      operatorId: 'op-1',
+      legalEntity: 'Example Custody Ltd',
+      jurisdiction: 'GB',
+      disclosureHash: '0x' + 'aa'.repeat(32),
+      disclosureVersion: '2026-10-20',
+      policySummary: 'hosted only',
+      withdrawalTerms: 'T+1',
+    });
+    const acknowledgement = {
+      disclosureId: custodyDisclosureId(custody),
+      disclosureHash: custody.disclosureHash!,
+      disclosureVersion: custody.disclosureVersion!,
+      subjectId: 'alice',
+      acknowledgedAt: Date.now(),
+    };
+    const port = createPolicySignerPort(createLocalSignerPort(signing), {
+      custody: { acknowledgement, subjectId: 'alice', policyDecision: 'allow', requiredMode: 'hosted' },
+    });
+    await expect(port.sign(request({ signers: [signing.publicKeyDigest], custody: makeSelfCustody() })))
+      .rejects.toThrow(/does not match the signer policy/);
+  });
+
   it('refuses requests where the local key is not a required signer', async () => {
     await expect(port.sign(request({ signers: ['0x' + '11'.repeat(32)] }))).rejects.toThrow(/not a required signer/);
   });

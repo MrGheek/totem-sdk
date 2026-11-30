@@ -88,6 +88,12 @@ export interface SignerPolicy {
     subjectId?: string;
     policyDecision?: 'allow' | 'deny';
     now?: number;
+    /**
+     * OMN-146: the mode this signer is configured to serve. A request that
+     * declares another mode (for example a host path hardcoding self custody)
+     * is refused instead of silently skipping the gate.
+     */
+    requiredMode?: CustodyMode;
   };
   /** Durable audit sink; called with allow/deny decisions. */
   audit?: (record: SignerAuditRecord) => void | Promise<void>;
@@ -156,6 +162,17 @@ export function createPolicySignerPort(base: SignerPort, policy: SignerPolicy = 
       }
       if (policy.allowedModes && !policy.allowedModes.includes(request.custody.mode)) {
         refuse(`custody mode ${request.custody.mode} is not allowed by policy`);
+      }
+      const requiredMode = policy.custody?.requiredMode;
+      if (requiredMode && request.custody.mode !== requiredMode) {
+        refuse(`custody mode ${request.custody.mode} does not match the signer policy ${requiredMode}`);
+      }
+      if (
+        !requiredMode
+        && request.custody.mode === 'self'
+        && (policy.custody?.acknowledgement !== undefined || policy.custody?.policyDecision === 'allow')
+      ) {
+        refuse('a self-custody request cannot satisfy the configured custody policy');
       }
       if (policy.requireDisclosure && (!request.custody.disclosureHash || !request.custody.disclosureVersion)) {
         refuse('policy requires a disclosure hash and version');

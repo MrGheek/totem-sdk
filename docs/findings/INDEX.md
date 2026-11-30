@@ -1,6 +1,6 @@
 # Canary findings
 
-Generated 2026-11-30T10:48:49.334Z. 241 findings, 74 open.
+Generated 2026-11-30T10:57:24.640Z. 241 findings, 71 open.
 
 sdk-defect: 207 · environment-blocked: 1 · sdk-gap: 31 · canary-coverage: 2
 
@@ -148,8 +148,8 @@ sdk-defect: 207 · environment-blocked: 1 · sdk-gap: 31 · canary-coverage: 2
 | `OMN-142` | high | sdk-defect | fixed | `@totemsdk/omnia-factory` | saveFactory accepts a different record at the same sequence, rolling back status and allocations |
 | `OMN-143` | high | sdk-defect | fixed | `@totemsdk/omnia-factory`, `@totemsdk/omnia`, `@totemsdk/omnia-relay` | The coordination factory handler signs a peer-supplied funding commitment without rebuilding it |
 | `OMN-144` | high | sdk-defect | fixed | `@totemsdk/omnia-host` | MFA accepts a TOTP code generated at any past time and never consumes challenge attempts |
-| `OMN-145` | high | sdk-defect | open | `@totemsdk/omnia-host`, `@totemsdk/omnia` | Prepared submissions commit the prepare-time snapshot, discarding newer co-signed state |
-| `OMN-146` | high | sdk-defect | open | `@totemsdk/omnia-host`, `@totemsdk/omnia` | The custody and MFA signing gate is unreachable for every host signing path |
+| `OMN-145` | high | sdk-defect | fixed | `@totemsdk/omnia-host`, `@totemsdk/omnia` | Prepared submissions commit the prepare-time snapshot, discarding newer co-signed state |
+| `OMN-146` | high | sdk-defect | fixed | `@totemsdk/omnia-host`, `@totemsdk/omnia` | The custody and MFA signing gate is unreachable for every host signing path |
 | `OMN-147` | high | sdk-defect | fixed | `@totemsdk/omnia-host`, `@totemsdk/omnia-factory` | Two outstanding virtual-channel acceptances can be finalized out of order, creating unbacked capacity |
 | `OMN-148` | high | sdk-defect | fixed | `@totemsdk/omnia-lsp-provider` | Provider capacity stops counting a commitment the moment its quote is redeemed |
 | `OMN-149` | high | sdk-defect | fixed | `@totemsdk/omnia-pool`, `@totemsdk/liquidity-bond` | A settled withdrawal can be re-approved and settled again with the same evidence |
@@ -161,7 +161,7 @@ sdk-defect: 207 · environment-blocked: 1 · sdk-gap: 31 · canary-coverage: 2
 | `OMN-155` | high | sdk-defect | fixed | `@totemsdk/omnia-router` | Cross-token routing is fee-only, so a worse exchange rate is preferred |
 | `OMN-156` | high | sdk-defect | fixed | `@totemsdk/omnia-splice`, `@totemsdk/omnia-host` | A splice-out with an empty withdrawAddress signs a draft that burns the withdrawn value |
 | `OMN-157` | high | sdk-gap | fixed | `@totemsdk/omnia-splice`, `@totemsdk/omnia-relay` | acceptSplice signs an arbitrary balance split with no entitlement rule |
-| `OMN-158` | high | sdk-defect | open | `@totemsdk/omnia-splice`, `@totemsdk/omnia-host` | The acceptor never persists or observes the successor channel after a splice |
+| `OMN-158` | high | sdk-defect | fixed | `@totemsdk/omnia-splice`, `@totemsdk/omnia-host` | The acceptor never persists or observes the successor channel after a splice |
 | `CAN-005` | medium | sdk-defect | open | `@totemsdk/omnia`, `@totemsdk/omnia-host` | The initiator discards the peer ERROR frame, so a rejected open reports only acknowledged=false |
 | `CAN-012` | medium | sdk-defect | fixed | `@totemsdk/omnia-splice` | Splice successor selection matches on address, token and amount only |
 | `CAN-015` | medium | sdk-defect | fixed | `@totemsdk/omnia-router` | Router rollback cannot release HTLCs early and reports failure as if liquidity were returned |

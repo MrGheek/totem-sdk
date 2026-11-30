@@ -1042,6 +1042,16 @@ function registerPreparedPayMethods(
         context.preparedPay!.delete(preparedOperationId);
         throw new Error(`Prepared payment ${preparedOperationId} has expired`);
       }
+      // OMN-145: the prepared snapshot must still be the channel's current state.
+      const currentChannel = context.channels.get(entry.channelId);
+      if (
+        !currentChannel
+        || currentChannel.currentSequence !== entry.unsigned.channel.currentSequence
+        || !sameBalanceMap(currentChannel.balances, entry.unsigned.channel.balances)
+      ) {
+        context.preparedPay!.delete(preparedOperationId);
+        throw new Error('Prepared payment is stale: the channel moved since it was prepared');
+      }
 
       const intentSignature = hexBytes(params.intentSignature, 'intentSignature');
       const updateSignature = hexBytes(params.updateSignature, 'updateSignature');
@@ -1090,14 +1100,13 @@ function registerPreparedPayMethods(
         settlementSignature,
         settlementIndices,
       );
-      const channel = entry.unsigned.channel;
       const updatedChannel = {
-        ...channel,
+        ...currentChannel,
         balances: state.balances!,
         currentSequence: state.sequence!,
         pendingProposal: { sequence: state.sequence!, payloadHash: entry.unsigned.payloadHash },
         stateLog: [
-          ...channel.stateLog,
+          ...currentChannel.stateLog,
           {
             sequence: state.sequence!,
             timestamp: Date.now(),
@@ -1111,7 +1120,7 @@ function registerPreparedPayMethods(
       context.channels.set(entry.channelId, updatedChannel);
 
       const localPartyId = context.localParticipant!.partyId;
-      const remote = channel.parties.find((party) => party.partyId !== localPartyId);
+      const remote = currentChannel.parties.find((party) => party.partyId !== localPartyId);
       if (!remote) throw new Error('Channel counterparty not found');
       if (context.swarm && !context.allowLocalOnlyPay) {
         const peer = await context.swarm.connectToPeer(remote.publicKeyDigest, entry.channelId, remote.transportPubkey);
@@ -1242,6 +1251,16 @@ function registerPreparedPayMethods(
         context.preparedSettle!.delete(preparedOperationId);
         throw new Error(`Prepared settlement ${preparedOperationId} has expired`);
       }
+      // OMN-145: a settlement must apply to the state it was prepared on.
+      const currentSettleChannel = context.channels.get(entry.channelId);
+      if (
+        !currentSettleChannel
+        || currentSettleChannel.currentSequence !== entry.closing.currentSequence
+        || !sameBalanceMap(currentSettleChannel.balances, entry.closing.balances)
+      ) {
+        context.preparedSettle!.delete(preparedOperationId);
+        throw new Error('Prepared settlement is stale: the channel moved since it was prepared');
+      }
       const intentSignature = hexBytes(params.intentSignature, 'intentSignature');
       const settlementSignature = hexBytes(params.settlementSignature, 'settlementSignature');
       const digest = Buffer.from(entry.request.digestHex.replace(/^0x/i, ''), 'hex');
@@ -1264,7 +1283,7 @@ function registerPreparedPayMethods(
       const settlementIndices = params.settlementIndices
         ? signingIndicesParam(params.settlementIndices)
         : undefined;
-      const settlement = await proposeSettlement(entry.closing, context.leaseProvider, {
+      const settlement = await proposeSettlement(currentSettleChannel, context.leaseProvider, {
         chainProvider: context.chainProvider,
         broadcastProofs,
         partyAddresses: entry.request.partyAddresses,
@@ -1274,7 +1293,7 @@ function registerPreparedPayMethods(
         localIndices: settlementIndices,
         localPartyId: context.localParticipant!.partyId,
       });
-      context.channels.set(entry.channelId, markChannelClosed(entry.closing));
+      context.channels.set(entry.channelId, markChannelClosed(currentSettleChannel));
       context.preparedSettle!.delete(preparedOperationId);
       return {
         success: true,
@@ -3021,6 +3040,11 @@ export async function coSignInitialChannelState(
   return merged.signedState;
 }
 
+function sameBalanceMap(a: Record<string, bigint>, b: Record<string, bigint>): boolean {
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
+}
+
 export function createHostMethods(context: HostApiContext): Map<string, JsonRpcHandler> {
   const methods = new Map<string, JsonRpcHandler>();
   const register = (name: string, handler: JsonRpcHandler, alias: string): void => {
@@ -3361,6 +3385,11 @@ export function createHostMethods(context: HostApiContext): Map<string, JsonRpcH
         // single-leaf ScriptProof from it, so callers need not hand-roll it.
         if (typeof fundingScript === 'string') {
           createParams.fundingScript = fundingScript;
+        }
+        // OMN-146: hosted custody must sign through a configured custody policy,
+        // not the raw key. Until that context is supplied, fail closed.
+        if ((context.custodyMode ?? 'self') === 'hosted') {
+          throw new Error('hosted custody funding requires a configured custody policy signer');
         }
         // If the caller supplied the funding coin's public key, the node's
         // `sign` command is authoritative for that input. The host channel key
@@ -3829,6 +3858,9 @@ export function createHostMethods(context: HostApiContext): Map<string, JsonRpcH
     if (!localBundle) throw new Error('No local factory lease bundle');
     const remote = parsed.find((participant) => participant.partyId !== localPartyId);
 
+    if ((context.custodyMode ?? 'self') === 'hosted') {
+      throw new Error('hosted custody factory funding requires a configured custody policy signer');
+    }
     const localSigner = context.signerPort && (context.custodyMode ?? 'self') !== 'hosted'
       ? async (digest: Uint8Array): Promise<Uint8Array> => {
           const request: SignRequest = {
