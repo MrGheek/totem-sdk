@@ -18,7 +18,8 @@
 import { computeFactoryStateCommitment } from '@totemsdk/omnia-factory';
 import type { ChannelFactory } from '@totemsdk/omnia-factory';
 import type { SpliceAcceptance } from '@totemsdk/omnia-splice';
-import type { OmniaChannel } from '@totemsdk/omnia';
+import { DefaultEltooPaymentProgram } from '@totemsdk/omnia';
+import type { ChannelParticipant, OmniaChannel } from '@totemsdk/omnia';
 
 const normalizeHex = (value: string): string => value.replace(/^0x/i, '').toLowerCase();
 
@@ -286,7 +287,7 @@ export function assertVcFinalized(input: {
   factories: ReadonlyMap<string, ChannelFactory>;
   hasChannel: (channelId: string) => boolean;
   payload: VcFinalizedPayload;
-}): { acceptance: PendingVcAcceptance; factory: ChannelFactory } {
+}): { acceptance: PendingVcAcceptance; factory: ChannelFactory; channel?: OmniaChannel } {
   const { acceptances, factories, hasChannel, payload } = input;
 
   const kind = payload.kind;
@@ -369,10 +370,48 @@ export function assertVcFinalized(input: {
     if (!factory.virtualChannels.some((vc) => vc.channelId === vcId)) {
       throw new Error('VC_FINALIZED opens a virtual channel that the finalized factory does not contain');
     }
+    // OMN-132: rebuild the virtual channel from local state. The peer object is
+    // an assertion only — its status, sequence, latestState, funding refs and
+    // party digests are never stored.
+    const balances = expected.balances;
+    if (!balances) throw new Error('VC_FINALIZED has no locally signed balance set');
+    const partyIds = Object.keys(balances);
+    const rebuiltParties: ChannelParticipant[] = partyIds.map((partyId) => {
+      const meta = local.participants.find((participant) => participant.partyId === partyId);
+      if (!meta) throw new Error(`VC_FINALIZED names party '${partyId}', which is not in the factory`);
+      return {
+        partyId: meta.partyId,
+        publicKeyDigest: meta.publicKeyDigest,
+        addressIndex: meta.addressIndex,
+        ...(meta.settlementAddress !== undefined ? { settlementAddress: meta.settlementAddress } : {}),
+        ...(meta.transportPubkey !== undefined ? { transportPubkey: meta.transportPubkey } : {}),
+      };
+    });
+    const totalValue = expected.totalValue
+      ?? partyIds.reduce((sum, partyId) => sum + balances[partyId], 0n);
+    const now = Date.now();
     openedChannel = {
-      ...payload.channel,
-      balances: { ...(expected.balances ?? payload.channel.balances) },
-      totalValue: expected.totalValue ?? payload.channel.totalValue,
+      channelId: vcId,
+      fundingTxId: local.fundingTxId ?? '',
+      fundingCoinId: local.fundingCoinId ?? '',
+      fundingScript: local.fundingScript,
+      programId: DefaultEltooPaymentProgram.id,
+      programVersion: DefaultEltooPaymentProgram.version,
+      fundingAddress: local.fundingAddress,
+      tokenId: local.tokenId,
+      tokenScale: local.tokenScale,
+      totalValue,
+      parties: rebuiltParties,
+      balances: { ...balances },
+      pendingHTLCs: [],
+      currentSequence: 0,
+      latestState: null,
+      stateLog: [],
+      status: 'active',
+      channelType: 'virtual',
+      factoryRef: local.factoryId,
+      createdAt: now,
+      updatedAt: now,
     };
   } else if (!hasChannel(vcId)) {
     throw new Error('VC_FINALIZED closes a channel this host does not hold');
@@ -397,7 +436,7 @@ export function assertVcFinalized(input: {
     ],
   };
 
-  return { acceptance, factory: next };
+  return { acceptance, factory: next, channel: openedChannel };
 }
 
 /**

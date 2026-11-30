@@ -424,6 +424,14 @@ function normalizeDigest(value: string): string {
   return value.replace(/^0x/i, '').toLowerCase();
 }
 
+/** Compare settlement addresses exactly, tolerating a hex `0x` prefix/case. */
+function sameSettlementAddress(a: string, b: string): boolean {
+  const left = a.trim();
+  const right = b.trim();
+  if (left === right) return true;
+  return normalizeDigest(left) === normalizeDigest(right);
+}
+
 export interface AcceptChannelOptions {
   /**
    * Accept a contest delay below the default floor. Test/dev channels only: a
@@ -437,6 +445,13 @@ export interface AcceptChannelOptions {
    * local party must match it.
    */
   localPublicKeyDigest?: string;
+  /**
+   * This host's own settlement address. OMN-129: when the proposal records a
+   * settlement address for the local party it must equal this value; a peer
+   * must never choose where the acceptor's balance is paid. When omitted, a
+   * proposal that supplies a local settlement address is rejected.
+   */
+  localSettlementAddress?: string;
   /**
    * Authenticated transport identity of the proposing peer. When set (and the
    * proposal carries `remoteParty.transportPubkey`), the two must match.
@@ -474,6 +489,32 @@ export async function acceptChannel(
         throw new Error('Proposal remote party does not match the authenticated peer');
       }
     }
+
+    // OMN-129: the acceptor's payout address must be its own, never the
+    // initiator's choice. A proposal that records one is only acceptable when
+    // it equals the locally configured address.
+    const localPartyRef = isLocal ? proposal.localParty : proposal.remoteParty;
+    const claimedLocalAddress = localPartyRef.settlementAddress;
+    if (claimedLocalAddress !== undefined) {
+      if (options.localSettlementAddress === undefined) {
+        throw new Error(
+          'Proposal specifies a settlement address for the local party; '
+          + 'pass localSettlementAddress so the acceptor can verify it',
+        );
+      }
+      if (!sameSettlementAddress(claimedLocalAddress, options.localSettlementAddress)) {
+        throw new Error('Proposal settlement address for the local party does not match this host');
+      }
+    }
+  } else if (
+    proposal.localParty.settlementAddress !== undefined
+    || proposal.remoteParty.settlementAddress !== undefined
+  ) {
+    // Without the local key we cannot tell which participant is us, so a
+    // peer-supplied settlement address cannot be verified. Fail closed.
+    throw new Error(
+      'acceptChannel requires localPublicKeyDigest to verify proposal settlement addresses',
+    );
   }
   if (options?.requireChainProvider && !provider) {
     throw new Error('Accepting a network channel proposal requires a chain provider');

@@ -5,7 +5,8 @@
 import { defaultCoSignPolicy } from '../../../../../packages/omnia/src/integration.js';
 import * as omniaEntry from '../../../../../packages/omnia/src/index.js';
 import { validateStateForCoSign } from '../../../../../packages/omnia/src/sign.js';
-import type { OmniaChannel, SignedChannelState } from '../../../../../packages/omnia/src/types.js';
+import { HTLCHelper } from '@totemsdk/core';
+import type { OmniaChannel, HTLCRecord, SignedChannelState } from '../../../../../packages/omnia/src/types.js';
 
 const pkA = '0x' + '11'.repeat(32);
 const pkB = '0x' + '22'.repeat(32);
@@ -105,5 +106,40 @@ describe('RFC-078 co-sign hardening', () => {
       ],
     }));
     expect(duplicate.errors).toEqual(expect.arrayContaining([expect.stringMatching(/duplicate/)]));
+  });
+
+  it('binds a pending HTLC payout address to its terms (OMN-128)', () => {
+    const hashlock = '0x' + 'ab'.repeat(32);
+    const derived = HTLCHelper.createHTLC(pkA, pkB, hashlock, 100n).address;
+    const honest: HTLCRecord = {
+      htlcId: 'h1',
+      amount: 100n,
+      hashlock,
+      timeoutBlock: 100n,
+      direction: 'offered',
+      status: 'pending',
+      htlcAddress: derived,
+      senderPublicKeyDigest: pkA,
+      recipientPublicKeyDigest: pkB,
+    };
+    const channelWithHtlc = {
+      ...channel(),
+      balances: { alice: 500n, bob: 400n },
+      pendingHTLCs: [honest],
+    } as OmniaChannel;
+
+    const accepted = validateStateForCoSign(channelWithHtlc, state({
+      balances: { alice: 500n, bob: 400n },
+      pendingHTLCs: [honest],
+    }));
+    expect(accepted.errors.filter((error) => /payout address/.test(error))).toEqual([]);
+
+    const tampered = validateStateForCoSign(channelWithHtlc, state({
+      balances: { alice: 500n, bob: 400n },
+      pendingHTLCs: [{ ...honest, htlcAddress: '0x' + 'ee'.repeat(32) }],
+    }));
+    expect(tampered.errors).toEqual(expect.arrayContaining([
+      expect.stringMatching(/payout address does not match its terms/),
+    ]));
   });
 });

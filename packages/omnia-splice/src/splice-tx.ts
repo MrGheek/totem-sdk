@@ -42,15 +42,31 @@ export function buildSpliceTx(
 ): SpliceTxDraft {
   const tokenId = channel.tokenId ?? '0x00';
 
+  // OMN-156/OMN-160: every amount is non-negative and a positive withdrawal
+  // must name an address, otherwise the output would be silently dropped.
+  if (params.newTotalValue < 0n) {
+    throw new SpliceInsufficientFundsError(channel.totalValue, params.newTotalValue);
+  }
+  const withdrawAmount = params.withdrawAmount ?? 0n;
+  const additionalAmount = params.additionalAmount ?? 0n;
+  if (withdrawAmount < 0n || additionalAmount < 0n) {
+    throw new Error('splice amounts must be non-negative');
+  }
+  for (const [partyId, amount] of Object.entries(params.newBalances)) {
+    if (amount < 0n) throw new Error(`splice balance for ${partyId} must be non-negative`);
+  }
+  for (const extra of params.extraOutputs ?? []) {
+    if (extra.amount < 0n) throw new Error('splice extra output amounts must be non-negative');
+    if (!extra.address) throw new Error('splice extra outputs require an address');
+  }
   if (params.type === 'splice_out') {
-    const withdrawAmount = params.withdrawAmount ?? 0n;
     const extraSum = (params.extraOutputs ?? []).reduce((a, o) => a + o.amount, 0n);
     const totalOutflow = withdrawAmount + extraSum;
     if (totalOutflow > channel.totalValue) {
       throw new SpliceInsufficientFundsError(channel.totalValue, totalOutflow);
     }
-    if (params.newTotalValue < 0n) {
-      throw new SpliceInsufficientFundsError(channel.totalValue, totalOutflow);
+    if (withdrawAmount > 0n && !params.withdrawAddress) {
+      throw new Error('splice-out with a positive withdrawAmount requires withdrawAddress');
     }
   }
 

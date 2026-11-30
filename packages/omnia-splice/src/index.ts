@@ -7,6 +7,8 @@ export {
   proposeSpliceIn,
   proposeSpliceOut,
   acceptSplice,
+  validateSpliceProposal,
+  previewQuiescedChannel,
   buildSpliceProposal,
   buildSpliceInProposal,
   buildSpliceOutProposal,

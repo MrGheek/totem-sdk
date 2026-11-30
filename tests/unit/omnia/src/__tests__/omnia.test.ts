@@ -709,7 +709,7 @@ describe('@totemsdk/omnia — acceptChannel', () => {
       fundingCoinId: '0x' + 'aa'.repeat(32),
     };
     const provider = makeConfirmingProvider(proposal.fundingCoinId, 1000n, '0x00', address);
-    const channel = await acceptChannel(proposal, provider as any);
+    const channel = await acceptChannel(proposal, provider as any, 1, { localPublicKeyDigest: ALICE_PKD, localSettlementAddress: ALICE_SETTLEMENT });
     expect(channel.status).toBe('active');
     expect(channel.totalValue).toBe(1000n);
     expect(channel.balances.alice).toBe(600n);
@@ -732,7 +732,7 @@ describe('@totemsdk/omnia — acceptChannel', () => {
       fundingCoinId: '0x' + 'aa'.repeat(32),
       contestDelayBlocks: 0,
     };
-    await expect(acceptChannel(proposal as any))
+    await expect(acceptChannel(proposal as any, undefined, 1, { localPublicKeyDigest: ALICE_PKD, localSettlementAddress: ALICE_SETTLEMENT }))
       .rejects.toThrow(/below the 256-block minimum/);
   });
 
@@ -750,7 +750,7 @@ describe('@totemsdk/omnia — acceptChannel', () => {
       fundingCoinId: '0x' + 'aa'.repeat(32),
       contestDelayBlocks: 0,
     };
-    const channel = await acceptChannel(proposal as any, undefined, 1, { allowShortContestDelay: true });
+    const channel = await acceptChannel(proposal as any, undefined, 1, { allowShortContestDelay: true, ...{ localPublicKeyDigest: ALICE_PKD, localSettlementAddress: ALICE_SETTLEMENT } });
     expect(channel.status).toBe('funding_pending');
   });
 
@@ -766,7 +766,7 @@ describe('@totemsdk/omnia — acceptChannel', () => {
       fundingTxId: '0xtxpow0',
       fundingCoinId: '0x' + 'aa'.repeat(32),
     };
-    await expect(acceptChannel(proposal)).rejects.toThrow('Script mismatch');
+    await expect(acceptChannel(proposal, undefined, 1, { localPublicKeyDigest: ALICE_PKD, localSettlementAddress: ALICE_SETTLEMENT })).rejects.toThrow('Script mismatch');
   });
 });
 
@@ -3494,7 +3494,7 @@ describe('@totemsdk/omnia — chain truth', () => {
         }),
         getTip: jest.fn(async () => ({ block: 2, hash: '0x02' })),
       };
-      const pending = acceptChannel(proposalFor(script) as any, provider as any);
+      const pending = acceptChannel(proposalFor(script) as any, provider as any, 1, { localPublicKeyDigest: ALICE_PKD, localSettlementAddress: ALICE_SETTLEMENT });
       await jest.advanceTimersByTimeAsync(2500);
       const channel = await pending;
       expect(provider.getCoin.mock.calls.length).toBeGreaterThanOrEqual(3);
@@ -3512,7 +3512,7 @@ describe('@totemsdk/omnia — chain truth', () => {
       })),
       getTip: jest.fn(async () => ({ block: 10, hash: '0x0a' })),
     };
-    const channel = await acceptChannel(proposalFor(script) as any, provider as any);
+    const channel = await acceptChannel(proposalFor(script) as any, provider as any, 1, { localPublicKeyDigest: ALICE_PKD, localSettlementAddress: ALICE_SETTLEMENT });
     expect(channel.status).toBe('funding_pending');
   });
 
@@ -3524,7 +3524,7 @@ describe('@totemsdk/omnia — chain truth', () => {
       })),
       getTip: jest.fn(async () => ({ block: 10, hash: '0x0a' })),
     };
-    const channel = await acceptChannel(proposalFor(script) as any, provider as any);
+    const channel = await acceptChannel(proposalFor(script) as any, provider as any, 1, { localPublicKeyDigest: ALICE_PKD, localSettlementAddress: ALICE_SETTLEMENT });
     expect(channel.status).toBe('funding_pending');
   });
 

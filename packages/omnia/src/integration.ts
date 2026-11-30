@@ -84,6 +84,12 @@ export const defaultCoSignPolicy: CoSignPolicy = {
 export interface OmniaIntegrationConfig {
   leaseProvider?: WotsLeaseProviderLike;
   signer?: ChannelSigner;
+  /**
+   * This host's settlement address. OMN-129: proposals that record a
+   * settlement address for the local party must match it, so an initiator
+   * cannot choose where the acceptor's balance is paid.
+   */
+  localSettlementAddress?: string;
   chainProvider?: MinimalChainProvider;
   /** Consent policy for inbound peer states. Defaults to defaultCoSignPolicy. */
   coSignPolicy?: CoSignPolicy;
@@ -373,6 +379,9 @@ async function _handleChannelOpenCosign(
     // No chain provider: funding has not been broadcast by design.
     const channel = await acceptChannel(proposal, undefined, 0, {
       localPublicKeyDigest: config.signer.publicKeyDigest,
+      ...(config.localSettlementAddress !== undefined
+        ? { localSettlementAddress: config.localSettlementAddress }
+        : {}),
       remoteTransportPubkey: peer.pubkey,
       allowShortContestDelay: config.allowShortContestDelay
         ?? process.env.OMNIA_ALLOW_SHORT_CONTEST_DELAY === '1',
@@ -479,6 +488,9 @@ async function _handleChannelProposal(
     }
     const channel = await acceptChannel(proposal, config.chainProvider, 1, {
       localPublicKeyDigest: enforcing ? config.signer?.publicKeyDigest : undefined,
+      ...(enforcing && config.localSettlementAddress !== undefined
+        ? { localSettlementAddress: config.localSettlementAddress }
+        : {}),
       // `peer.pubkey` is the authenticated transport identity of the proposer.
       remoteTransportPubkey: enforcing ? peer.pubkey : undefined,
       requireChainProvider: enforcing,

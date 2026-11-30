@@ -62,6 +62,34 @@ describe('channel proposal identity binding', () => {
     })).rejects.toThrow(/authenticated peer/i);
   });
 
+  it('rejects a peer-chosen settlement address for the local party (OMN-129)', async () => {
+    const attacker = '0x' + 'dd'.repeat(32);
+    const local = '0x' + 'cc'.repeat(32);
+    const withAddress: ChannelProposal = {
+      ...proposal(),
+      remoteParty: { ...alice, settlementAddress: attacker },
+    };
+
+    await expect(acceptChannel(withAddress, undefined, 1, {
+      allowShortContestDelay: true,
+      localPublicKeyDigest: alice.publicKeyDigest,
+      localSettlementAddress: local,
+    })).rejects.toThrow(/does not match this host/);
+
+    await expect(acceptChannel(withAddress, undefined, 1, {
+      allowShortContestDelay: true,
+      localPublicKeyDigest: alice.publicKeyDigest,
+    })).rejects.toThrow(/pass localSettlementAddress/);
+
+    const channel = await acceptChannel(withAddress, undefined, 1, {
+      allowShortContestDelay: true,
+      localPublicKeyDigest: alice.publicKeyDigest,
+      localSettlementAddress: attacker,
+    });
+    expect(channel.parties.find((party) => party.publicKeyDigest === alice.publicKeyDigest)?.settlementAddress)
+      .toBe(attacker);
+  });
+
   it('accepts a funding coin whose address differs only by hex case', async () => {
     const p = proposal();
     const address = scriptAddress(p.fundingScript);

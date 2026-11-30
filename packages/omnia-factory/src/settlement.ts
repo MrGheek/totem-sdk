@@ -11,6 +11,7 @@ import {
 import type { OmniaTxDraft } from '@totemsdk/omnia';
 import { mineTxPoW, resolveTxPowTarget, serializeTxBody } from '@totemsdk/txpow';
 import type { ChainStateProvider } from '@totemsdk/chain-provider';
+import { factoryPayoutAddress } from './script.js';
 import type {
   ChannelFactory,
   FactorySettlementPayload,
@@ -59,7 +60,7 @@ export function buildFactorySettlement(factory: ChannelFactory): FactorySettleme
     const amount = factory.allocations[participant.partyId] ?? 0n;
     if (amount <= 0n) continue;
     outputs.push({
-      address:        participant.settlementAddress ?? participant.publicKeyDigest,
+      address:        factoryPayoutAddress(participant),
       amount:         toRawMinima(amount, factory.tokenScale),
       tokenId:        factory.tokenId,
       storeState:     false,

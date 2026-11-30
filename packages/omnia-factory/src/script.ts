@@ -1,6 +1,6 @@
 import { computeScriptAddress } from '@totemsdk/core/scripts';
 import { sha3_256 } from '@totemsdk/core';
-import { MINIMA_DECIMALS, MMRTree, hexToBytes, bytesToHex, serializeMMRProof, createMMRDataLeafNode, toNodeScript, wotsAddressData } from '@totemsdk/core';
+import { MINIMA_DECIMALS, MMRTree, hexToBytes, bytesToHex, serializeMMRProof, createMMRDataLeafNode, toNodeScript, wotsAddressData, mxToHex } from '@totemsdk/core';
 import type { FactoryParticipant } from './types.js';
 
 /**
@@ -10,6 +10,30 @@ import type { FactoryParticipant } from './types.js';
 function kissHex(hex: string): string {
   const raw = hex.startsWith('0x') || hex.startsWith('0X') ? hex.slice(2) : hex;
   return '0x' + raw.toUpperCase();
+}
+
+
+/**
+ * Canonical payout address for a factory participant (OMN-130).
+ *
+ * `settlementAddress` is an address, not a public-key digest. An Mx address is
+ * decoded to its 32-byte address data; a 64-hex value is accepted as address
+ * data; when absent the address is derived from the participant key. Re-hashing
+ * a supplied address (the previous behaviour) pays an output no key controls.
+ */
+export function factoryPayoutAddress(
+  participant: Pick<FactoryParticipant, 'settlementAddress' | 'publicKeyDigest'>,
+): string {
+  const supplied = participant.settlementAddress?.trim();
+  if (!supplied) return wotsAddressData(participant.publicKeyDigest);
+  if (/^mx/i.test(supplied)) return mxToHex(supplied);
+  const hex = supplied.replace(/^0x/i, '');
+  if (!/^[0-9a-fA-F]{64}$/.test(hex)) {
+    throw new Error(
+      'participant settlementAddress must be an Mx address or 64-hex address data',
+    );
+  }
+  return hex.toUpperCase();
 }
 
 /** Blocks after the funding tip at which the unilateral escape opens. */
@@ -157,14 +181,10 @@ export function factoryDistributionOutputs(
     throw new Error('factoryDistributionOutputs requires at least one participant');
   }
   return participants.map((p, i) => {
-    const raw = (p.settlementAddress ?? p.publicKeyDigest ?? '').replace(/^0x/i, '');
-    if (!/^[0-9a-fA-F]{64}$/.test(raw)) {
-      throw new Error(`factoryDistributionOutputs: participant[${i}] payout address must be a 64-hex digest`);
-    }
     if (p.contributionAmount < 0n) {
       throw new Error(`factoryDistributionOutputs: participant[${i}].contributionAmount must be non-negative`);
     }
-    return { address: wotsAddressData(raw), amount: p.contributionAmount, tokenId };
+    return { address: factoryPayoutAddress(p), amount: p.contributionAmount, tokenId };
   });
 }
 
@@ -234,13 +254,7 @@ export function buildFactoryDistributionScript(config: FactoryDistributionScript
     if (!p.publicKeyDigest) throw new Error(`participant[${i}].publicKeyDigest is required`);
     return kissHex(p.publicKeyDigest);
   });
-  const payouts = participants.map((p, i) => {
-    const raw = (p.settlementAddress ?? p.publicKeyDigest ?? '').replace(/^0x/i, '');
-    if (!/^[0-9a-fA-F]{64}$/.test(raw)) {
-      throw new Error(`participant[${i}] payout address must be a 64-hex digest`);
-    }
-    return wotsAddressData(raw);
-  });
+  const payouts = participants.map((p) => factoryPayoutAddress(p));
   const escapePort = config.escapePort ?? FACTORY_ESCAPE_PORT;
   const count = participants.length;
 
@@ -411,7 +425,7 @@ export function buildFactoryScript(
   const count = participants.length;
 
   const pks = participants.map((p) => kissHex(p.publicKeyDigest));
-  const payouts = participants.map((p) => wotsAddressData(p.settlementAddress ?? p.publicKeyDigest));
+  const payouts = participants.map((p) => factoryPayoutAddress(p));
 
   const enforceCheckpoints = options.enforceCheckpoints === true;
   const fullDistribution = options.settlement === 'full-distribution';

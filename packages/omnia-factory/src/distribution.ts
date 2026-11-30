@@ -12,7 +12,7 @@
  */
 
 import type { OmniaTxDraft, TxOutputDraft } from '@totemsdk/omnia';
-import { wotsAddressData } from '@totemsdk/core';
+import { factoryPayoutAddress } from './script.js';
 
 import type { ChannelFactory, FactoryParticipant } from './types.js';
 
@@ -77,11 +77,7 @@ export function factoryDistributionPayouts(factory: ChannelFactory): Array<{
       );
     }
     sum += amount;
-    const raw = (participant.settlementAddress ?? participant.publicKeyDigest ?? '').replace(/^0x/i, '');
-    if (!/^[0-9a-fA-F]{64}$/.test(raw)) {
-      throw new Error(`participant[${index}] payout address must be a 64-hex digest`);
-    }
-    return { partyId: participant.partyId, address: wotsAddressData(raw), amount };
+    return { partyId: participant.partyId, address: factoryPayoutAddress(participant), amount };
   });
 
   const vcReserve = (factory.virtualChannels ?? [])

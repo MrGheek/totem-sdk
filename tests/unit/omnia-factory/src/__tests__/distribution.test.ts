@@ -6,7 +6,7 @@
  * never the payout set.
  */
 
-import { wotsAddressData } from '@totemsdk/core';
+import { encodeMx, hexToBytes, wotsAddressData } from '@totemsdk/core';
 import { evaluateScript } from '@totemsdk/kissvm';
 import type { TxContext } from '@totemsdk/kissvm';
 
@@ -20,6 +20,8 @@ import {
 import {
   buildFactoryDistributionScript,
   buildFactoryScript,
+  factoryDistributionOutputs,
+  factoryPayoutAddress,
   FACTORY_BALANCE_PORT_BASE,
   FACTORY_ESCAPE_PORT,
 } from '../script.js';
@@ -27,8 +29,27 @@ import type { ChannelFactory, FactoryParticipant } from '../types.js';
 
 function party(id: string, seed: string, amount: bigint): FactoryParticipant {
   const pk = '0x' + seed.repeat(32);
-  return { partyId: id, publicKeyDigest: pk, addressIndex: 0, contributionAmount: amount, settlementAddress: pk };
+  return { partyId: id, publicKeyDigest: pk, addressIndex: 0, contributionAmount: amount };
 }
+
+describe('OMN-130 canonical factory payout addresses', () => {
+  it('uses a supplied settlement address as-is and decodes an Mx address', () => {
+    const addressData = '0x' + 'ab'.repeat(32);
+    const withAddress: FactoryParticipant = { ...party('a', '11', 100n), settlementAddress: addressData };
+    const derived: FactoryParticipant = party('b', '22', 100n);
+
+    expect(factoryPayoutAddress(withAddress)).toBe('AB'.repeat(32));
+    expect(factoryPayoutAddress(derived)).toBe(wotsAddressData(derived.publicKeyDigest));
+    expect(factoryDistributionOutputs([withAddress, derived])[0].address).toBe('AB'.repeat(32));
+
+    const script = buildFactoryScript([withAddress, derived], { escapeBlock: 100 });
+    expect(script.toUpperCase()).toContain('AB'.repeat(32));
+
+    const mx = encodeMx(hexToBytes(addressData));
+    expect(factoryPayoutAddress({ ...withAddress, settlementAddress: mx })).toBe('AB'.repeat(32));
+    expect(() => factoryPayoutAddress({ ...withAddress, settlementAddress: '0xnot-an-address' })).toThrow(/Mx address or 64-hex/);
+  });
+});
 
 function factory(participants: FactoryParticipant[], allocations: Record<string, bigint>): ChannelFactory {
   return {

@@ -24,6 +24,7 @@ export {
   factoryBalanceSetRoot,
   factoryBalanceProof,
   factoryDistributionOutputs,
+  factoryPayoutAddress,
   buildFactoryDistributionScript,
   buildFactoryPresignedDistributionScript,
   FACTORY_BALANCE_PORT_BASE,

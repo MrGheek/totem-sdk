@@ -241,6 +241,36 @@ describe('assertVcFinalized (CAN-007)', () => {
     expect(result.factory.virtualChannels.map((vc) => vc.channelId)).toEqual(['vc-1']);
   });
 
+  it('returns the locally rebuilt channel, ignoring peer-controlled fields (OMN-132)', () => {
+    const result = assertVcFinalized({
+      acceptances: pending(),
+      factories: new Map([['factory-1', factory()]]),
+      hasChannel: () => false,
+      payload: {
+        kind: 'vc-open',
+        factory: factory({
+          currentSequence: 5,
+          virtualChannels: [{ channelId: 'vc-1' } as never],
+        }),
+        channel: openedChannel({
+          status: 'closed',
+          currentSequence: 99,
+          latestState: { sequence: 99 },
+          fundingCoinId: '0xattacker',
+          parties: [
+            { partyId: 'A', publicKeyDigest: '0xbad' },
+            { partyId: 'B', publicKeyDigest: '0xbad2' },
+          ],
+        }),
+      },
+    });
+    expect(result.channel?.status).toBe('active');
+    expect(result.channel?.currentSequence).toBe(0);
+    expect(result.channel?.latestState).toBeNull();
+    expect(result.channel?.fundingCoinId).toBe('');
+    expect(result.channel?.parties.map((party) => party.publicKeyDigest)).toEqual([PKD_A, PKD_B]);
+  });
+
   it('rejects a VC this host never co-signed', () => {
     expect(() => assertVcFinalized({
       acceptances: new Map(),

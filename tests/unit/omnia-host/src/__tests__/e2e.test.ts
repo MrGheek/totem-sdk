@@ -110,7 +110,11 @@ describe('omnia-host end-to-end (real control server)', () => {
             let reply: any = { type: 'ACK', channelId: last.channelId };
             if (last.type === 'CHANNEL_OPEN_COSIGN') {
               const { proposal } = last.payload as { proposal: import('@totemsdk/omnia').ChannelProposal };
-              const bobChannel = await acceptChannel(proposal, undefined, 0, { allowShortContestDelay: true });
+              const bobChannel = await acceptChannel(proposal, undefined, 0, {
+                allowShortContestDelay: true,
+                localPublicKeyDigest: bobSigning.publicKeyDigest,
+                localSettlementAddress: '0x' + '55'.repeat(32),
+              });
               const partial = await signInitialChannelState(
                 { ...bobChannel, localSigner: bobSigning.signer },
                 bobLease,

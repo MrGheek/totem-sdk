@@ -30,7 +30,7 @@ import type {
   QuiescedChannel,
   SplicedChannel,
 } from './types.js';
-import { proposeSpliceIn, proposeSpliceOut, acceptSplice } from './splice.js';
+import { proposeSpliceIn, proposeSpliceOut, acceptSplice, validateSpliceProposal, previewQuiescedChannel } from './splice.js';
 import { finalizeSplice, type FinalizeSpliceOptions } from './finalize.js';
 import { quiesceChannel } from './quiesce.js';
 import { computeSpliceTxDigest } from './splice-tx.js';
@@ -125,11 +125,14 @@ export function createSpliceCoordination(deps: SpliceCoordinationDeps): SpliceCo
     const channel = channels.get(proposal.channelId);
     if (!channel) throw new Error(`splice proposal for unknown channel ${proposal.channelId}`);
 
-    // Verify the proposer's signature BEFORE producing ours (RFC-035 §6.5.2).
-    const digest = computeSpliceTxDigest(proposal.spliceTxDraft);
-    if (!verify(proposal.proposerSignature, digest, proposal.proposerPublicKeyDigest)) {
-      throw new Error('splice proposal: proposer signature failed verification');
-    }
+    // OMN-131: authenticate and validate the proposal before quiescing. A
+    // hostile proposal must not be able to freeze the channel on its own.
+    const { localPartyId } = validateSpliceProposal(
+      previewQuiescedChannel(channel),
+      proposal,
+      leaseProvider.signer.publicKeyDigest,
+      verify,
+    );
 
     if (!ctx.policy.autoAccept) {
       const approved = approval
@@ -143,10 +146,26 @@ export function createSpliceCoordination(deps: SpliceCoordinationDeps): SpliceCo
       if (!approved) throw new Error('splice acceptance rejected: approval required');
     }
 
-    // acceptSplice binds the draft to our channel + validates params, then signs.
-    const local = await ensureQuiesced(channel, leaseProvider);
-    channels.set(local.channelId, local);
-    const acceptance = await acceptSplice(local, proposal, leaseProvider, { verifySignature: verify });
+    // OMN-157: a local entitlement reduction needs the approval above to be
+    // presented to acceptSplice as the explicit authorization.
+    const localBefore = channel.balances[localPartyId] ?? 0n;
+    const localAfter = proposal.params.newBalances[localPartyId] ?? 0n;
+    const authorize = localAfter < localBefore ? async () => undefined : undefined;
+
+    const previous = channel;
+    let acceptance;
+    try {
+      const local = await ensureQuiesced(channel, leaseProvider);
+      channels.set(local.channelId, local);
+      acceptance = await acceptSplice(local, proposal, leaseProvider, {
+        verifySignature: verify,
+        ...(authorize ? { authorize } : {}),
+      });
+    } catch (error) {
+      // Roll back the quiesce if signing did not complete.
+      channels.set(previous.channelId, previous);
+      throw error;
+    }
 
     pendingAcceptances.set(proposal.spliceId, acceptance);
     burnTimers.set(

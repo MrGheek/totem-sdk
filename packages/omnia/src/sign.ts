@@ -1,4 +1,4 @@
-import { bytesToHex, hexToBytes, sha3_256 } from '@totemsdk/core';
+import { HTLCHelper, bytesToHex, hexToBytes, sha3_256 } from '@totemsdk/core';
 import type { WotsLeaseProvider, SigningIndices } from '@totemsdk/wots-lease';
 import type {
   OmniaChannel,
@@ -544,6 +544,10 @@ function sha3HexNormalized(preimageHex: string): string {
   return Buffer.from(sha3_256(Uint8Array.from(Buffer.from(preimageHex, 'hex')))).toString('hex');
 }
 
+function normalizeAddressValue(value: string): string {
+  return value.replace(/^0x/i, '').toLowerCase();
+}
+
 /**
  * Structural and lifecycle validation for peer-supplied pending HTLCs.
  *
@@ -581,6 +585,19 @@ function validateHtlcSet(
     if (h.senderPublicKeyDigest === h.recipientPublicKeyDigest) {
       errors.push(`HTLC ${h.htlcId} sender and recipient are the same party`);
     }
+    // OMN-128: the payout target is part of the HTLC's terms, not a free field.
+    // A peer must not be able to redirect a pending HTLC at settlement.
+    if (h.status === 'pending') {
+      const derived = HTLCHelper.createHTLC(
+        h.senderPublicKeyDigest,
+        h.recipientPublicKeyDigest,
+        h.hashlock,
+        h.timeoutBlock,
+      ).address;
+      if (normalizeAddressValue(h.htlcAddress) !== normalizeAddressValue(derived)) {
+        errors.push(`HTLC ${h.htlcId} payout address does not match its terms`);
+      }
+    }
 
     const prior = previous.get(h.htlcId);
     if (prior) {
@@ -595,6 +612,7 @@ function validateHtlcSet(
           || prior.direction !== h.direction
           || prior.senderPublicKeyDigest !== h.senderPublicKeyDigest
           || prior.recipientPublicKeyDigest !== h.recipientPublicKeyDigest
+          || normalizeAddressValue(prior.htlcAddress) !== normalizeAddressValue(h.htlcAddress)
         ) {
           errors.push(`HTLC ${h.htlcId} terms changed while still pending`);
         }

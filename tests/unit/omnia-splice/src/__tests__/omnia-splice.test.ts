@@ -521,7 +521,7 @@ describe('acceptSplice', () => {
   it('returns SpliceAcceptance with co-signature and lease reservation data', async () => {
     const { q, proposal } = await makeProposal();
     const bobLp = makeLeaseProvider(PKD_BOB);
-    const acceptance = await acceptSplice(q, proposal, bobLp, { verifySignature: () => true });
+    const acceptance = await acceptSplice(q, proposal, bobLp, { verifySignature: () => true, authorize: async () => undefined });
     expect(acceptance.spliceId).toBe(proposal.spliceId);
     expect(acceptance.channelId).toBe(q.channelId);
     expect(acceptance.acceptorPublicKeyDigest).toBe(PKD_BOB);
@@ -542,7 +542,7 @@ describe('acceptSplice', () => {
   it('reserves a WOTS key slot for acceptor via wotsLease.reserveKeyUse', async () => {
     const { q, proposal } = await makeProposal();
     const bobLp = makeLeaseProvider(PKD_BOB);
-    await acceptSplice(q, proposal, bobLp, { verifySignature: () => true });
+    await acceptSplice(q, proposal, bobLp, { verifySignature: () => true, authorize: async () => undefined });
     expect(bobLp.wotsLease.reserveKeyUse).toHaveBeenCalledWith(
       expect.objectContaining({
         treeId: PKD_BOB,
@@ -585,7 +585,7 @@ describe('acceptSplice', () => {
   it('acceptor signs the same digest as proposer', async () => {
     const { q, proposal } = await makeProposal();
     const bobLp = makeLeaseProvider(PKD_BOB);
-    const acceptance = await acceptSplice(q, proposal, bobLp, { verifySignature: () => true });
+    const acceptance = await acceptSplice(q, proposal, bobLp, { verifySignature: () => true, authorize: async () => undefined });
     const digest = computeSpliceTxDigest(proposal.spliceTxDraft);
     const expectedSig = sha3_256(
       new Uint8Array([...Buffer.from(PKD_BOB.slice(2), 'hex'), ...digest]),
@@ -609,6 +609,50 @@ describe('acceptSplice', () => {
     await expect(acceptSplice(q, tampered, makeLeaseProvider(PKD_BOB), { verifySignature: () => true }))
       .rejects.toThrow('inconsistent');
   });
+
+  it('rejects a splice-out that drops its withdraw address (OMN-156)', () => {
+    const ch = makeChannel();
+    const params: SpliceParams = {
+      type: 'splice_out',
+      newTotalValue: 800n,
+      newBalances: { alice: 480n, bob: 320n },
+      withdrawAmount: 200n,
+    };
+    expect(() => buildSpliceTx(ch, params)).toThrow(/requires withdrawAddress/);
+  });
+
+  it('rejects negative splice amounts (OMN-160)', () => {
+    const ch = makeChannel();
+    const params: SpliceParams = {
+      type: 'splice_out',
+      newTotalValue: 1200n,
+      newBalances: { alice: 600n, bob: 600n },
+      withdrawAmount: -200n,
+      withdrawAddress: EXTRA_ADDRESS,
+    };
+    expect(() => buildSpliceTx(ch, params)).toThrow(/non-negative/);
+  });
+
+  it('rejects a balance map that is not exactly the channel parties (OMN-157)', async () => {
+    const q = await quiesce(makeChannel());
+    const aliceLp = makeLeaseProvider(PKD_ALICE);
+    const proposal = await proposeSpliceOut(q, 400n, EXTRA_ADDRESS, aliceLp, { alice: 600n });
+    await expect(acceptSplice(q, proposal, makeLeaseProvider(PKD_BOB), { verifySignature: () => true }))
+      .rejects.toThrow(/exactly the channel parties/);
+  });
+
+  it('rejects a local entitlement reduction without authorization (OMN-157)', async () => {
+    const q = await quiesce(makeChannel());
+    const aliceLp = makeLeaseProvider(PKD_ALICE);
+    const proposal = await proposeSpliceOut(q, 200n, EXTRA_ADDRESS, aliceLp, { alice: 800n, bob: 0n });
+    await expect(acceptSplice(q, proposal, makeLeaseProvider(PKD_BOB), { verifySignature: () => true }))
+      .rejects.toThrow(/reduces the local balance/);
+
+    await expect(acceptSplice(q, proposal, makeLeaseProvider(PKD_BOB), {
+      verifySignature: () => true,
+      authorize: async () => undefined,
+    })).resolves.toBeDefined();
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -628,7 +672,7 @@ describe('finalizeSplice', () => {
       bob:   400n + additionalAmount * 4n / 10n,
     };
     const proposal   = await proposeSpliceIn(q, NEW_COIN_ID, additionalAmount, aliceLp, newBalances, SPLICE_COIN_ADDRESS);
-    const acceptance = await acceptSplice(q, proposal, bobLp, { verifySignature: () => true });
+    const acceptance = await acceptSplice(q, proposal, bobLp, { verifySignature: () => true, authorize: async () => undefined });
     const MINE_OPTS = {
       ...TEST_MINE_OPTS,
       proposerLeaseProvider: aliceLp.wotsLease,
@@ -648,7 +692,7 @@ describe('finalizeSplice', () => {
     const remaining = 1000n - withdrawAmount;
     const newBalances = { alice: remaining * 6n / 10n, bob: remaining - (remaining * 6n / 10n) };
     const proposal   = await proposeSpliceOut(q, withdrawAmount, EXTRA_ADDRESS, aliceLp, newBalances);
-    const acceptance = await acceptSplice(q, proposal, bobLp, { verifySignature: () => true });
+    const acceptance = await acceptSplice(q, proposal, bobLp, { verifySignature: () => true, authorize: async () => undefined });
     const MINE_OPTS = {
       ...TEST_MINE_OPTS,
       proposerLeaseProvider: aliceLp.wotsLease,
@@ -898,7 +942,7 @@ describe('finalizeSplice', () => {
     const aliceLp = makeLeaseProvider(PKD_ALICE);
     const bobLp   = makeLeaseProvider(PKD_BOB);
     const proposal   = await proposeSpliceIn(q, NEW_COIN_ID, 500n, aliceLp, newBalances, SPLICE_COIN_ADDRESS);
-    const acceptance = await acceptSplice(q, proposal, bobLp, { verifySignature: () => true });
+    const acceptance = await acceptSplice(q, proposal, bobLp, { verifySignature: () => true, authorize: async () => undefined });
     const spliced = await finalizeSplice(q, proposal, acceptance, {
       ...TEST_MINE_OPTS,
       proposerLeaseProvider: aliceLp.wotsLease,
@@ -1055,7 +1099,7 @@ describe('Full splice lifecycle', () => {
     const q = await quiesceChannel(ch, aliceLp);
 
     const proposal   = await proposeSpliceIn(q, NEW_COIN_ID, 500n, aliceLp, { alice: 900n, bob: 600n }, SPLICE_COIN_ADDRESS);
-    const acceptance = await acceptSplice(q, proposal, bobLp, { verifySignature: () => true });
+    const acceptance = await acceptSplice(q, proposal, bobLp, { verifySignature: () => true, authorize: async () => undefined });
     const spliced = await finalizeSplice(q, proposal, acceptance, {
       ...TEST_MINE_OPTS,
       proposerLeaseProvider: aliceLp.wotsLease,
@@ -1080,7 +1124,7 @@ describe('Full splice lifecycle', () => {
     const q = await quiesceChannel(ch, aliceLp);
 
     const proposal   = await proposeSpliceOut(q, 200n, EXTRA_ADDRESS, aliceLp, { alice: 480n, bob: 320n });
-    const acceptance = await acceptSplice(q, proposal, bobLp, { verifySignature: () => true });
+    const acceptance = await acceptSplice(q, proposal, bobLp, { verifySignature: () => true, authorize: async () => undefined });
     const spliced = await finalizeSplice(q, proposal, acceptance, {
       ...TEST_MINE_OPTS,
       proposerLeaseProvider: aliceLp.wotsLease,
@@ -1134,7 +1178,7 @@ describe('Full splice lifecycle', () => {
     expect(proposal.params.newTotalValue).toBe(750n);
     expect(proposal.spliceTxDraft.outputs).toHaveLength(3);
 
-    const acceptance = await acceptSplice(q, proposal, bobLp, { verifySignature: () => true });
+    const acceptance = await acceptSplice(q, proposal, bobLp, { verifySignature: () => true, authorize: async () => undefined });
     const spliced = await finalizeSplice(q, proposal, acceptance, {
       ...TEST_MINE_OPTS,
       proposerLeaseProvider: aliceLp.wotsLease,
@@ -1151,7 +1195,7 @@ describe('Full splice lifecycle', () => {
     const bobLp   = makeLeaseProvider(PKD_BOB);
     const q = await quiesceChannel(ch, aliceLp);
     const proposal   = await proposeSpliceIn(q, NEW_COIN_ID, 500n, aliceLp, { alice: 900n, bob: 600n }, SPLICE_COIN_ADDRESS);
-    const acceptance = await acceptSplice(q, proposal, bobLp, { verifySignature: () => true });
+    const acceptance = await acceptSplice(q, proposal, bobLp, { verifySignature: () => true, authorize: async () => undefined });
     const spliced = await finalizeSplice(q, proposal, acceptance, {
       ...TEST_MINE_OPTS,
       proposerLeaseProvider: aliceLp.wotsLease,
@@ -1169,7 +1213,7 @@ describe('Full splice lifecycle', () => {
     const bobLp   = makeLeaseProvider(PKD_BOB);
     const q = await quiesceChannel(ch, aliceLp);
     const proposal   = await proposeSpliceIn(q, NEW_COIN_ID, 500n, aliceLp, { alice: 900n, bob: 600n }, SPLICE_COIN_ADDRESS);
-    const acceptance = await acceptSplice(q, proposal, bobLp, { verifySignature: () => true });
+    const acceptance = await acceptSplice(q, proposal, bobLp, { verifySignature: () => true, authorize: async () => undefined });
     await finalizeSplice(q, proposal, acceptance, {
       ...TEST_MINE_OPTS,
       proposerLeaseProvider: aliceLp.wotsLease,

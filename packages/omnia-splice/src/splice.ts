@@ -79,6 +79,29 @@ function validateProposalParams(
   channel: OmniaChannel | QuiescedChannel,
   params: SpliceParams,
 ): void {
+  // OMN-157: the balance map must name exactly the channel parties and no
+  // entry may be negative. OMN-160: every amount field is non-negative.
+  const partyIds = new Set(channel.parties.map((party) => party.partyId));
+  const keys = Object.keys(params.newBalances);
+  if (keys.length !== partyIds.size || keys.some((key) => !partyIds.has(key))) {
+    throw new Error('Proposal integrity check failed: newBalances must name exactly the channel parties');
+  }
+  for (const [partyId, amount] of Object.entries(params.newBalances)) {
+    if (amount < 0n) {
+      throw new Error(`Proposal integrity check failed: balance for ${partyId} must be non-negative`);
+    }
+  }
+  const withdrawAmount = params.withdrawAmount ?? 0n;
+  const additionalAmount = params.additionalAmount ?? 0n;
+  if (withdrawAmount < 0n || additionalAmount < 0n) {
+    throw new Error('Proposal integrity check failed: splice amounts must be non-negative');
+  }
+  for (const extra of params.extraOutputs ?? []) {
+    if (extra.amount < 0n) {
+      throw new Error('Proposal integrity check failed: extra output amounts must be non-negative');
+    }
+  }
+
   const balanceSum = Object.values(params.newBalances).reduce((a, b) => a + b, 0n);
   if (balanceSum !== params.newTotalValue) {
     throw new Error(
@@ -86,14 +109,14 @@ function validateProposalParams(
     );
   }
 
-  if (params.type === 'splice_out' && (params.withdrawAmount ?? 0n) > channel.totalValue) {
+  if (params.type === 'splice_out' && withdrawAmount > channel.totalValue) {
     throw new Error(
       `Proposal integrity check failed: withdrawAmount (${params.withdrawAmount}) exceeds channel totalValue (${channel.totalValue})`,
     );
   }
 
   const channelOutput = params.newTotalValue;
-  const withdrawSum = params.withdrawAmount ?? 0n;
+  const withdrawSum = withdrawAmount;
   const extraSum = (params.extraOutputs ?? []).reduce((a, o) => a + o.amount, 0n);
 
   if (params.type === 'splice_in') {
@@ -441,6 +464,73 @@ export async function proposeSpliceOut(
  * @param leaseProvider - Provides the acceptor signer and WOTS lease.
  * @returns SpliceAcceptance containing acceptor co-signature and lease data.
  */
+/**
+ * OMN-131: the state a channel will have after quiescing, for pre-validation.
+ *
+ * A proposal is built from the post-quiesce channel (sequence + 1), so the
+ * acceptor must validate against that shape before it signs the quiesce. The
+ * preview changes no balance and is never persisted.
+ */
+export function previewQuiescedChannel(
+  channel: OmniaChannel | QuiescedChannel,
+): OmniaChannel | QuiescedChannel {
+  if (channel.status !== 'active') return channel;
+  return {
+    ...(channel as OmniaChannel),
+    status: 'quiesced',
+    currentSequence: channel.currentSequence + 1,
+    pendingHTLCs: [],
+    // Preview only: the real quiesce state is signed by quiesceChannel.
+    quiesceSignedState: {},
+  } as QuiescedChannel;
+}
+
+/**
+ * OMN-131: validate a splice proposal without mutating or signing anything.
+ *
+ * The acceptor must authenticate the proposer and bind the draft to its own
+ * channel before quiescing the channel; otherwise a hostile proposal freezes
+ * the acceptor with no rollback.
+ */
+export function validateSpliceProposal(
+  channel: OmniaChannel | QuiescedChannel,
+  proposal: SpliceProposal,
+  localPublicKeyDigest: string,
+  verifySignature?: (signature: Uint8Array, digest: Uint8Array, publicKeyDigest: string) => boolean,
+): { localPartyId: string; proposerPartyId: string } {
+  if (proposal.channelId !== channel.channelId) {
+    throw new Error(
+      `Proposal channelId '${proposal.channelId}' does not match channel '${channel.channelId}'`,
+    );
+  }
+
+  const proposerInChannel = channel.parties.find(
+    (party) => party.publicKeyDigest === proposal.proposerPublicKeyDigest,
+  );
+  if (!proposerInChannel) {
+    throw new SpliceMissingPartyError(proposal.proposerPublicKeyDigest);
+  }
+  const localParty = channel.parties.find(
+    (party) => party.publicKeyDigest === localPublicKeyDigest,
+  );
+  if (!localParty) {
+    throw new SpliceMissingPartyError(localPublicKeyDigest);
+  }
+  if (localPublicKeyDigest === proposal.proposerPublicKeyDigest) {
+    throw new Error('Acceptor and proposer cannot be the same party');
+  }
+
+  validateProposalParams(channel, proposal.params);
+  bindDraftToParams(channel, proposal);
+
+  const digest = computeSpliceTxDigest(proposal.spliceTxDraft);
+  const verify = verifySignature ?? verifyChannelSignature;
+  if (!verify(proposal.proposerSignature, digest, proposal.proposerPublicKeyDigest)) {
+    throw new Error('Splice proposal proposer signature is invalid');
+  }
+  return { localPartyId: localParty.partyId, proposerPartyId: proposerInChannel.partyId };
+}
+
 export interface AcceptSpliceOptions {
   /** OMN-023: explicit spending authorization for an economic reduction. */
   authorize?: (request: {
@@ -460,47 +550,29 @@ export async function acceptSplice(
 ): Promise<SpliceAcceptance> {
   validateChannelQuiesced(channel);
 
-  if (proposal.channelId !== channel.channelId) {
-    throw new Error(
-      `Proposal channelId '${proposal.channelId}' does not match channel '${channel.channelId}'`,
-    );
-  }
-
-  const proposerInChannel = channel.parties.find(
-    p => p.publicKeyDigest === proposal.proposerPublicKeyDigest,
-  );
-  if (!proposerInChannel) {
-    throw new SpliceMissingPartyError(proposal.proposerPublicKeyDigest);
-  }
-
   const { signer, wotsLease } = leaseProvider;
-  const partyInChannel = channel.parties.find(p => p.publicKeyDigest === signer.publicKeyDigest);
-  if (!partyInChannel) {
-    throw new SpliceMissingPartyError(signer.publicKeyDigest);
-  }
+  const { localPartyId } = validateSpliceProposal(
+    channel,
+    proposal,
+    signer.publicKeyDigest,
+    options.verifySignature,
+  );
 
-  if (signer.publicKeyDigest === proposal.proposerPublicKeyDigest) {
-    throw new Error('Acceptor and proposer cannot be the same party');
-  }
-
-  validateProposalParams(channel, proposal.params);
-  bindDraftToParams(channel, proposal);
-
-  const digest = computeSpliceTxDigest(proposal.spliceTxDraft);
-
-  // OMN-023: the acceptor must verify the proposer actually signed this draft
-  // before contributing a signature of its own.
-  const verifyProposer = options.verifySignature ?? verifyChannelSignature;
-  if (!verifyProposer(proposal.proposerSignature, digest, proposal.proposerPublicKeyDigest)) {
-    throw new Error('Splice proposal proposer signature is invalid');
+  // OMN-157: a reduction of the local entitlement needs an informed decision.
+  const localBefore = channel.balances[localPartyId] ?? 0n;
+  const localAfter = proposal.params.newBalances[localPartyId] ?? 0n;
+  if (localAfter < localBefore && !options.authorize) {
+    throw new Error('Splice reduces the local balance without explicit authorization');
   }
   if (options.authorize) {
     await options.authorize({
       channel,
       proposal,
-      localPartyId: partyInChannel.partyId,
+      localPartyId,
     });
   }
+
+  const digest = computeSpliceTxDigest(proposal.spliceTxDraft);
 
   const reservation = await wotsLease.reserveKeyUse({
     treeId: signer.publicKeyDigest,

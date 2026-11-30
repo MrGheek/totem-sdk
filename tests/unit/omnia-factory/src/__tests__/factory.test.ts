@@ -889,7 +889,6 @@ describe('committed party-set root', () => {
     publicKeyDigest: pk,
     addressIndex: 0,
     contributionAmount: 1000n,
-    settlementAddress: pk,
   });
 
   test('is deterministic and set-sensitive', () => {
@@ -927,7 +926,6 @@ describe('factoryPartyProof', () => {
     publicKeyDigest: pk,
     addressIndex: 0,
     contributionAmount: 1000n,
-    settlementAddress: pk,
   });
 
   test('produces a serialized inclusion proof for each party', () => {
@@ -953,7 +951,6 @@ describe('factoryBalanceSetRoot', () => {
     publicKeyDigest: pk,
     addressIndex: 0,
     contributionAmount: amount,
-    settlementAddress: pk,
   });
 
   test('commits (pubkey, balance) leaves with rootSum = total', () => {
@@ -983,7 +980,7 @@ describe('factory distribution (scalable escape)', () => {
   const A = '0x' + '11'.repeat(32);
   const B = '0x' + '22'.repeat(32);
   const party = (id: string, pk: string, amount: bigint) => ({
-    partyId: id, publicKeyDigest: pk, addressIndex: 0, contributionAmount: amount, settlementAddress: pk,
+    partyId: id, publicKeyDigest: pk, addressIndex: 0, contributionAmount: amount,
   });
 
   test('materializes the committed distribution, matching the balance rootSum', () => {

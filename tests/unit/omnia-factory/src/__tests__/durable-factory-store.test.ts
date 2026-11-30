@@ -45,15 +45,15 @@ function makeMockBundle(pkd: string): WotsLeaseBundle {
 
 const ALICE: FactoryParticipant = {
   partyId: 'alice', publicKeyDigest: '0x' + 'aa'.repeat(32), addressIndex: 0,
-  contributionAmount: 1000n, settlementAddress: '0xALICE_SETTLE',
+  contributionAmount: 1000n, settlementAddress: '0x' + 'a1'.repeat(32),
 };
 const BOB: FactoryParticipant = {
   partyId: 'bob', publicKeyDigest: '0x' + 'bb'.repeat(32), addressIndex: 1,
-  contributionAmount: 500n, settlementAddress: '0xBOB_SETTLE',
+  contributionAmount: 500n, settlementAddress: '0x' + 'b2'.repeat(32),
 };
 const CAROL: FactoryParticipant = {
   partyId: 'carol', publicKeyDigest: '0x' + 'cc'.repeat(32), addressIndex: 2,
-  contributionAmount: 500n, settlementAddress: '0xCAROL_SETTLE',
+  contributionAmount: 500n, settlementAddress: '0x' + 'c3'.repeat(32),
 };
 
 /** Open a 3-party factory with exactly 2 of 3 signatures collected (mid-round). */

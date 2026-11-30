@@ -47,7 +47,7 @@ import {
   buildVirtualChannelOpen,
   buildVirtualChannelClose,
 } from '@totemsdk/omnia-factory';
-import { acceptSplice, quiesceChannel } from '@totemsdk/omnia-splice';
+import { acceptSplice, quiesceChannel, validateSpliceProposal, previewQuiescedChannel } from '@totemsdk/omnia-splice';
 import type { ChannelFactory, FactoryFundingMaterial, FactoryParticipant, WotsLeaseBundle } from '@totemsdk/omnia-factory';
 import type { SpliceAcceptance, SpliceLeaseProvider, SpliceProposal } from '@totemsdk/omnia-splice';
 import { channelLockKey, withChannelLock } from './channel-lock.js';
@@ -458,36 +458,55 @@ export function createOmniaHost(
               });
               return;
             }
-            if (channel.status === 'active') {
-              channel = await quiesceChannel(channel, spliceLeaseProvider);
-              channelStore.set(channel.channelId, channel as unknown as OmniaChannel);
+            if (msg.channelId !== proposal.channelId) {
+              throw new Error('Splice proposal channel does not match the message channel');
             }
-            const localParty = channel.parties.find(
-              (party) => party.publicKeyDigest === spliceLeaseProvider.signer.publicKeyDigest,
+            // OMN-131: only the channel counterparty may propose, and the
+            // proposal must validate before anything is persisted.
+            if (!isChannelPeer(channel as OmniaChannel, peer?.pubkey, localParticipant?.publicKeyDigest)) {
+              throw new Error('Splice proposal is not from the channel counterparty');
+            }
+            const { localPartyId } = validateSpliceProposal(
+              previewQuiescedChannel(channel),
+              proposal,
+              spliceLeaseProvider.signer.publicKeyDigest,
             );
-            if (!localParty) throw new Error('Local signer is not a channel party');
-            const localBefore = channel.balances[localParty.partyId] ?? 0n;
-            const localAfter = proposal.params.newBalances[localParty.partyId] ?? 0n;
+            const localBefore = channel.balances[localPartyId] ?? 0n;
+            const localAfter = proposal.params.newBalances[localPartyId] ?? 0n;
             if (localAfter < localBefore && !dependencies.spliceAuthorization) {
               throw new Error('splice-out reducing the local balance requires explicit operator authorization');
             }
-            const acceptance = await acceptSplice(channel, proposal, spliceLeaseProvider, {
-              ...(dependencies.spliceAuthorization
-                ? {
-                    authorize: async () => {
-                      await dependencies.spliceAuthorization!({
-                        channelId: channel!.channelId,
-                        spliceId: proposal.spliceId,
-                        localPartyId: localParty.partyId,
-                        localBalanceBefore: localBefore,
-                        localBalanceAfter: localAfter,
-                        newTotalValue: proposal.params.newTotalValue,
-                        withdrawAddress: proposal.params.withdrawAddress,
-                      });
-                    },
-                  }
-                : {}),
-            });
+
+            const previous = channel;
+            let acceptance;
+            try {
+              let localChannel = channel;
+              if (localChannel.status === 'active') {
+                localChannel = await quiesceChannel(localChannel, spliceLeaseProvider);
+                channelStore.set(localChannel.channelId, localChannel as unknown as OmniaChannel);
+              }
+              acceptance = await acceptSplice(localChannel, proposal, spliceLeaseProvider, {
+                ...(dependencies.spliceAuthorization
+                  ? {
+                      authorize: async () => {
+                        await dependencies.spliceAuthorization!({
+                          channelId: localChannel.channelId,
+                          spliceId: proposal.spliceId,
+                          localPartyId,
+                          localBalanceBefore: localBefore,
+                          localBalanceAfter: localAfter,
+                          newTotalValue: proposal.params.newTotalValue,
+                          withdrawAddress: proposal.params.withdrawAddress,
+                        });
+                      },
+                    }
+                  : {}),
+              });
+            } catch (error) {
+              // Roll back the quiesce if signing did not complete.
+              channelStore.set(previous.channelId, previous as unknown as OmniaChannel);
+              throw error;
+            }
             spliceAcceptances.set(proposal.spliceId, acceptance);
             spliceExpectations.set(proposal.spliceId, {
               channelId: proposal.channelId,
@@ -910,7 +929,7 @@ export function createOmniaHost(
           try {
             // CAN-007: require the VC proposal this host co-signed, the same
             // factory, and a single-sequence successor of the local copy.
-            const { factory: finalizedFactory } = assertVcFinalized({
+            const { factory: finalizedFactory, channel: finalizedChannel } = assertVcFinalized({
               acceptances: vcAcceptances,
               factories,
               hasChannel: (id) => Boolean(channelStore?.get(id)),
@@ -922,8 +941,8 @@ export function createOmniaHost(
               },
             });
             factories.set(finalizedFactory.factoryId, finalizedFactory);
-            if (payload.kind === 'vc-open' && payload.channel) {
-              channelStore?.set(payload.channel.channelId, payload.channel);
+            if (payload.kind === 'vc-open' && finalizedChannel) {
+              channelStore?.set(finalizedChannel.channelId, finalizedChannel);
               void observation?.emit({
                 domain: 'factory', kind: 'factory.vc_opened', phase: 'accepted',
                 entity: { type: 'channel', id: payload.channel.channelId },
@@ -962,6 +981,13 @@ export function createOmniaHost(
               throw new Error('VC_PROPOSAL without a vcId');
             }
             if (payload.kind === 'vc-open') {
+              // OMN-132: a new virtual channel must not reuse an existing id.
+              if (
+                factory.virtualChannels.some((vc) => vc.channelId === payload.vcId)
+                || channelStore?.get(payload.vcId)
+              ) {
+                throw new Error(`VC_PROPOSAL vcId '${payload.vcId}' already exists`);
+              }
               // OMN-022: never sign the peer's plan object. Rebuild it from the
               // locally held factory and require the commitments to match.
               const localPlan = verifyVirtualChannelOpenPlan(factory, payload);
@@ -1064,6 +1090,9 @@ export function createOmniaHost(
         signer: dependencies.signer,
         leaseProvider: dependencies.leaseProvider,
         chainProvider: dependencies.chainProvider ?? chainAdapter,
+        ...(config.localSettlementAddress !== undefined
+          ? { localSettlementAddress: config.localSettlementAddress }
+          : {}),
         onFactoryMessage,
         onVcMessage,
         onSpliceMessage,
