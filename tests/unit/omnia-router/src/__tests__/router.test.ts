@@ -1374,3 +1374,148 @@ describe('OMN-083 authenticated fee proofs', () => {
     expect(verifyRouterFeeProof(channel(), { previous: previous(), next: next() }, { ...proof, feeAmount: 999n })).toBe(false);
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// OMN-197 — cross-token execution binds the route to the payment request
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('OMN-197 cross-token delivery binding', () => {
+  const TOKEN_C = '0xCCCC';
+
+  function crossSetup() {
+    const g = createChannelGraph();
+    addChannel(g, mkEdge('in-chan', ALICE, BRIDGE, TOKEN_A, 1000n * SCALE));
+    addChannel(g, mkEdge('out-chan', BRIDGE, CAROL, TOKEN_B, 2000n * SCALE));
+    announceSwap(g, {
+      intermediaryPubKey: BRIDGE,
+      tokenIn: TOKEN_A,
+      tokenOut: TOKEN_B,
+      rate: '1.5',
+      inboundChannelId: 'in-chan',
+      outboundChannelId: 'out-chan',
+      maxAmountIn: 1000n * SCALE,
+    });
+
+    const route = findCrossTokenRoute(g, ALICE, CAROL, 100n * SCALE, TOKEN_A, TOKEN_B) as CrossTokenRoute;
+    expect(route).not.toBeNull();
+
+    const channels: Map<string, RouterChannel> = new Map([
+      ['in-chan', mkChannel('in-chan', ALICE, BRIDGE, TOKEN_A, 1000n * SCALE)],
+      ['out-chan', mkChannel('out-chan', BRIDGE, CAROL, TOKEN_B, 2000n * SCALE)],
+    ]);
+    const lps: Map<string, LeaseProvider> = new Map([
+      ['in-chan', MOCK_LP], ['out-chan', MOCK_LP],
+    ]);
+    return { channels, lps, route, g };
+  }
+
+  function countingOps() {
+    let calls = 0;
+    const ops = makeMockOps({
+      async addHTLC(channel, params, lp) {
+        calls++;
+        return makeMockOps().addHTLC(channel, params, lp);
+      },
+    });
+    return { ops, calls: () => calls };
+  }
+
+  test('a route that delivers less than the requested output is refused before locking', async () => {
+    const { channels, lps, route } = crossSetup();
+    const request = buildPaymentRequest(200n * SCALE, TOKEN_B, 1000n);
+    const counter = countingOps();
+
+    const result = await executeCrossTokenPayment(counter.ops, channels, route, request, lps);
+    expect(result.success).toBe(false);
+    expect(result.errorCode).toBe('ROUTE_AMOUNT_MISMATCH');
+    expect(result.settledHops).toEqual([]);
+    expect(counter.calls()).toBe(0);
+  });
+
+  test('a route that delivers another asset is refused before locking', async () => {
+    const { channels, lps, route } = crossSetup();
+    const request = buildPaymentRequest(100n * SCALE, TOKEN_C, 1000n);
+    const counter = countingOps();
+
+    const result = await executeCrossTokenPayment(counter.ops, channels, route, request, lps);
+    expect(result.success).toBe(false);
+    expect(result.errorCode).toBe('ROUTE_TOKEN_MISMATCH');
+    expect(counter.calls()).toBe(0);
+  });
+
+  test('an input-denominated request that does not match the spent amount is refused', async () => {
+    const { channels, lps, route } = crossSetup();
+    const request = buildPaymentRequest(99n * SCALE, TOKEN_A, 1000n);
+    const counter = countingOps();
+
+    const result = await executeCrossTokenPayment(counter.ops, channels, route, request, lps);
+    expect(result.success).toBe(false);
+    expect(result.errorCode).toBe('ROUTE_AMOUNT_MISMATCH');
+    expect(counter.calls()).toBe(0);
+  });
+
+  test('an explicit binding is enforced even when the request is output-denominated', async () => {
+    const { channels, lps, route } = crossSetup();
+    const request = buildPaymentRequest(150n * SCALE, TOKEN_B, 1000n);
+    const counter = countingOps();
+
+    const result = await executeCrossTokenPayment(
+      counter.ops, channels, route, request, lps, undefined,
+      { payer: ALICE, recipient: CAROL, amount: 100n * SCALE, tokenId: TOKEN_B },
+    );
+    expect(result.success).toBe(false);
+    expect(result.errorCode).toBe('ROUTE_AMOUNT_MISMATCH');
+    expect(counter.calls()).toBe(0);
+  });
+
+  test('a post-swap hop that pays less than the swap output is refused', async () => {
+    const RELAY = 'pk-relay';
+    const DAVE = 'pk-dave';
+    const g = createChannelGraph();
+    addChannel(g, mkEdge('pre-chan', ALICE, RELAY, TOKEN_A, 1000n * SCALE));
+    addChannel(g, mkEdge('in-chan', RELAY, BRIDGE, TOKEN_A, 1000n * SCALE));
+    addChannel(g, mkEdge('out-chan', BRIDGE, CAROL, TOKEN_B, 2000n * SCALE));
+    addChannel(g, mkEdge('post-chan', CAROL, DAVE, TOKEN_B, 2000n * SCALE));
+    announceSwap(g, {
+      intermediaryPubKey: BRIDGE,
+      tokenIn: TOKEN_A,
+      tokenOut: TOKEN_B,
+      rate: '1.5',
+      inboundChannelId: 'in-chan',
+      outboundChannelId: 'out-chan',
+      maxAmountIn: 1000n * SCALE,
+    });
+
+    const route = findCrossTokenRoute(g, ALICE, DAVE, 100n * SCALE, TOKEN_A, TOKEN_B) as CrossTokenRoute;
+    expect(route).not.toBeNull();
+
+    const postHop = route.hops.find((hop) => hop.channelId === 'post-chan') as RoutingHop;
+    expect(postHop).toBeDefined();
+    postHop.amount = 100n * SCALE; // less than the swap's 150 SCALE output
+
+    const channels: Map<string, RouterChannel> = new Map([
+      ['pre-chan', mkChannel('pre-chan', ALICE, RELAY, TOKEN_A, 1000n * SCALE)],
+      ['in-chan', mkChannel('in-chan', RELAY, BRIDGE, TOKEN_A, 1000n * SCALE)],
+      ['out-chan', mkChannel('out-chan', BRIDGE, CAROL, TOKEN_B, 2000n * SCALE)],
+      ['post-chan', mkChannel('post-chan', CAROL, DAVE, TOKEN_B, 2000n * SCALE)],
+    ]);
+    const lps: Map<string, LeaseProvider> = new Map([
+      ['pre-chan', MOCK_LP], ['in-chan', MOCK_LP], ['out-chan', MOCK_LP], ['post-chan', MOCK_LP],
+    ]);
+    const request = buildPaymentRequest(100n * SCALE, TOKEN_A, 1000n);
+    const counter = countingOps();
+
+    const result = await executeCrossTokenPayment(counter.ops, channels, route, request, lps);
+    expect(result.success).toBe(false);
+    expect(result.errorCode).toBe('ROUTE_AMOUNT_MISMATCH');
+    expect(counter.calls()).toBe(0);
+  });
+
+  test('the input-denominated happy path still settles both legs', async () => {
+    const { channels, lps, route } = crossSetup();
+    const request = buildPaymentRequest(100n * SCALE, TOKEN_A, 1000n);
+    const result = await executeCrossTokenPayment(makeMockOps(), channels, route, request, lps);
+    expect(result.success).toBe(true);
+    expect(result.settledHops).toHaveLength(2);
+  });
+});

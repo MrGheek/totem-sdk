@@ -169,6 +169,14 @@ export function serializeRoute(route: Route | CrossTokenRoute): Record<string, u
   };
 }
 
+/** Parse a wire block number (decimal string, integer or bigint). */
+function parseBlockNumber(value: unknown, label: string): bigint {
+  if (typeof value === 'bigint') return value;
+  if (typeof value === 'number' && Number.isInteger(value)) return BigInt(value);
+  if (typeof value === 'string' && /^\d+$/.test(value)) return BigInt(value);
+  throw new Error(`Omnia: '${label}' must be an integer block number`);
+}
+
 /** Parse a wire route (decimal strings) back into router types. */
 export function parseWireRoute(value: unknown): Route | CrossTokenRoute {
   if (!value || typeof value !== 'object') throw new Error('Omnia: route must be an object');
@@ -184,6 +192,11 @@ export function parseWireRoute(value: unknown): Route | CrossTokenRoute {
       amount: BigInt(String(hop.amount ?? '0')),
       tokenId: String(hop.tokenId ?? ''),
       ...(typeof hop.htlcId === 'string' ? { htlcId: hop.htlcId } : {}),
+      // OMN-194: the sender bounds each onward hop; the wire timeout must reach
+      // the planner so it can be validated instead of silently dropped.
+      ...(hop.timeoutBlock !== undefined
+        ? { timeoutBlock: parseBlockNumber(hop.timeoutBlock, `route.hops[${index}].timeoutBlock`) }
+        : {}),
     };
     if (hop.isSwap === true) {
       return {

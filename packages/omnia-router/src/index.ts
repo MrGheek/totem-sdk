@@ -34,6 +34,10 @@ export {
   parseRateToScaled,
 } from './pathfind.js';
 
+// OMN-215: the protocol hop ceiling is part of the public contract — callers
+// that validate RPC parameters need the same limit the engine enforces.
+export { MAX_PROTOCOL_HOPS, MaxHopsExceededError } from './bounded-search.js';
+
 export {
   buildPaymentRequest,
   buildCrossTokenRequest,
@@ -60,6 +64,7 @@ export type {
   RouterStateTransition,
 } from './types.js';
 export type { VerifyRouterFeeProofOptions } from './execute.js';
+export type { SettledSegmentSink } from './execute.js';
 
 // RFC-035 B4 — pluggable forwarding envelopes (cleartext now; onion behind the same seam).
 export { createCleartextRoutingCodec } from './forward.js';

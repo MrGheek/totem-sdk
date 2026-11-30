@@ -246,3 +246,115 @@ describe('createDurableRouterLedger', () => {
 function mkRoute(route: Route): Route {
   return { ...route, hops: route.hops.map(h => ({ ...h, htlcId: undefined })) };
 }
+// ─────────────────────────────────────────────────────────────────────────────
+// OMN-199 — the executor journals every settled segment before the next reveal
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('OMN-199 executor settlement journal', () => {
+  it('records each segment after its reveal and before the next one', async () => {
+    const { channels, lps, request, route } = paymentSetup();
+    const ledger = createDurableRouterLedger(new MemoryStore(), VOLATILE);
+    const order: string[] = [];
+
+    const sink = {
+      isSettled: (channelId: string, htlcId: string) => ledger.isSettled(channelId, htlcId),
+      recordSettled: async (segment: SettledSegment) => {
+        order.push(`record:${segment.channelId}`);
+        await ledger.recordSettled(segment);
+      },
+    };
+
+    const base = makeMockOps();
+    const tracing: ChannelOps = {
+      ...base,
+      async fulfillHTLC(channel, htlcId, preimage, lp) {
+        order.push(`fulfill:${channel.channelId}`);
+        return base.fulfillHTLC(channel, htlcId, preimage, lp);
+      },
+    };
+
+    const result = await executeMultiHopPayment(
+      tracing, channels, route, request, lps, undefined, undefined, sink,
+    );
+
+    expect(result.success).toBe(true);
+    // Reverse route order: c3 (recipient) settles first, then c2, then c1.
+    expect(order).toEqual([
+      'fulfill:c3', 'record:c3',
+      'fulfill:c2', 'record:c2',
+      'fulfill:c1', 'record:c1',
+    ]);
+    expect(await ledger.listSettled()).toHaveLength(3);
+    expect((await ledger.getSettled('c3', 'htlc-c3-1'))?.preimage).toBe(request.preimage);
+  });
+
+  it('leaves a durable record when the route crashes after the first reveal', async () => {
+    const { channels, lps, request, route } = paymentSetup();
+    const ledger = createDurableRouterLedger(new MemoryStore(), VOLATILE);
+
+    let calls = 0;
+    const base = makeMockOps();
+    const crashing: ChannelOps = {
+      ...base,
+      async fulfillHTLC(channel, htlcId, preimage, lp) {
+        calls++;
+        if (calls === 2) throw new Error('simulated crash mid-route');
+        return base.fulfillHTLC(channel, htlcId, preimage, lp);
+      },
+    };
+
+    const result = await executeMultiHopPayment(
+      crashing, channels, route, request, lps, undefined, undefined, ledger,
+    );
+
+    expect(result.success).toBe(false);
+    expect(result.settledHops).toEqual(['htlc-c3-1']);
+    expect(await ledger.isSettled('c3', 'htlc-c3-1')).toBe(true);
+    expect(await ledger.isSettled('c2', 'htlc-c2-1')).toBe(false);
+    expect(await ledger.listSettled()).toHaveLength(1);
+  });
+
+  it('re-running a recorded segment does not lock or settle it again', async () => {
+    const { channels, lps, request, route } = paymentSetup();
+    const ledger = createDurableRouterLedger(new MemoryStore(), VOLATILE);
+
+    const first = await executeMultiHopPayment(
+      makeMockOps(), channels, route, request, lps, undefined, undefined, ledger,
+    );
+    expect(first.success).toBe(true);
+
+    // A recovered host rehydrates the route with the htlcIds it locked.
+    const rehydrated: Route = { ...route, hops: route.hops.map((hop) => ({ ...hop })) };
+    let addCalls = 0;
+    const counting = makeMockOps({
+      async addHTLC(channel, params, lp) {
+        addCalls++;
+        return makeMockOps().addHTLC(channel, params, lp);
+      },
+    });
+
+    const second = await executeMultiHopPayment(
+      counting, channels, rehydrated, request, lps, undefined, undefined, ledger,
+    );
+
+    expect(second.success).toBe(true);
+    expect(addCalls).toBe(0);
+    expect(second.settledHops).toEqual(['htlc-c3-1', 'htlc-c2-1', 'htlc-c1-1']);
+  });
+
+  it('fails closed (without revealing further) when the journal write fails', async () => {
+    const { channels, lps, request, route } = paymentSetup();
+    const failing = {
+      isSettled: () => false,
+      recordSettled: async () => { throw new Error('journal offline'); },
+    };
+
+    const result = await executeMultiHopPayment(
+      makeMockOps(), channels, route, request, lps, undefined, undefined, failing,
+    );
+
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/SETTLEMENT_JOURNAL_FAILED/);
+    expect(result.settledHops).toEqual(['htlc-c3-1']);
+  });
+});

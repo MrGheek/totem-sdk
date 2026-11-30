@@ -31,6 +31,50 @@ export interface DurableHtlcLinkJournal extends HtlcLinkJournal {
   list(): Promise<HtlcLink[]>;
 }
 
+const LINK_STATUSES = new Set<string>([
+  'intent',
+  'pending-delivery',
+  'active',
+  'preimage-revealed',
+  'backward-sent',
+]);
+
+/** OMN-214: a stored entry must look like an HTLC link before it is trusted. */
+function isHtlcLink(value: unknown): value is HtlcLink {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const link = value as Record<string, unknown>;
+  if (typeof link.hashlock !== 'string' || link.hashlock.length === 0) return false;
+  for (const key of ['inChannelId', 'inHtlcId', 'via']) {
+    if (typeof link[key] !== 'string' || (link[key] as string).length === 0) return false;
+  }
+  // A final-hop link has no outgoing channel or HTLC yet, but both fields must
+  // still be strings so an intent, a final hop and a signed link stay
+  // distinguishable.
+  if (typeof link.outChannelId !== 'string') return false;
+  if (typeof link.outHtlcId !== 'string') return false;
+  if (link.status !== undefined && !LINK_STATUSES.has(link.status as string)) return false;
+  return true;
+}
+
+/**
+ * OMN-214: an unreadable document is corruption, not an empty journal.
+ *
+ * Treating it as empty let the next `record()` overwrite every outstanding
+ * obligation. Corruption now throws, and because the read happens before any
+ * write in every mutator, a failed read never reaches `storage.set`.
+ */
+function readLinks(value: unknown, context: string): HtlcLink[] {
+  if (!Array.isArray(value)) {
+    throw new Error(`Omnia relay link journal is corrupt: ${context} is not a link list`);
+  }
+  return value.map((entry, index) => {
+    if (!isHtlcLink(entry)) {
+      throw new Error(`Omnia relay link journal is corrupt: ${context} entry ${index} is not an HTLC link`);
+    }
+    return entry;
+  });
+}
+
 /**
  * Storage-backed link journal. `storage` may be any `StorageAdapter`
  * (in-memory, JSON file, SQLite) so the host can share its durable store.
@@ -47,13 +91,30 @@ export function createDurableHtlcLinkJournal(storage: StorageAdapter): DurableHt
   };
 
   const readAll = async (): Promise<HtlcLink[]> => {
-    const stored = await storage.get<HtlcLink[]>(JOURNAL_KEY);
-    if (Array.isArray(stored)) return stored;
+    const stored = await storage.get<unknown>(JOURNAL_KEY);
+    if (stored !== null && stored !== undefined) {
+      // A present-but-unreadable document is corruption; never migrate or
+      // overwrite it (OMN-214).
+      return readLinks(stored, 'journal document');
+    }
 
-    // Lazy migration: rebuild the document from the old index + records.
-    const index = (await storage.get<string[]>(LEGACY_INDEX_KEY)) ?? [];
-    const legacy = (await Promise.all(index.map((id) => storage.get<HtlcLink>(legacyKeyFor(id)))))
-      .filter((link): link is HtlcLink => Boolean(link));
+    // Absent key: lazy migration from the legacy two-write layout, if any.
+    const index = await storage.get<unknown>(LEGACY_INDEX_KEY);
+    if (index === null || index === undefined) return [];
+    if (!Array.isArray(index) || index.some((id) => typeof id !== 'string')) {
+      throw new Error('Omnia relay link journal is corrupt: legacy index is not a hashlock list');
+    }
+    const records = await Promise.all(index.map((id) => storage.get<unknown>(legacyKeyFor(id))));
+    const legacy: HtlcLink[] = [];
+    for (const [position, record] of records.entries()) {
+      if (record === null || record === undefined) continue;
+      if (!isHtlcLink(record)) {
+        throw new Error(
+          `Omnia relay link journal is corrupt: legacy record for ${index[position]} is not an HTLC link`,
+        );
+      }
+      legacy.push(record);
+    }
     if (legacy.length > 0) await storage.set(JOURNAL_KEY, legacy);
     return legacy;
   };

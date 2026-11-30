@@ -433,4 +433,224 @@ const leaseProvider = {
     expect(result.errorCode).toBe('UNSUPPORTED');
     await client.close();
   });
+
+  // ── OMN-193 / OMN-194 ────────────────────────────────────────────────────
+  const CAROL = '0x' + 'cc'.repeat(32);
+  const DAVE = '0x' + 'dd'.repeat(32);
+
+  function threeHopRoute(firstChannelId: string, overrides: Array<Record<string, unknown>> = []) {
+    return {
+      tokenIn: '0x00',
+      tokenOut: '0x00',
+      totalFees: '0',
+      estimatedBlocks: 6,
+      hops: [
+        { channelId: firstChannelId, from: ALICE, to: BOB, amount: '100', tokenId: '0x00', ...overrides[0] },
+        { channelId: 'ch-bc', from: BOB, to: CAROL, amount: '100', tokenId: '0x00', ...overrides[1] },
+        { channelId: 'ch-cd', from: CAROL, to: DAVE, amount: '100', tokenId: '0x00', ...overrides[2] },
+      ],
+    };
+  }
+
+  function multiHopSetup(channelId: string) {
+    const sendMessage = jest.fn(async (_m: unknown) => {});
+    const swarm = swarmWithPeer(sendMessage);
+    const channel = { ...activeChannel(), channelId, contestDelayBlocks: 256 } as OmniaChannel;
+    const client = createOmniaRelayClient({
+      swarm,
+      channels: new Map([[channel.channelId, channel]]),
+      signer,
+      leaseProvider,
+      chainProvider: {} as never,
+      localParticipant: { partyId: 'alice', publicKeyDigest: ALICE, addressIndex: 0 },
+    });
+    return { client, swarm, sendMessage, channel };
+  }
+
+  function forwardTimeouts(sendMessage: jest.Mock): bigint[] {
+    const sent = sendMessage.mock.calls[0][0] as { payload: { forward?: { envelope: string } } };
+    const envelope = sent.payload.forward?.envelope;
+    expect(envelope).toBeDefined();
+    return (JSON.parse(envelope!) as Array<{ timeoutBlock: string }>)
+      .map((hop) => BigInt(hop.timeoutBlock));
+  }
+
+  it('OMN-193: validates the whole expiry plan before locking the first hop', async () => {
+    const { client, swarm, sendMessage, channel } = multiHopSetup('ch-om193-expiry');
+
+    const result = (await client.payMultiHop({
+      toPartyId: DAVE,
+      amount: '100',
+      tokenId: '0x00',
+      hashlock: '0x' + '11'.repeat(32),
+      expiryBlock: '300',
+      route: threeHopRoute(channel.channelId),
+    })) as { success: boolean; errorCode: string; error: string };
+
+    expect(result.success).toBe(false);
+    expect(result.errorCode).toBe('EXPIRY_PLAN_FAILED');
+    expect(result.error).toMatch(/cannot fit 3 locks/);
+    // Nothing was signed, locked or sent.
+    expect(client.channels.get(channel.channelId)?.pendingHTLCs).toHaveLength(0);
+    expect(swarm.connectToPeer).not.toHaveBeenCalled();
+    expect(sendMessage).not.toHaveBeenCalled();
+    await client.close();
+  });
+
+  it('OMN-194: onward gaps meet the 256-block contest floor', async () => {
+    const { client, sendMessage, channel } = multiHopSetup('ch-om194-floor');
+
+    const result = (await client.payMultiHop({
+      toPartyId: DAVE,
+      amount: '100',
+      tokenId: '0x00',
+      hashlock: '0x' + '11'.repeat(32),
+      expiryBlock: '10000',
+      route: threeHopRoute(channel.channelId),
+    })) as { status: string };
+
+    expect(result.status).toBe('first-hop-accepted');
+    expect(forwardTimeouts(sendMessage)).toEqual([9743n, 9486n]);
+    expect(10000n - 9743n).toBeGreaterThanOrEqual(256n);
+    expect(9743n - 9486n).toBeGreaterThanOrEqual(256n);
+    await client.close();
+  });
+
+  it('OMN-194: a too-small caller delta is ignored, never a one-block spread', async () => {
+    const { client, sendMessage, channel } = multiHopSetup('ch-om194-delta');
+
+    const result = (await client.payMultiHop({
+      toPartyId: DAVE,
+      amount: '100',
+      tokenId: '0x00',
+      hashlock: '0x' + '11'.repeat(32),
+      expiryBlock: '10000',
+      hopTimeoutDeltaBlocks: 1,
+      route: threeHopRoute(channel.channelId),
+    })) as { status: string };
+
+    expect(result.status).toBe('first-hop-accepted');
+    expect(forwardTimeouts(sendMessage)).toEqual([9743n, 9486n]);
+    await client.close();
+  });
+
+  it('OMN-194: a non-decreasing route timeout is rejected before locking', async () => {
+    const { client, sendMessage, channel } = multiHopSetup('ch-om194-nondecreasing');
+
+    const result = (await client.payMultiHop({
+      toPartyId: DAVE,
+      amount: '100',
+      tokenId: '0x00',
+      hashlock: '0x' + '11'.repeat(32),
+      expiryBlock: '10000',
+      route: threeHopRoute(channel.channelId, [
+        {},
+        { timeoutBlock: '9000' },
+        { timeoutBlock: '9000' },
+      ]),
+    })) as { success: boolean; errorCode: string; error: string };
+
+    expect(result.success).toBe(false);
+    expect(result.errorCode).toBe('ROUTE_EXPIRY_REJECTED');
+    expect(result.error).toMatch(/not strictly before/);
+    expect(client.channels.get(channel.channelId)?.pendingHTLCs).toHaveLength(0);
+    expect(sendMessage).not.toHaveBeenCalled();
+    await client.close();
+  });
+
+  it('OMN-194: a route timeout closer than the contest floor is rejected', async () => {
+    const { client, channel } = multiHopSetup('ch-om194-floor-route');
+
+    const result = (await client.payMultiHop({
+      toPartyId: DAVE,
+      amount: '100',
+      tokenId: '0x00',
+      hashlock: '0x' + '11'.repeat(32),
+      expiryBlock: '10000',
+      route: threeHopRoute(channel.channelId, [
+        {},
+        { timeoutBlock: '9000' },
+        { timeoutBlock: '8900' },
+      ]),
+    })) as { success: boolean; errorCode: string; error: string };
+
+    expect(result.success).toBe(false);
+    expect(result.errorCode).toBe('ROUTE_EXPIRY_REJECTED');
+    expect(result.error).toMatch(/below the 257-block contest floor/);
+    expect(client.channels.get(channel.channelId)?.pendingHTLCs).toHaveLength(0);
+    await client.close();
+  });
+
+  it('OMN-194: a valid explicit route timeout is kept', async () => {
+    const { client, sendMessage, channel } = multiHopSetup('ch-om194-explicit');
+
+    const result = (await client.payMultiHop({
+      toPartyId: DAVE,
+      amount: '100',
+      tokenId: '0x00',
+      hashlock: '0x' + '11'.repeat(32),
+      expiryBlock: '10000',
+      route: threeHopRoute(channel.channelId, [
+        {},
+        { timeoutBlock: '9000' },
+        { timeoutBlock: '8000' },
+      ]),
+    })) as { status: string };
+
+    expect(result.status).toBe('first-hop-accepted');
+    expect(forwardTimeouts(sendMessage)).toEqual([9000n, 8000n]);
+    await client.close();
+  });
+
+  it('OMN-193: a failure after the lock returns the htlc handle and refund record', async () => {
+    const channelId = 'ch-om193-postlock';
+    const swarm = {
+      advertise: jest.fn(),
+      connectToPeer: jest.fn(async () => ({
+        sendMessage: async () => { throw new Error('transport down'); },
+      }) as unknown as OmniaPeer),
+      listenForChannels: jest.fn(() => () => {}),
+      broadcast: jest.fn(async () => {}),
+      close: jest.fn(async () => {}),
+    } as unknown as OmniaSwarm;
+    const channel = { ...activeChannel(), channelId, contestDelayBlocks: 256 } as OmniaChannel;
+    const client = createOmniaRelayClient({
+      swarm,
+      channels: new Map([[channel.channelId, channel]]),
+      signer,
+      leaseProvider,
+      chainProvider: {} as never,
+      localParticipant: { partyId: 'alice', publicKeyDigest: ALICE, addressIndex: 0 },
+    });
+
+    const result = (await client.payMultiHop({
+      toPartyId: DAVE,
+      amount: '100',
+      tokenId: '0x00',
+      hashlock: '0x' + '11'.repeat(32),
+      expiryBlock: '10000',
+      route: threeHopRoute(channelId),
+    })) as {
+      success: boolean;
+      errorCode: string;
+      htlcId: string;
+      firstHopChannelId: string;
+      pendingRefunds: Array<{ channelId: string; htlcId: string; timeoutBlock: string }>;
+    };
+
+    expect(result.success).toBe(false);
+    expect(result.errorCode).toBe('FORWARD_FAILED');
+    expect(result.htlcId).toBeTruthy();
+    expect(result.firstHopChannelId).toBe(channelId);
+    expect(result.pendingRefunds).toEqual([
+      expect.objectContaining({
+        channelId,
+        htlcId: result.htlcId,
+        timeoutBlock: '10000',
+      }),
+    ]);
+    // The lock is real: the handle points at a live pending HTLC.
+    expect(client.channels.get(channelId)?.pendingHTLCs).toHaveLength(1);
+    await client.close();
+  });
 });

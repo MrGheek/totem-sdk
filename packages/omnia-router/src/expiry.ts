@@ -12,7 +12,7 @@
  * the delta but never lower it below the contest period, so a stale config
  * cannot reintroduce the defect.
  */
-import type { Route, RouterChannel } from './types.js';
+import type { Route, RouterChannel, RoutingHop, SwapHop } from './types.js';
 
 export interface ExpiryPolicy {
   /**
@@ -40,6 +40,17 @@ export interface ExpiryPolicy {
   tipBlock?: bigint;
   /** Blocks of headroom the earliest HTLC must keep above the tip. Default 0. */
   minLeadBlocks?: bigint;
+  /**
+   * Treat a channel that is absent from the routing view as carrying the
+   * fallback delay instead of failing the plan (OMN-193).
+   *
+   * The router's executors always hold every channel, so they leave this off
+   * and a missing channel is an error. A payer that only knows its own
+   * channels (the relay client planning an onward route) enables it and
+   * supplies {@link defaultContestDelayBlocks} for the hops it cannot see.
+   * Default false.
+   */
+  allowUnknownChannels?: boolean;
 }
 
 export interface ExpiryPlan {
@@ -68,6 +79,25 @@ export function hopTimeout(expiryBlock: bigint, delta: bigint, index: number | b
 }
 
 /**
+ * Every channel a hop's HTLCs touch. A routing hop uses one channel. A swap hop
+ * locks on its inbound and outbound channels, and only the former is stored in
+ * `channelId` (OMN-198).
+ */
+function channelIdsOfHop(hop: RoutingHop | SwapHop): string[] {
+  const ids: string[] = [];
+  const add = (id: unknown): void => {
+    if (typeof id === 'string' && id.length > 0 && !ids.includes(id)) ids.push(id);
+  };
+  add(hop.channelId);
+  const swap = hop as SwapHop;
+  if (swap.isSwap) {
+    add(swap.inboundChannelId);
+    add(swap.outboundChannelId);
+  }
+  return ids;
+}
+
+/**
  * Derive the expiry delta for a route and check it fits the requested window.
  *
  * `lockCount` is the number of HTLC locks the execution will place — one per
@@ -82,21 +112,40 @@ export function planRouteExpiry(
 ): ExpiryPlanResult {
   const errors: string[] = [];
   let contestDelayBlocks = 0n;
+  const fallback = BigInt(Math.max(0, Math.trunc(policy.defaultContestDelayBlocks ?? 0)));
 
-  for (const hop of route.hops) {
-    const channel = channels.get(hop.channelId);
-    const declared = channel?.contestDelayBlocks;
+  const applyChannel = (channelId: string): void => {
+    const channel = channels.get(channelId);
+    if (!channel) {
+      // OMN-198: a route hop whose channel is not in the routing view cannot be
+      // planned from a delay of zero. Fail closed unless the caller explicitly
+      // allowed a partial view (the payer's own view, OMN-193).
+      if (!policy.allowUnknownChannels) {
+        errors.push(`channel ${channelId} is not in the routing view`);
+        return;
+      }
+      if (fallback > contestDelayBlocks) contestDelayBlocks = fallback;
+      return;
+    }
+    const declared = channel.contestDelayBlocks;
     if (declared === undefined) {
       if (policy.requireContestDelay) {
-        errors.push(`channel ${hop.channelId} does not declare contestDelayBlocks`);
-        continue;
+        errors.push(`channel ${channelId} does not declare contestDelayBlocks`);
+        return;
       }
-      const fallback = BigInt(Math.max(0, Math.trunc(policy.defaultContestDelayBlocks ?? 0)));
       if (fallback > contestDelayBlocks) contestDelayBlocks = fallback;
-      continue;
+      return;
     }
     const value = BigInt(Math.max(0, Math.trunc(declared)));
     if (value > contestDelayBlocks) contestDelayBlocks = value;
+  };
+
+  for (const hop of route.hops) {
+    // OMN-198: a swap hop has TWO channels. Its `channelId` is the inbound
+    // channel; the outbound channel is only in `outboundChannelId`. Reading one
+    // channel could miss the larger contest window and collapse the post-swap
+    // gap. Both legs contribute their maximum.
+    for (const channelId of channelIdsOfHop(hop)) applyChannel(channelId);
   }
 
   const recoveryMarginBlocks = BigInt(Math.max(0, Math.trunc(policy.recoveryMarginBlocks ?? 1)));

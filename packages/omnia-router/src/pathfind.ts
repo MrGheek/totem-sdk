@@ -8,7 +8,7 @@ import type {
 } from './types.js';
 import { getSwapAnnouncements } from './graph.js';
 import { applyRate, parseRateToScaled } from './rates.js';
-import { defaultEdgeFee as edgeFee, edgeKey } from './bounded-search.js';
+import { defaultEdgeFee as edgeFee, edgeKey, assertMaxHops } from './bounded-search.js';
 import {
   createRoutingGraphSnapshot,
   selectRoutingEngine,
@@ -78,9 +78,9 @@ export function findCrossTokenRoute(
   if (announcements.length === 0) return null;
 
   const maxHops = opts?.maxHops ?? DEFAULT_MAX_HOPS;
-  if (!Number.isInteger(maxHops) || maxHops < 0) {
-    throw new Error(`maxHops must be a non-negative integer (got ${String(opts?.maxHops)})`);
-  }
+  // OMN-215: refuse an oversized hop budget at the boundary (the engine and the
+  // layer allocator enforce the same ceiling).
+  assertMaxHops(maxHops);
   // A swap consumes one hop; pre + swap + post must fit the global budget.
   if (amountIn <= 0n || maxHops < 1) return null;
 

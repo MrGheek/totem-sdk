@@ -4,6 +4,10 @@
  * The bridge binds a unified WOTS TreeKey to Omnia's ChannelSigner: the
  * advertised publicKeyDigest is the tree-root pubkey and signatures are
  * serialized TreeSignatures that omnia's verifyChannelSignature accepts.
+ *
+ * OMN-196: WOTS leaves are one-time keys. The signer refuses to rewind the
+ * tree's usage watermark, so a duplicate or stale lease cannot re-sign with an
+ * already-used leaf.
  */
 
 import { createUnifiedChildTreeKey } from '@totemsdk/core';
@@ -20,10 +24,13 @@ function digestOf(seedByte: number): Uint8Array {
 const indices = (l1: number, l2: number): SigningIndices =>
   ({ addressIndex: 0, l1, l2 }) as SigningIndices;
 
-describe('createWalletChannelSigningMaterial (RFC-037 Phase 2)', () => {
-  const treeKey = createUnifiedChildTreeKey(new Uint8Array(32).fill(5), 0);
-  const { signer, participant } = createWalletChannelSigningMaterial(treeKey, { addressIndex: 0 });
+// The tree is expensive to build, so the whole file shares one. Every signing
+// test consumes strictly increasing leaves: signing advances the watermark
+// (OMN-196), so a test that reuses a leaf would be refused by design.
+const treeKey = createUnifiedChildTreeKey(new Uint8Array(32).fill(5), 0);
+const { signer, participant } = createWalletChannelSigningMaterial(treeKey, { addressIndex: 0 });
 
+describe('createWalletChannelSigningMaterial (RFC-037 Phase 2)', () => {
   it('advertises the tree-root pubkey as the participant digest', () => {
     expect(signer.publicKeyDigest).toBe(participant.publicKeyDigest);
     expect(participant.publicKeyDigest).toMatch(/^0x[0-9a-f]{64}$/);
@@ -50,7 +57,8 @@ describe('createWalletChannelSigningMaterial (RFC-037 Phase 2)', () => {
   });
 
   it('rejects a signature over a different digest', async () => {
-    const sig = await signer.sign(digestOf(3), indices(0, 1));
+    // Leaf 4 is above the watermark (leaf 3 was signed above).
+    const sig = await signer.sign(digestOf(3), indices(0, 4));
     expect(verifyChannelSignature(sig, digestOf(4), participant.publicKeyDigest)).toBe(false);
   });
 
@@ -63,5 +71,44 @@ describe('createWalletChannelSigningMaterial (RFC-037 Phase 2)', () => {
     expect(m.participant.partyId).toBe('alice');
     expect(m.participant.addressIndex).toBe(2);
     expect(m.participant.settlementAddress).toBe('0x' + 'ab'.repeat(32));
+  });
+});
+
+describe('OMN-196 one-time WOTS leaf watermark', () => {
+  // Shares the file's tree; the previous describe has already advanced it.
+  it('a repeated leaf throws instead of signing twice with one key', async () => {
+    const leaf = treeKey.getUses();
+    await signer.sign(digestOf(1), indices(0, leaf));
+    expect(treeKey.getUses()).toBe(leaf + 1);
+
+    await expect(signer.sign(digestOf(2), indices(0, leaf)))
+      .rejects.toThrow(/refuses to rewind the one-time WOTS leaf/);
+    // The refusal does not move the watermark.
+    expect(treeKey.getUses()).toBe(leaf + 1);
+  });
+
+  it('a lower leaf throws', async () => {
+    const leaf = treeKey.getUses() + 2;
+    await signer.sign(digestOf(3), indices(0, leaf));
+    await expect(signer.sign(digestOf(4), indices(0, leaf - 1)))
+      .rejects.toThrow(new RegExp(`requested ${leaf - 1}, tree watermark is ${leaf + 1}`));
+  });
+
+  it('a higher leaf signs and advances the watermark past it', async () => {
+    const leaf = treeKey.getUses() + 3;
+    const digest = digestOf(4);
+    const sig = await signer.sign(digest, indices(0, leaf));
+    expect(verifyChannelSignature(sig, digest, participant.publicKeyDigest)).toBe(true);
+    // The signature used `leaf`, so the next available leaf is leaf + 1.
+    expect(treeKey.getUses()).toBe(leaf + 1);
+  });
+
+  it('the watermark is shared by every signer over the same tree', async () => {
+    const leaf = treeKey.getUses();
+    const again = createWalletChannelSigningMaterial(treeKey, { addressIndex: 0 });
+    await expect(again.signer.sign(digestOf(5), indices(0, leaf - 1)))
+      .rejects.toThrow(/refuses to rewind/);
+    await expect(again.signer.sign(digestOf(6), indices(0, leaf))).resolves.toBeInstanceOf(Uint8Array);
+    expect(treeKey.getUses()).toBe(leaf + 1);
   });
 });

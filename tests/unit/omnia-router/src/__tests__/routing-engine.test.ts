@@ -1,5 +1,5 @@
 import { addChannel, announceSwap, createChannelGraph, getGraphRevisions, removeChannel } from '../graph.js';
-import { findRoute } from '../pathfind.js';
+import { findCrossTokenRoute, findRoute } from '../pathfind.js';
 import {
   FIXED_AMOUNT_COST_MODEL,
   UnsupportedRoutingModeError,
@@ -8,6 +8,12 @@ import {
   selectRoutingEngine,
   type RoutingCostModel,
 } from '../routing-engine.js';
+import {
+  MAX_PROTOCOL_HOPS,
+  MaxHopsExceededError,
+  assertMaxHops,
+  computeLayers,
+} from '../bounded-search.js';
 import type { ChannelGraph, ChannelGraphEdge } from '../types.js';
 
 const SCALE = 100_000_000n;
@@ -183,5 +189,68 @@ describe('routing engine (RFC-055 Phase 1)', () => {
     addChannel(g, edge('extra', 'S', 'T', 0n));
     const revised = createRoutingGraphSnapshot(g);
     expect(routeCacheKey(revised, query)).not.toBe(base);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// OMN-215 — maxHops is unbounded and allocates maxHops + 1 layers
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('OMN-215 maxHops ceiling', () => {
+  test('the protocol maximum is a finite positive budget', () => {
+    expect(MAX_PROTOCOL_HOPS).toBeGreaterThan(0);
+    expect(assertMaxHops(MAX_PROTOCOL_HOPS)).toBe(MAX_PROTOCOL_HOPS);
+  });
+
+  test('findRoute rejects a budget above the protocol maximum with a typed error', () => {
+    const g = treeGraph();
+    expect(() => findRoute(g, 'S', 'T', SCALE, TOKEN, { maxHops: MAX_PROTOCOL_HOPS + 1 }))
+      .toThrow(MaxHopsExceededError);
+    expect(() => findRoute(g, 'S', 'T', SCALE, TOKEN, { maxHops: 1_000_000 }))
+      .toThrow(/protocol maximum/);
+  });
+
+  test('the engine rejects an oversized budget for both entry points', () => {
+    const snapshot = createRoutingGraphSnapshot(treeGraph());
+    const engine = selectRoutingEngine(snapshot);
+    expect(() => engine.findRoute(snapshot, {
+      source: 'S', destination: 'T', amount: SCALE, tokenId: TOKEN,
+      maxHops: MAX_PROTOCOL_HOPS + 1,
+    })).toThrow(MaxHopsExceededError);
+    expect(() => engine.computeTree(snapshot, {
+      source: 'S', amount: SCALE, tokenId: TOKEN,
+      maxHops: MAX_PROTOCOL_HOPS + 1,
+    })).toThrow(MaxHopsExceededError);
+  });
+
+  test('the layer allocator refuses to allocate past the ceiling', () => {
+    expect(() => computeLayers(treeGraph(), 'S', SCALE, TOKEN, Number.MAX_SAFE_INTEGER))
+      .toThrow(MaxHopsExceededError);
+  });
+
+  test('cross-token pathfinding rejects an oversized budget', () => {
+    const TOKEN_B = '0x' + 'bb'.repeat(32);
+    const g = createChannelGraph();
+    addChannel(g, edge('in', 'S', 'B', 1n));
+    addChannel(g, { ...edge('out', 'B', 'T', 1n), tokenId: TOKEN_B });
+    announceSwap(g, {
+      intermediaryPubKey: 'B',
+      tokenIn: TOKEN,
+      tokenOut: TOKEN_B,
+      rate: '1',
+      inboundChannelId: 'in',
+      outboundChannelId: 'out',
+      maxAmountIn: 1_000_000n * SCALE,
+    });
+
+    expect(() => findCrossTokenRoute(g, 'S', 'T', SCALE, TOKEN, TOKEN_B, {
+      maxHops: MAX_PROTOCOL_HOPS + 1,
+    })).toThrow(MaxHopsExceededError);
+  });
+
+  test('a normal budget still routes', () => {
+    const route = findRoute(treeGraph(), 'S', 'T', SCALE, TOKEN, { maxHops: MAX_PROTOCOL_HOPS });
+    expect(route).not.toBeNull();
+    expect(route!.hops.length).toBeGreaterThan(0);
   });
 });

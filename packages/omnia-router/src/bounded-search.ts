@@ -9,7 +9,42 @@ import { SCALE } from './rates.js';
 
 export type FeeFunction = (amount: bigint, edge: ChannelGraphEdge) => bigint;
 
+/**
+ * Protocol maximum hop budget (OMN-215).
+ *
+ * `maxHops` reaches the router from RPC parameters, and the layered search
+ * allocates `maxHops + 1` maps up front. Without a ceiling a caller-supplied
+ * number exhausts memory before any routing happens. The ceiling is enforced at
+ * every boundary (pathfinding options, the engine and the layer allocation).
+ */
+export const MAX_PROTOCOL_HOPS = 16;
+
+/** Raised when a request asks for more hops than the protocol allows. */
+export class MaxHopsExceededError extends Error {
+  constructor(
+    readonly maxHops: number,
+    readonly limit: number = MAX_PROTOCOL_HOPS,
+  ) {
+    super(`maxHops ${String(maxHops)} exceeds the protocol maximum of ${String(limit)}`);
+    this.name = 'MaxHopsExceededError';
+  }
+}
+
+/**
+ * Validate a hop budget and refuse one above the protocol maximum. Used by the
+ * pathfinders, the routing engine and the layer allocators so no entry point
+ * can allocate an unbounded layer array.
+ */
+export function assertMaxHops(maxHops: number, limit: number = MAX_PROTOCOL_HOPS): number {
+  if (!Number.isInteger(maxHops) || maxHops < 0) {
+    throw new Error(`maxHops must be a non-negative integer (got ${String(maxHops)})`);
+  }
+  if (maxHops > limit) throw new MaxHopsExceededError(maxHops, limit);
+  return maxHops;
+}
+
 /** Default cost model: amount × feeRate / SCALE, fixed amount per hop. */
+
 export function defaultEdgeFee(amount: bigint, edge: ChannelGraphEdge): bigint {
   return (amount * edge.feeRate) / SCALE;
 }
@@ -38,6 +73,7 @@ export function computeLayers(
   maxHops:  number,
   feeFor:   FeeFunction = defaultEdgeFee,
 ): Array<Map<string, SearchLabel>> {
+  assertMaxHops(maxHops);
   const layers: Array<Map<string, SearchLabel>> =
     Array.from({ length: maxHops + 1 }, () => new Map<string, SearchLabel>());
   layers[0].set(from, { totalFees: 0n });
@@ -159,6 +195,7 @@ export function bfsLayers(
   maxHops:  number,
   stopAt?:  string,
 ): Array<Map<string, SearchLabel>> {
+  assertMaxHops(maxHops);
   const layers: Array<Map<string, SearchLabel>> =
     Array.from({ length: maxHops + 1 }, () => new Map<string, SearchLabel>());
   layers[0].set(from, { totalFees: 0n });

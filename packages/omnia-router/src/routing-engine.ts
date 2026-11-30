@@ -13,6 +13,7 @@ import {
   isZeroFeeToken,
   reconstructFromLayers,
   routeFromLayers,
+  assertMaxHops,
   type FeeFunction,
   type SearchLabel,
 } from './bounded-search.js';
@@ -125,10 +126,8 @@ export interface RoutingEngine {
 function resolveMaxHops(query: RoutingQuery): number {
   if (query.maxHops === undefined) return DEFAULT_MAX_HOPS;
   if (query.maxHops === null) throw new UnsupportedRoutingModeError('unbounded');
-  if (!Number.isInteger(query.maxHops) || query.maxHops < 0) {
-    throw new Error(`maxHops must be a non-negative integer (got ${String(query.maxHops)})`);
-  }
-  return query.maxHops;
+  // OMN-215: reject an oversized budget before any layer is allocated.
+  return assertMaxHops(query.maxHops);
 }
 
 class LayeredRoutingEngine implements RoutingEngine {

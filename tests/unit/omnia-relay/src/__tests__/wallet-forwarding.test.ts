@@ -76,11 +76,11 @@ function makeChannel(p1: string, p2: string, balances: Record<string, bigint>): 
 }
 
 /** A peer whose inbound messages the test can drive. */
-function fakePeer() {
+function fakePeer(pubkey: string = A) {
   let handler: ((message: OmniaMessage) => void) | undefined;
   const sent: OmniaMessage[] = [];
   const peer = {
-    pubkey: B,
+    pubkey,
     channelId: undefined,
     sendMessage: async (message: OmniaMessage) => { sent.push(message); },
     onMessage: (cb: (message: OmniaMessage) => void) => {
@@ -237,5 +237,37 @@ describe('createWalletForwarding (RFC-035 B4 hook)', () => {
     await new Promise((resolve) => setTimeout(resolve, 10));
 
     expect(channels.get(outChannel.channelId)?.pendingHTLCs).toHaveLength(0);
+  });
+
+  // ── OMN-195 ──────────────────────────────────────────────────────────────
+  it('drops an instruction from a peer that is not the channel counterparty', async () => {
+    const { inChannel, outChannel, hashlock, channels, forwarding, envelope, errors } = await setup();
+    // B is the next hop, not a party to the inbound channel; only A is.
+    const stranger = fakePeer(B);
+    forwarding.bindPeer(stranger.peer);
+
+    stranger.deliver(stateUpdate(inChannel.channelId, { forward: { hashlock, envelope } }));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    // No outgoing HTLC and no journaled obligation: nothing was signed.
+    expect(channels.get(outChannel.channelId)?.pendingHTLCs).toHaveLength(0);
+    expect(forwarding.forwarder.links().size).toBe(0);
+    expect(errors).toEqual([
+      { reason: 'not-counterparty', channelId: inChannel.channelId, hashlock },
+    ]);
+  });
+
+  it('drops a peer whose key differs from the channel counterparty by a channel-id probe', async () => {
+    const { inChannel, hashlock, forwarding, envelope, errors } = await setup();
+    // A peer that knows the channel id and hashlock but holds no channel key.
+    const probe = fakePeer('0x' + 'ee'.repeat(32));
+    forwarding.bindPeer(probe.peer);
+
+    probe.deliver(stateUpdate(inChannel.channelId, { forward: { hashlock, envelope } }));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(errors).toEqual([
+      { reason: 'not-counterparty', channelId: inChannel.channelId, hashlock },
+    ]);
   });
 });

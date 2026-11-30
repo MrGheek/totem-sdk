@@ -25,7 +25,13 @@ import {
 import { addHTLC, fulfillHTLC, type OmniaChannel, type ChannelSigner, type OmniaSwarm } from '@totemsdk/omnia';
 import type { ChainStateProvider } from '@totemsdk/chain-provider';
 import type { WotsLeaseProvider } from '@totemsdk/wots-lease';
-import { createCleartextRoutingCodec } from '@totemsdk/omnia-router';
+import {
+  createCleartextRoutingCodec,
+  hopTimeout,
+  planRouteExpiry,
+  type ExpiryPolicy,
+  type RouterChannel,
+} from '@totemsdk/omnia-router';
 import {
   createFactory,
   type FactoryParticipant,
@@ -292,15 +298,78 @@ export function createOmniaRelayClient(options: OmniaRelayClientOptions = {}): R
     }
 
     const firstHop = route.hops[0] as { channelId: string; to: string; amount: bigint; isSwap?: boolean };
-    if (firstHop.isSwap) {
+    if (route.hops.some((hop) => (hop as { isSwap?: boolean }).isSwap)) {
       return unsupported('Omnia payMultiHop does not support cross-token swap hops.');
     }
     const channel = base.channels.get(firstHop.channelId) as OmniaChannel | undefined;
     if (!channel) return notFound(`Channel ${firstHop.channelId} not found`);
 
+    // Read every parameter an execution needs before signing anything.
     const hashlock = reqString(params, 'hashlock');
     const preimage = optString(params, 'preimage');
     const timeoutBlock = reqBigInt(params, 'expiryBlock');
+
+    // OMN-193/194: plan and validate the WHOLE onward expiry schedule before
+    // addHTLC signs and stores the first hop. A route that cannot fund every
+    // hop, or whose supplied deadlines are not strictly decreasing by at least
+    // the contest window, must lock nothing.
+    //
+    // The payer only holds its own channels. Unknown hops assume the documented
+    // eltoo contest delay, and a caller-supplied `hopTimeoutDeltaBlocks` can
+    // only raise the derived floor — never lower it to a one-block spread.
+    const planChannels = new Map<string, RouterChannel>();
+    for (const hop of route.hops) {
+      const known = base.channels.get(hop.channelId) as unknown as RouterChannel | undefined;
+      if (known) planChannels.set(hop.channelId, known);
+    }
+    const requestedDelta = typeof params.hopTimeoutDeltaBlocks === 'number'
+      && Number.isFinite(params.hopTimeoutDeltaBlocks)
+      ? BigInt(Math.max(0, Math.trunc(params.hopTimeoutDeltaBlocks)))
+      : undefined;
+    const expiryPolicy: ExpiryPolicy = {
+      recoveryMarginBlocks: 1,
+      defaultContestDelayBlocks: 256,
+      allowUnknownChannels: true,
+      ...(requestedDelta !== undefined ? { minHopExpiryDelta: requestedDelta } : {}),
+    };
+    const expiryPlan = planRouteExpiry(planChannels, route, timeoutBlock, route.hops.length, expiryPolicy);
+    if (!expiryPlan.ok) {
+      return {
+        success: false,
+        error: `EXPIRY_PLAN_FAILED: ${expiryPlan.error}`,
+        errorCode: 'EXPIRY_PLAN_FAILED',
+      };
+    }
+    const delta = expiryPlan.plan.delta;
+
+    const timeouts: bigint[] = [timeoutBlock];
+    for (let index = 1; index < route.hops.length; index++) {
+      const declared = (route.hops[index] as { timeoutBlock?: bigint }).timeoutBlock;
+      const previous = timeouts[index - 1]!;
+      // Step one lock back from the previous effective deadline (which is
+      // `expiryBlock - index*delta` until an explicit route timeout changes the
+      // chain), so an earlier explicit deadline still yields a full delta.
+      const derived = hopTimeout(previous, delta, 1);
+      const chosen = declared ?? derived;
+      if (chosen <= 0n || chosen >= previous) {
+        return {
+          success: false,
+          error: `Omnia payMultiHop: hop ${index} timeout ${chosen.toString()} is not strictly before `
+            + `hop ${index - 1} (${previous.toString()})`,
+          errorCode: 'ROUTE_EXPIRY_REJECTED',
+        };
+      }
+      if (previous - chosen < delta) {
+        return {
+          success: false,
+          error: `Omnia payMultiHop: hop ${index} leaves ${(previous - chosen).toString()} blocks of slack, `
+            + `below the ${delta.toString()}-block contest floor`,
+          errorCode: 'ROUTE_EXPIRY_REJECTED',
+        };
+      }
+      timeouts.push(chosen);
+    }
+
     const result = await addHTLC(
       channel,
       {
@@ -315,37 +384,49 @@ export function createOmniaRelayClient(options: OmniaRelayClientOptions = {}): R
     );
     base.channels.set(result.channel.channelId, result.channel);
 
-    const peer = await base.swarm.connectToPeer(firstHop.to, firstHop.channelId);
-    // RFC-035 §9: every onward hop must be bounded strictly before the HTLC
-    // that funds it, so a route that dies downstream can unwind in order. The
-    // sender's `expiryBlock` bounds the first hop; each further hop steps back
-    // by a fixed delta unless the route already carries an explicit timeout.
-    const hopDelta = typeof params.hopTimeoutDeltaBlocks === 'number'
-      ? BigInt(params.hopTimeoutDeltaBlocks)
-      : 10n;
-    const onward = route.hops.slice(1).map((h, index) => {
-      const existing = (h as { timeoutBlock?: bigint }).timeoutBlock;
-      if (existing !== undefined) return h;
-      const bounded = timeoutBlock - hopDelta * BigInt(index + 1);
-      if (bounded <= 0n) {
-        throw new Error(
-          `Omnia payMultiHop: expiryBlock ${timeoutBlock} cannot fund ${route.hops.length} hops at a ${hopDelta}-block delta`,
-        );
-      }
-      return { ...h, timeoutBlock: bounded };
-    });
-    const forward = onward.length > 0
-      ? { hashlock, envelope: createCleartextRoutingCodec().build(onward as never) }
-      : undefined;
-    await peer.sendMessage({
-      type: 'STATE_UPDATE',
-      channelId: result.channel.channelId,
-      nonce: Date.now(),
-      payload: {
-        ...result.partialState,
-        ...(forward ? { forward } : {}),
-      },
-    });
+    // Build the onward envelope from the validated schedule. Every hop is
+    // bounded strictly before the HTLC that funds it so a route that dies
+    // downstream can unwind in order (RFC-035 §9).
+    const onward = route.hops.slice(1).map((hop, index) => ({ ...hop, timeoutBlock: timeouts[index + 1]! }));
+
+    // A failure after the lock cannot throw away the handle: the HTLC is live
+    // and the caller needs its id (and the refund obligation) to recover.
+    try {
+      const forward = onward.length > 0
+        ? { hashlock, envelope: createCleartextRoutingCodec().build(onward as never) }
+        : undefined;
+      const peer = await base.swarm.connectToPeer(firstHop.to, firstHop.channelId);
+      await peer.sendMessage({
+        type: 'STATE_UPDATE',
+        channelId: result.channel.channelId,
+        nonce: Date.now(),
+        payload: {
+          ...result.partialState,
+          ...(forward ? { forward } : {}),
+        },
+      });
+    } catch (err) {
+      return {
+        success: false,
+        state: 'first-hop-accepted' as const,
+        status: 'first-hop-accepted' as const,
+        settled: false,
+        terminal: false,
+        error: `Omnia payMultiHop: first hop is locked but the onward forward failed: `
+          + `${err instanceof Error ? err.message : String(err)}`,
+        errorCode: 'FORWARD_FAILED',
+        ...(preimage ? { preimage } : {}),
+        route: serializeRoute(route),
+        firstHopChannelId: result.channel.channelId,
+        htlcId: result.htlcId,
+        pendingRefunds: [{
+          channelId: result.channel.channelId,
+          htlcId: result.htlcId,
+          reason: 'first-hop HTLC is locked; the onward forward was not delivered',
+          timeoutBlock: timeoutBlock.toString(),
+        }],
+      };
+    }
 
     return {
       success: false,

@@ -24,7 +24,7 @@ import {
 } from './forwarder.js';
 
 export interface WalletForwardingError {
-  reason: 'unknown-channel' | 'no-pending-htlc' | 'invalid-forward' | 'forward-failed';
+  reason: 'unknown-channel' | 'not-counterparty' | 'no-pending-htlc' | 'invalid-forward' | 'forward-failed';
   channelId: string;
   hashlock?: string;
   error?: unknown;
@@ -74,6 +74,32 @@ function readForwardInstruction(payload: unknown): ForwardInstruction | null {
   return { hashlock, envelope };
 }
 
+function normaliseKey(value: string): string {
+  const lower = value.trim().toLowerCase();
+  return lower.startsWith('0x') ? lower.slice(2) : lower;
+}
+
+/**
+ * OMN-195: the peer that delivers a forwarding instruction must be the
+ * counterparty of the channel the instruction names.
+ *
+ * `bindPeer` resolves the channel from `message.channelId`, but a relay frame
+ * can name any channel id. Without this check any peer that has seen a channel
+ * id and a pending hashlock can make the wallet sign an outgoing HTLC.
+ */
+function isCounterparty(peer: OmniaPeer, channel: OmniaChannel, localDigest: string): boolean {
+  const local = normaliseKey(localDigest);
+  const parties = channel.parties;
+  if (!parties.some((party) => normaliseKey(party.publicKeyDigest) === local)) return false;
+  const peerKey = normaliseKey(peer.pubkey);
+  if (peerKey.length === 0) return false;
+  // Any non-local party is a legitimate counterparty; a third party is not.
+  return parties.some(
+    (party) => normaliseKey(party.publicKeyDigest) !== local
+      && normaliseKey(party.publicKeyDigest) === peerKey,
+  );
+}
+
 export function createWalletForwarding(options: WalletForwardingOptions): WalletForwarding {
   const forwarder = createMultiHopForwarder({
     channels: options.channels,
@@ -100,6 +126,17 @@ export function createWalletForwarding(options: WalletForwardingOptions): Wallet
       const channel = options.channels.get(message.channelId);
       if (!channel) {
         options.onError?.({ reason: 'unknown-channel', channelId: message.channelId, hashlock: instruction.hashlock });
+        return;
+      }
+
+      // OMN-195: only the channel's counterparty may instruct a forward on it.
+      // Reject before the pending-HTLC lookup and before any signing.
+      if (!isCounterparty(peer, channel, options.signer.publicKeyDigest)) {
+        options.onError?.({
+          reason: 'not-counterparty',
+          channelId: channel.channelId,
+          hashlock: instruction.hashlock,
+        });
         return;
       }
 

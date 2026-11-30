@@ -2,6 +2,7 @@ import { bytesToHex, sha3_256 } from '@totemsdk/core';
 import { validateChannelSpend, validateRoute, validateRoutingHop, swapIntermediary, type RouteBinding } from './route-validation.js';
 import { hopTimeout, planRouteExpiry, type ExpiryPolicy } from './expiry.js';
 import { SCALE } from './rates.js';
+import type { SettledSegment } from './durable-router-ledger.js';
 import type {
   ChannelOps,
   RouterChannel,
@@ -23,6 +24,21 @@ import type {
 
 function isSwapHop(hop: RoutingHop | SwapHop): hop is SwapHop {
   return (hop as SwapHop).isSwap === true;
+}
+
+/**
+ * Durable settled-segment sink (OMN-199).
+ *
+ * The host passes the router's durable ledger (`createDurableRouterLedger`), or
+ * any store with the same shape. Executors write each segment **after** the
+ * preimage reveal that settled it and **before** the next reveal, so a crash
+ * mid-route never loses which segments already settled. When `isSettled` is
+ * present, a re-run skips a segment that is already recorded instead of
+ * locking it a second time.
+ */
+export interface SettledSegmentSink {
+  isSettled?(channelId: string, htlcId: string): Promise<boolean> | boolean;
+  recordSettled(segment: SettledSegment): Promise<void> | void;
 }
 
 function revalidationErrorCode(message: string): string | undefined {
@@ -119,6 +135,7 @@ export async function executeMultiHopPayment(
   leaseProviders: Map<string, LeaseProvider>,
   binding?:       RouteBinding,
   expiry?:        ExpiryPolicy,
+  settledSegments?: SettledSegmentSink,
 ): Promise<PaymentResult> {
   /** Locks rollback could not release (CAN-015). */
   const pendingRefunds: PendingRefund[] = [];
@@ -196,6 +213,11 @@ export async function executeMultiHopPayment(
   }
 
   const locked: Array<{ channelId: string; htlcId: string }> = [];
+  /**
+   * Every segment in route order: newly locked now, or recorded by a previous
+   * run and already settled (OMN-199). Only `locked` is eligible for rollback.
+   */
+  const planned: Array<{ channelId: string; htlcId: string; alreadySettled: boolean }> = [];
 
   // ── Forward: lock HTLCs ───────────────────────────────────────────────────
   for (let i = 0; i < plainHops.length; i++) {
@@ -205,6 +227,13 @@ export async function executeMultiHopPayment(
       await cancelHtlcs(ops, channels, locked, leaseProviders, pendingRefunds);
       return failed({ success: false, error: `Channel ${hop.channelId} not found`, settledHops: [] });
     }
+
+    // OMN-199: a segment already recorded as settled must not be locked again.
+    if (hop.htlcId && await settledSegments?.isSettled?.(hop.channelId, hop.htlcId)) {
+      planned.push({ channelId: hop.channelId, htlcId: hop.htlcId, alreadySettled: true });
+      continue;
+    }
+
     const lp = leaseProviders.get(hop.channelId);
     if (!lp) {
       await cancelHtlcs(ops, channels, locked, leaseProviders, pendingRefunds);
@@ -246,6 +275,7 @@ export async function executeMultiHopPayment(
     channels.set(hop.channelId, addResult.channel);
     hop.htlcId = addResult.htlcId;
     locked.push({ channelId: hop.channelId, htlcId: addResult.htlcId });
+    planned.push({ channelId: hop.channelId, htlcId: addResult.htlcId, alreadySettled: false });
   }
 
   // ── Backward: reveal preimage ─────────────────────────────────────────────
@@ -255,7 +285,14 @@ export async function executeMultiHopPayment(
   const fulfilledSet         = new Set<string>();
   const feeProofs: RouterFeeProof[] = [];
 
-  for (const { channelId, htlcId } of [...locked].reverse()) {
+  for (const { channelId, htlcId, alreadySettled } of [...planned].reverse()) {
+    if (alreadySettled) {
+      // Recorded settled by an earlier run: nothing left to reveal on this hop.
+      settled.push(htlcId);
+      fulfilledSet.add(htlcId);
+      continue;
+    }
+
     const channel = channels.get(channelId)!;
     const lp      = leaseProviders.get(channelId)!;
 
@@ -278,6 +315,34 @@ export async function executeMultiHopPayment(
     channels.set(channelId, fulfillResult.channel);
     settled.push(htlcId);
     fulfilledSet.add(htlcId);
+
+    // OMN-199: the reveal is irreversible, so the segment must be durable
+    // before the next reveal. If the journal write fails we stop revealing and
+    // roll back the still-pending locks rather than settle past the record.
+    try {
+      const settledHtlc = fulfillResult.channel.pendingHTLCs.find(h => h.htlcId === htlcId);
+      await settledSegments?.recordSettled({
+        channelId,
+        htlcId,
+        preimage,
+        settledAt: Date.now(),
+        tokenId: fulfillResult.channel.tokenId,
+        ...(settledHtlc
+          ? {
+              senderPublicKeyDigest: settledHtlc.senderPublicKeyDigest,
+              recipientPublicKeyDigest: settledHtlc.recipientPublicKeyDigest,
+            }
+          : {}),
+      });
+    } catch (err) {
+      const stillPending = locked.filter(h => !fulfilledSet.has(h.htlcId));
+      await cancelHtlcs(ops, channels, stillPending, leaseProviders, pendingRefunds);
+      return failed({
+        success: false,
+        error: `SETTLEMENT_JOURNAL_FAILED: ${String(err)}`,
+        settledHops: settled,
+      });
+    }
 
     // Build the verifiable fee proof for this settled hop (#29 / OMN-083).
     const htlc = fulfillResult.channel.pendingHTLCs.find(h => h.htlcId === htlcId);
@@ -506,6 +571,32 @@ export async function cancelPayment(
 
 // ─── Cross-token multi-hop payment ───────────────────────────────────────────
 
+function sameAsset(a: string, b: string): boolean {
+  return a.toLowerCase() === b.toLowerCase();
+}
+
+interface DeliveredAsset {
+  amount: bigint;
+  tokenId: string;
+}
+
+/**
+ * What the route actually hands the recipient: the swap's output when the last
+ * hop is a swap, otherwise the last hop's amount and asset.
+ */
+function deliveredAssetOf(route: Route): DeliveredAsset {
+  const last = route.hops[route.hops.length - 1]!;
+  if (isSwapHop(last)) return { amount: last.amountOut, tokenId: last.tokenOut };
+  return { amount: last.amount, tokenId: last.tokenId };
+}
+
+/** The route's first swap hop, with its position. */
+function swapPosition(route: Route): { index: number; swap: SwapHop } | undefined {
+  const index = route.hops.findIndex(isSwapHop);
+  if (index < 0) return undefined;
+  return { index, swap: route.hops[index] as SwapHop };
+}
+
 /**
  * Execute a cross-token payment atomically.
  *
@@ -520,6 +611,13 @@ export async function cancelPayment(
  *
  * Rollback fires on ANY failure (forward OR backward phase) by timing out
  * all still-pending locked HTLCs.
+ *
+ * `binding` (OMN-197) ties the route to the payment request: when omitted it is
+ * derived from the route and the request (output-denominated requests bind the
+ * delivered amount and asset; input-denominated requests bind the spent
+ * amount and asset).
+ * `settledSegments` (OMN-199) durably records each settled segment before the
+ * next reveal and lets a re-run skip a segment that already settled.
  */
 export async function executeCrossTokenPayment(
   ops:            ChannelOps,
@@ -528,6 +626,8 @@ export async function executeCrossTokenPayment(
   paymentRequest: PaymentRequest,
   leaseProviders: Map<string, LeaseProvider>,
   expiry?:        ExpiryPolicy,
+  binding?:       RouteBinding,
+  settledSegments?: SettledSegmentSink,
 ): Promise<PaymentResult> {
   /** Locks rollback could not release (CAN-015). */
   const pendingRefunds: PendingRefund[] = [];
@@ -538,25 +638,114 @@ export async function executeCrossTokenPayment(
     return failed({ success: false, state: 'failed', terminal: true, error: 'paymentRequest.preimage is required for execution', settledHops: [] });
   }
 
-  const routeValidation = validateRoute(channels, route);
-  if (!routeValidation.ok) {
+  if (!Array.isArray(route.hops) || route.hops.length === 0) {
     return failed({
       success: false,
-      error: `ROUTE_REVALIDATION_FAILED: ${routeValidation.error}`,
+      error: 'ROUTE_REVALIDATION_FAILED: route has no hops',
       errorCode: 'ROUTE_REVALIDATION_FAILED',
       settledHops: [],
     });
   }
 
-  // OMN-155: the route must deliver the requested output amount and asset.
-  // A request denominated in the output token binds the delivered amount;
-  // amount-in requests (the existing call style) leave the rate to the route.
-  const swap = route.swapHops?.[0];
-  if (swap && paymentRequest.tokenId === swap.tokenOut && swap.amountOut !== paymentRequest.amount) {
+  const firstHop = route.hops[0] as RoutingHop;
+  const lastHop = route.hops[route.hops.length - 1] as RoutingHop;
+  const delivered = deliveredAssetOf(route);
+  const swapAt = swapPosition(route);
+
+  // OMN-197: bind the route to the request BEFORE anything is locked. A route
+  // that delivers another amount or another asset (or spends another amount
+  // than the request) is refused here instead of executing and reporting a
+  // settlement the caller did not ask for.
+  let requestedAmount = binding?.amount;
+  let requestedToken = binding?.tokenId;
+  if (requestedAmount === undefined || requestedToken === undefined) {
+    const requestNamesOutput = sameAsset(paymentRequest.tokenId, delivered.tokenId);
+    if (requestNamesOutput) {
+      requestedAmount ??= paymentRequest.amount;
+      requestedToken ??= paymentRequest.tokenId;
+    } else if (swapAt) {
+      if (!sameAsset(swapAt.swap.tokenIn, paymentRequest.tokenId)) {
+        return failed({
+          success: false,
+          error: `ROUTE_TOKEN_MISMATCH: request spends ${paymentRequest.tokenId}, route spends ${swapAt.swap.tokenIn}`,
+          errorCode: 'ROUTE_TOKEN_MISMATCH',
+          settledHops: [],
+        });
+      }
+      if (swapAt.swap.amountIn !== paymentRequest.amount) {
+        return failed({
+          success: false,
+          error: `ROUTE_AMOUNT_MISMATCH: request spends ${paymentRequest.amount}, route spends ${swapAt.swap.amountIn}`,
+          errorCode: 'ROUTE_AMOUNT_MISMATCH',
+          settledHops: [],
+        });
+      }
+      requestedAmount ??= delivered.amount;
+      requestedToken ??= delivered.tokenId;
+    } else {
+      // No swap hop: the delivered asset IS the spent asset, so a request in
+      // another token can never be honoured.
+      return failed({
+        success: false,
+        error: `ROUTE_TOKEN_MISMATCH: request expects ${paymentRequest.tokenId}, route delivers ${delivered.tokenId}`,
+        errorCode: 'ROUTE_TOKEN_MISMATCH',
+        settledHops: [],
+      });
+    }
+  }
+
+  // The post-swap leg carries the swap's output; a hop that quietly pays less
+  // (or another asset) would otherwise settle while the recipient receives
+  // neither the requested amount nor the requested token.
+  if (swapAt) {
+    for (const hop of route.hops.slice(swapAt.index + 1)) {
+      if (!sameAsset(hop.tokenId, swapAt.swap.tokenOut)) {
+        return failed({
+          success: false,
+          error: `ROUTE_TOKEN_MISMATCH: hop ${hop.channelId} carries ${hop.tokenId}, not the swap output ${swapAt.swap.tokenOut}`,
+          errorCode: 'ROUTE_TOKEN_MISMATCH',
+          settledHops: [],
+        });
+      }
+      if (hop.amount !== swapAt.swap.amountOut) {
+        return failed({
+          success: false,
+          error: `ROUTE_AMOUNT_MISMATCH: hop ${hop.channelId} delivers ${hop.amount}, not the swap output ${swapAt.swap.amountOut}`,
+          errorCode: 'ROUTE_AMOUNT_MISMATCH',
+          settledHops: [],
+        });
+      }
+    }
+  }
+
+  if (delivered.amount !== requestedAmount) {
     return failed({
       success: false,
-      error: `ROUTE_AMOUNT_MISMATCH: route delivers ${swap.amountOut}, request expects ${paymentRequest.amount}`,
+      error: `ROUTE_AMOUNT_MISMATCH: route delivers ${delivered.amount}, request expects ${requestedAmount}`,
       errorCode: 'ROUTE_AMOUNT_MISMATCH',
+      settledHops: [],
+    });
+  }
+  if (!sameAsset(delivered.tokenId, requestedToken)) {
+    return failed({
+      success: false,
+      error: `ROUTE_TOKEN_MISMATCH: route delivers ${delivered.tokenId}, request expects ${requestedToken}`,
+      errorCode: 'ROUTE_TOKEN_MISMATCH',
+      settledHops: [],
+    });
+  }
+
+  const routeValidation = validateRoute(channels, route, {
+    payer: binding?.payer ?? firstHop.from,
+    recipient: binding?.recipient ?? lastHop.to,
+    amount: requestedAmount,
+    tokenId: requestedToken,
+  });
+  if (!routeValidation.ok) {
+    return failed({
+      success: false,
+      error: `ROUTE_REVALIDATION_FAILED: ${routeValidation.error}`,
+      errorCode: 'ROUTE_REVALIDATION_FAILED',
       settledHops: [],
     });
   }
@@ -577,6 +766,11 @@ export async function executeCrossTokenPayment(
   }
 
   const locked: Array<{ channelId: string; htlcId: string }> = [];
+  /**
+   * Every lock in route order: newly locked now or recorded as settled by an
+   * earlier run (OMN-199). Only `locked` participates in rollback.
+   */
+  const planned: Array<{ channelId: string; htlcId: string; alreadySettled: boolean }> = [];
 
   /**
    * Lock a single HTLC, add it to `locked`, and return the htlcId.
@@ -609,6 +803,7 @@ export async function executeCrossTokenPayment(
     if (result.error) throw new Error(result.error);
     channels.set(channelId, result.channel);
     locked.push({ channelId, htlcId: result.htlcId });
+    planned.push({ channelId, htlcId: result.htlcId, alreadySettled: false });
     return result.htlcId;
   }
 
@@ -632,6 +827,14 @@ export async function executeCrossTokenPayment(
   let pos = 0;
   for (const hop of route.hops) {
     if (isSwapHop(hop)) {
+      // OMN-199: a swap whose inbound segment already settled recorded its
+      // outbound reveal first (settlement runs backwards), so the whole swap is
+      // done and must not be locked again.
+      if (hop.htlcId && await settledSegments?.isSettled?.(hop.inboundChannelId, hop.htlcId)) {
+        planned.push({ channelId: hop.inboundChannelId, htlcId: hop.htlcId, alreadySettled: true });
+        pos += 2;
+        continue;
+      }
       // Inbound channel (sender → intermediary, tokenIn side)
       const inTimeout = hopTimeout(paymentRequest.expiryBlock, expiryPlan.plan.delta, pos++);
       try {
@@ -674,6 +877,12 @@ export async function executeCrossTokenPayment(
         return failed({ success: false, error: `Outbound HTLC lock failed: ${String(err)}`, ...(revalidationErrorCode(String(err)) ? { errorCode: 'ROUTE_REVALIDATION_FAILED' } : {}), settledHops: [] });
       }
     } else {
+      // OMN-199: never re-lock a segment the ledger already records as settled.
+      if (hop.htlcId && await settledSegments?.isSettled?.(hop.channelId, hop.htlcId)) {
+        planned.push({ channelId: hop.channelId, htlcId: hop.htlcId, alreadySettled: true });
+        pos += 1;
+        continue;
+      }
       const timeout = hopTimeout(paymentRequest.expiryBlock, expiryPlan.plan.delta, pos++);
       try {
         hop.htlcId = await lockHTLC(
@@ -695,7 +904,13 @@ export async function executeCrossTokenPayment(
   const settled: string[]   = [];
   const fulfilledSet        = new Set<string>();
 
-  for (const { channelId, htlcId } of [...locked].reverse()) {
+  for (const { channelId, htlcId, alreadySettled } of [...planned].reverse()) {
+    if (alreadySettled) {
+      settled.push(htlcId);
+      fulfilledSet.add(htlcId);
+      continue;
+    }
+
     const channel = channels.get(channelId)!;
     const lp      = leaseProviders.get(channelId)!;
 
@@ -717,6 +932,32 @@ export async function executeCrossTokenPayment(
     channels.set(channelId, fulfillResult.channel);
     settled.push(htlcId);
     fulfilledSet.add(htlcId);
+
+    // OMN-199: durable before the next reveal, fail closed if it cannot be.
+    try {
+      const settledHtlc = fulfillResult.channel.pendingHTLCs.find(h => h.htlcId === htlcId);
+      await settledSegments?.recordSettled({
+        channelId,
+        htlcId,
+        preimage,
+        settledAt: Date.now(),
+        tokenId: fulfillResult.channel.tokenId,
+        ...(settledHtlc
+          ? {
+              senderPublicKeyDigest: settledHtlc.senderPublicKeyDigest,
+              recipientPublicKeyDigest: settledHtlc.recipientPublicKeyDigest,
+            }
+          : {}),
+      });
+    } catch (err) {
+      const stillPending = locked.filter(h => !fulfilledSet.has(h.htlcId));
+      await cancelHtlcs(ops, channels, stillPending, leaseProviders, pendingRefunds);
+      return failed({
+        success: false,
+        error: `SETTLEMENT_JOURNAL_FAILED: ${String(err)}`,
+        settledHops: settled,
+      });
+    }
   }
 
   return { success: true, preimage, settledHops: settled };

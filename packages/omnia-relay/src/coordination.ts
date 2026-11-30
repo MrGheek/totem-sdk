@@ -72,6 +72,14 @@ export interface WalletCoordinationOptions {
   verifySignature?: (signature: Uint8Array, digest: Uint8Array, publicKeyDigest: string) => boolean;
   /** Splice finalize options (broadcast / mineDifficulty). */
   spliceFinalizeOptions?: import('@totemsdk/omnia-splice').FinalizeSpliceOptions;
+  /**
+   * OMN-203: require the acceptor to hold a usable splice broadcaster before it
+   * quiesces and signs. Defaults to true when {@link spliceFinalizeOptions}
+   * supplies a `broadcast` function (a configured broadcaster must work), and
+   * false otherwise — a wallet that only mines locally and returns the TxPoW has
+   * no broadcaster to require.
+   */
+  spliceRequireBroadcast?: boolean;
   onSpliceFinalized?: (channel: SplicedChannel, peer: OmniaPeer) => void;
   onFactoryOpened?: (factory: ChannelFactory, peer: OmniaPeer) => void;
   onFactoryClosed?: (payload: FactorySettlementPayload, peer: OmniaPeer) => void;
@@ -103,6 +111,11 @@ export function createWalletCoordination(options: WalletCoordinationOptions): Wa
     leaseProvider: spliceLease,
     verifySignature: options.verifySignature,
     finalizeOptions: options.spliceFinalizeOptions,
+    // OMN-203: this wallet has no broadcaster of its own. A host that configured
+    // one in `spliceFinalizeOptions` must have it usable; a wallet that only
+    // mines locally explicitly opts out of the publish requirement.
+    requireBroadcast: options.spliceRequireBroadcast
+      ?? typeof options.spliceFinalizeOptions?.broadcast === 'function',
     approval: approval
       ? (req) =>
           approval({ kind: 'splice-accept', channelId: req.channelId, spliceId: req.spliceId, proposer: req.proposer, custody: options.custody })

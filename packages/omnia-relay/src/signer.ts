@@ -58,8 +58,23 @@ export function createWalletChannelSigningMaterial(
         );
       }
       const flat = indices.l1 * KEYS_PER_LEVEL + indices.l2;
+      // OMN-196: WOTS leaves are one-time keys and `setUses` is an unchecked
+      // assignment. Without this guard a duplicate or stale lease rewinds the
+      // tree to an already-used leaf and two different payloads are signed with
+      // the same one-time key, exposing the tree root (and the channel funds).
+      // The requested leaf must be at or above the tree's watermark; signing
+      // advances the watermark by one, and the check and advance happen in one
+      // synchronous step so no other sign can interleave.
+      const watermark = treeKey.getUses();
+      if (flat < watermark) {
+        throw new Error(
+          `wallet signer refuses to rewind the one-time WOTS leaf: requested ${flat}, `
+          + `tree watermark is ${watermark}`,
+        );
+      }
       treeKey.setUses(flat);
-      return serializeTreeSignature(treeKey.sign(payload)) as Uint8Array;
+      const signature = serializeTreeSignature(treeKey.sign(payload)) as Uint8Array;
+      return signature;
     },
   };
 
