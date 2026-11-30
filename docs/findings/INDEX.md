@@ -1,6 +1,6 @@
 # Canary findings
 
-Generated 2026-11-30T13:55:41.255Z. 241 findings, 15 open.
+Generated 2026-11-30T14:10:39.757Z. 241 findings, 14 open.
 
 sdk-defect: 207 · environment-blocked: 1 · sdk-gap: 31 · canary-coverage: 2
 
@@ -189,7 +189,7 @@ sdk-defect: 207 · environment-blocked: 1 · sdk-gap: 31 · canary-coverage: 2
 | `OMN-159` | medium | sdk-gap | fixed | `@totemsdk/omnia` | A STATE_UPDATE retry key ignores the program transition, so a different program state is ACKed without validation |
 | `OMN-160` | medium | sdk-gap | fixed | `@totemsdk/omnia` | acceptChannel never checks the funding coin's state, so a coin no update can spend is reported active |
 | `OMN-161` | medium | sdk-defect | fixed | `@totemsdk/omnia` | confirmUpdateBroadcast reads coin state by array index while the rest of the SDK reads it by port |
-| `OMN-162` | medium | sdk-gap | open | `@totemsdk/omnia` | On the hosted relay, peer identity is whatever the relay puts in env.from |
+| `OMN-162` | medium | sdk-gap | fixed | `@totemsdk/omnia` | On the hosted relay, peer identity is whatever the relay puts in env.from |
 | `OMN-163` | medium | sdk-gap | fixed | `@totemsdk/omnia` | Program manifests and compositions are not bound to the program or the requested hash |
 | `OMN-164` | medium | sdk-gap | fixed | `@totemsdk/omnia` | Terminal HTLC records are outside the signed bytes and can be rewritten or relabelled |
 | `OMN-165` | medium | sdk-defect | fixed | `@totemsdk/omnia`, `@totemsdk/omnia-host` | The legacy v1 script fallback lets a peer open a new channel without the OMN-097 domain |
