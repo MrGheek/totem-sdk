@@ -305,6 +305,13 @@ export interface ChannelProposal {
   fundingCoinId: string;
   /** Eltoo contest window embedded in the funding script (default 256). */
   contestDelayBlocks?: number;
+  /**
+   * OMN-162: proposer signature over the proposal digest, bound to the
+   * proposer's channel key. A transport (e.g. the hosted relay) may claim any
+   * peer identity; this signature is the authorising identity.
+   */
+  proposerSignature?: string;
+  proposerSigningIndices?: SigningIndices;
 }
 
 export interface AddHTLCParams {

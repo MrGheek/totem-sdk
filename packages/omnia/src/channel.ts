@@ -1,4 +1,4 @@
-import { concatBytes, buildScriptProof } from '@totemsdk/core';
+import { concatBytes, buildScriptProof, hashCanonical, hexToBytes } from '@totemsdk/core';
 import { mineTxPoW, resolveTxPowTarget, serializeTxBody } from '@totemsdk/txpow';
 import type { ChainStateProvider } from '@totemsdk/chain-provider';
 import type { WotsLeaseProvider } from '@totemsdk/wots-lease';
@@ -11,6 +11,7 @@ import type {
   ChannelReceipt,
   SignedChannelState,
   ChannelSigner,
+  ChannelParticipant,
   ChannelLogEntry,
   SignedClosePackage,
   ApplyProgramTransitionParams,
@@ -36,6 +37,7 @@ import { mergeClosePackages, verifyClosePackage } from './close-package.js';
 import { computeProgramUpdateDigestHex, resolveChannelProgram } from './program.js';
 import { enforceUpdateGuards, releaseUpdateGuard } from './guards.js';
 import { coinStateValue, confirmationsAt } from './chain-truth.js';
+import { verifyChannelSignature } from './wots.js';
 import { canonicalizeProgramTransition } from './transition.js';
 
 /**
@@ -426,6 +428,64 @@ export async function createChannel(
  * @param provider  - Optional chain provider for on-chain funding TX validation.
  * @param minConfirmations - Minimum confirmations required (default 1).
  */
+
+/** OMN-162: canonical digest of a channel proposal (signature fields excluded). */
+export function channelProposalDigest(proposal: ChannelProposal): Uint8Array {
+  const party = (value: ChannelParticipant) => ({
+    partyId: value.partyId,
+    publicKeyDigest: value.publicKeyDigest,
+    addressIndex: value.addressIndex,
+    settlementAddress: value.settlementAddress ?? null,
+    transportPubkey: value.transportPubkey ?? null,
+  });
+  const hex = hashCanonical('TOTEM_OMNIA_CHANNEL_PROPOSAL_V1', {
+    channelId: proposal.channelId,
+    localParty: party(proposal.localParty),
+    remoteParty: party(proposal.remoteParty),
+    localAmount: proposal.localAmount.toString(),
+    remoteAmount: proposal.remoteAmount.toString(),
+    tokenId: proposal.tokenId,
+    tokenScale: proposal.tokenScale ?? 0,
+    fundingScript: proposal.fundingScript,
+    programId: proposal.programId ?? null,
+    programVersion: proposal.programVersion ?? null,
+    fundingAddress: proposal.fundingAddress ?? null,
+    fundingTxId: proposal.fundingTxId,
+    fundingCoinId: proposal.fundingCoinId,
+    contestDelayBlocks: proposal.contestDelayBlocks ?? null,
+  });
+  return hexToBytes(hex);
+}
+
+/**
+ * OMN-162: sign a proposal with the local channel key and return a copy that
+ * carries the signature. The leaf is leased/committed like any other signature.
+ */
+export async function signChannelProposal(
+  proposal: ChannelProposal,
+  signer: ChannelSigner,
+  leaseProvider: WotsLeaseProvider,
+): Promise<ChannelProposal> {
+  const digest = channelProposalDigest(proposal);
+  const reservation = await leaseProvider.reserveKeyUse({
+    treeId: signer.publicKeyDigest,
+    purpose: 'omnia-channel-proposal',
+    payloadHash: Buffer.from(digest).toString('hex'),
+  });
+  try {
+    const signature = await signer.sign(digest, reservation.indices);
+    await leaseProvider.commitKeyUse(reservation.reservationId, 'channel-proposal');
+    return {
+      ...proposal,
+      proposerSignature: Buffer.from(signature).toString('hex'),
+      proposerSigningIndices: reservation.indices,
+    };
+  } catch (error) {
+    await leaseProvider.burnReservation(reservation.reservationId, 'channel-proposal-failed').catch(() => {});
+    throw error;
+  }
+}
+
 function normalizeDigest(value: string): string {
   return value.replace(/^0x/i, '').toLowerCase();
 }
@@ -471,6 +531,11 @@ export interface AcceptChannelOptions {
    * between the same parties cannot share one script.
    */
   allowLegacyV1Proposal?: boolean;
+  /**
+   * OMN-162: require the proposal to carry a valid proposer signature. The
+   * peer integration enables this; direct library callers can opt in.
+   */
+  requireProposerSignature?: boolean;
 }
 
 export async function acceptChannel(
@@ -527,6 +592,14 @@ export async function acceptChannel(
     throw new Error(
       'acceptChannel requires localPublicKeyDigest to verify proposal settlement addresses',
     );
+  }
+  if (proposal.proposerSignature !== undefined) {
+    const signature = hexToBytes(proposal.proposerSignature.replace(/^0x/i, ''));
+    if (!verifyChannelSignature(signature, channelProposalDigest(proposal), proposal.localParty.publicKeyDigest)) {
+      throw new Error('Proposal proposer signature is invalid');
+    }
+  } else if (options?.requireProposerSignature) {
+    throw new Error('Proposal is not signed by the proposer');
   }
   if (options?.requireChainProvider && !provider) {
     throw new Error('Accepting a network channel proposal requires a chain provider');

@@ -21,6 +21,7 @@ import {
   updateState,
   attachCounterpartySignature,
   signInitialChannelState,
+  signChannelProposal,
   verifyClosePackage,
   makeSelfCustody,
   buildStateUpdate,
@@ -3318,13 +3319,14 @@ export async function coSignInitialChannelState(
     provisional.channelId,
     remote.transportPubkey,
   );
+  const signedProposal = await signChannelProposal(plan.proposal, ctx.signer, ctx.leaseProvider as never);
   const reply = await requestPeerReply(
     peer,
     {
       type: 'CHANNEL_OPEN_COSIGN',
       channelId: provisional.channelId,
       nonce: Date.now(),
-      payload: { proposal: plan.proposal, partial: localPartial },
+      payload: { proposal: signedProposal, partial: localPartial },
     },
     provisional.channelId,
     30_000,
@@ -3843,7 +3845,14 @@ export function createHostMethods(context: HostApiContext): Map<string, JsonRpcH
         // Give the peer time to accept so a follow-up pay() is not lost.
         const reply = await requestPeerReply(
           peer,
-          { type: 'CHANNEL_PROPOSAL', channelId: created.channel.channelId, nonce: Date.now(), payload: created.proposal },
+          {
+            type: 'CHANNEL_PROPOSAL',
+            channelId: created.channel.channelId,
+            nonce: Date.now(),
+            payload: context.signer && context.leaseProvider
+              ? await signChannelProposal(created.proposal, context.signer, context.leaseProvider as never)
+              : created.proposal,
+          },
           created.channel.channelId,
           20_000,
         );

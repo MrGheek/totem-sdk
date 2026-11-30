@@ -285,6 +285,8 @@ export {
   finalizeChannelOpening,
   createChannel,
   acceptChannel,
+  signChannelProposal,
+  channelProposalDigest,
   updateState,
   applyProgramTransition,
   attachCounterpartySignature,

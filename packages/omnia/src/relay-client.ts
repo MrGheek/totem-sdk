@@ -25,7 +25,7 @@
 
 import { HostedRelaySwarmImpl } from './relay.js';
 import { createOmniaIntegration } from './integration.js';
-import { attachCounterpartySignature, buildChannelOpening, finalizeChannelOpening, updateState } from './channel.js';
+import { attachCounterpartySignature, buildChannelOpening, finalizeChannelOpening, signChannelProposal, updateState } from './channel.js';
 import { proposeSettlement, markChannelClosing, markChannelClosed } from './settlement.js';
 import type { FundingWitnessBuilder } from './funding-witness.js';
 import type { OmniaSwarm, OmniaSwarmConfig } from './messaging-types.js';
@@ -184,7 +184,7 @@ export function createRelayOmniaOperations(
         type: 'CHANNEL_PROPOSAL',
         channelId: channel.channelId,
         nonce: Date.now(),
-        payload: created.proposal,
+        payload: await signChannelProposal(created.proposal, signer, leaseProvider),
       });
       return { success: true, channelId: channel.channelId, fundingTxId: channel.fundingTxId };
     },

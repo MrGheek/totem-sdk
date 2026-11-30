@@ -90,6 +90,8 @@ export interface OmniaIntegrationConfig {
    * cannot choose where the acceptor's balance is paid.
    */
   localSettlementAddress?: string;
+  /** OMN-162: require a proposer signature on inbound channel proposals. Default true. */
+  requireProposerSignature?: boolean;
   chainProvider?: MinimalChainProvider;
   /** Consent policy for inbound peer states. Defaults to defaultCoSignPolicy. */
   coSignPolicy?: CoSignPolicy;
@@ -383,6 +385,7 @@ async function _handleChannelOpenCosign(
       ...(config.localSettlementAddress !== undefined
         ? { localSettlementAddress: config.localSettlementAddress }
         : {}),
+      requireProposerSignature: config.requireProposerSignature ?? true,
       remoteTransportPubkey: peer.pubkey,
       allowShortContestDelay: config.allowShortContestDelay
         ?? process.env.OMNIA_ALLOW_SHORT_CONTEST_DELAY === '1',

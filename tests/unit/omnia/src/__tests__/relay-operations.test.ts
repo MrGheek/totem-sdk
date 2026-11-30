@@ -9,6 +9,7 @@ jest.mock('../channel.js', () => ({
   createChannel: jest.fn(),
   updateState: jest.fn(),
   attachCounterpartySignature: jest.fn(),
+  signChannelProposal: jest.fn(async (proposal: unknown) => proposal),
 }));
 jest.mock('../settlement.js', () => ({
   proposeSettlement: jest.fn(),
