@@ -5,6 +5,7 @@
 import { hexToBytes, scriptFromWotsPk, scriptToAddress } from '@totemsdk/core';
 import {
   approveWithdrawalIntent,
+  assetToTokenId,
   consumeLiquidityReceipt,
   createWithdrawalIntent,
   attachWithdrawalIntent,
@@ -19,6 +20,7 @@ import {
 } from '@totemsdk/liquidity-bond';
 import type { ExecutePoolPayoutParams, OmniaPoolAllocationContext, OmniaPoolWithdrawalResult, RegistryRootingContext, WithdrawLiquidityOptions } from './types.js';
 import { maybeSignTransition } from './rooting.js';
+import { resolveRegisteredPosition } from './position-guard.js';
 
 /**
  * Create a withdrawal intent and mark the position as requesting withdrawal.
@@ -29,16 +31,33 @@ export function withdrawLiquidity(
   opts: WithdrawLiquidityOptions,
   registry: LiquidityBondRegistryState,
 ): OmniaPoolWithdrawalResult {
+  if (opts.positionId !== position.positionId) {
+    throw new Error(
+      `withdrawLiquidity: withdrawal names position ${opts.positionId}, not ${position.positionId}`,
+    );
+  }
+  // OMN-191: the registry record is authoritative. A caller cannot assert a
+  // chain-confirmed funding or an amount the registry does not hold.
+  const authoritative = resolveRegisteredPosition(registry, position, 'withdrawLiquidity');
+  if (authoritative.poolId !== pool.poolId) {
+    throw new Error(
+      `withdrawLiquidity: position ${authoritative.positionId} belongs to pool `
+      + `${authoritative.poolId}, not ${pool.poolId}`,
+    );
+  }
+
   const intentForVerify = createWithdrawalIntent({
     positionId: opts.positionId,
     poolId: pool.poolId,
     ownerAddress: opts.recipientAddress,
     amount: BigInt(opts.amount),
+    // OMN-192: bind the intent to the authoritative position's asset.
+    tokenId: authoritative.asset,
   });
 
   const allowed = verifyWithdrawalAllowed({
     intent: intentForVerify,
-    position,
+    position: authoritative,
     pool,
     now: Date.now(),
   });
@@ -51,10 +70,11 @@ export function withdrawLiquidity(
     poolId: pool.poolId,
     ownerAddress: opts.recipientAddress,
     amount: BigInt(opts.amount),
+    tokenId: authoritative.asset,
     metadata: opts.reason ? { reason: opts.reason } : undefined,
   });
 
-  const quiesced = markLiquidityPositionQuiescing(position);
+  const quiesced = markLiquidityPositionQuiescing(authoritative);
   const withIntent: LiquidityPosition = {
     ...quiesced,
     status: 'withdrawal-requested',
@@ -92,36 +112,78 @@ export function approveWithdrawal(
 }
 
 /**
- * Materialize the channel backing a payout: prefer a snapshot already attached
- * in `position.metadata.withdrawalChannel`, else load from `ctx.loadChannel`
- * using the position's `omniaChannelId`.
+ * Materialize the channel backing a payout strictly from the authoritative
+ * position's `omniaChannelId` via `ctx.loadChannel`.
+ *
+ * OMN-190: a channel attached in caller-controlled `position.metadata` is
+ * ignored. Nothing that was not loaded from the snapshot store may be used to
+ * reconcile an LP balance or propose a settlement.
  */
 async function resolveChannelForPayout(params: ExecutePoolPayoutParams): Promise<import('@totemsdk/omnia').OmniaChannel | undefined> {
-  const snapshot = params.position.metadata?.withdrawalChannel;
-  if (snapshot) return snapshot as never;
-  if (params.ctx?.loadChannel && params.position.omniaChannelId) {
-    return await params.ctx.loadChannel(params.position.omniaChannelId);
+  const channelId = params.position.omniaChannelId;
+  if (!channelId) return undefined;
+  if (!params.ctx?.loadChannel) {
+    throw new Error(
+      `channel-backed withdrawal for ${channelId} requires ctx.loadChannel `
+      + '(position metadata is not a channel source)',
+    );
   }
-  return undefined;
+  const channel = await params.ctx.loadChannel(channelId);
+  if (!channel) {
+    throw new Error(`channel ${channelId} could not be loaded for the payout`);
+  }
+  return channel;
+}
+
+function normalizeTokenId(value: string): string {
+  return value.replace(/^0x/i, '').toLowerCase();
+}
+
+function tokenMatchesAsset(tokenId: string, asset: string): boolean {
+  return normalizeTokenId(tokenId) === normalizeTokenId(assetToTokenId(asset));
+}
+
+/**
+ * OMN-190/OMN-192: bind the loaded channel to the authoritative position before
+ * reconciling or signing — id, token and the LP party's address must all match.
+ */
+function assertChannelBinding(
+  channel: import('@totemsdk/omnia').OmniaChannel,
+  position: LiquidityPosition,
+): import('@totemsdk/omnia').ChannelParticipant {
+  if (!position.omniaChannelId) {
+    throw new Error(`position ${position.positionId} is not channel-backed`);
+  }
+  if (channel.channelId !== position.omniaChannelId) {
+    throw new Error(
+      `channel ${channel.channelId} is not the position channel ${position.omniaChannelId}`,
+    );
+  }
+  if (!tokenMatchesAsset(channel.tokenId, position.asset)) {
+    throw new Error(
+      `channel ${channel.channelId} carries token ${channel.tokenId}, `
+      + `not the position asset ${position.asset}`,
+    );
+  }
+  const party = channel.parties.find(
+    (p) => p.settlementAddress === position.lpAddress
+      || addressFromPkDigestHex(p.publicKeyDigest) === position.lpAddress,
+  );
+  if (!party) {
+    throw new Error(`channel ${channel.channelId} has no party for LP ${position.lpAddress}`);
+  }
+  return party;
 }
 
 /**
  * Reconcile a channel's LP balance against the payout (#22): the LP party's
- * balance must cover the withdrawal before a settlement is proposed. The LP
- * party is matched by settlement address (falling back to the address derived
- * from the party's public key digest).
+ * balance must cover the withdrawal before a settlement is proposed.
  */
 function reconcileChannelBalance(
   channel: import('@totemsdk/omnia').OmniaChannel,
-  lpAddress: string,
+  party: import('@totemsdk/omnia').ChannelParticipant,
   required: bigint,
 ): void {
-  const party = channel.parties.find(
-    (p) => p.settlementAddress === lpAddress || addressFromPkDigestHex(p.publicKeyDigest) === lpAddress,
-  );
-  if (!party) {
-    throw new Error(`channel ${channel.channelId} has no party for LP ${lpAddress}`);
-  }
   const balance = channel.balances[party.partyId] ?? 0n;
   if (balance < required) {
     throw new Error(
@@ -181,6 +243,14 @@ function assertSettlementBinding(params: ExecutePoolPayoutParams): void {
   if (amount !== params.intent.amount) {
     throw new Error(`payout settlement amount ${amount} does not match the withdrawal amount ${params.intent.amount}`);
   }
+  // OMN-192: evidence for a different token of the same numeric amount must not
+  // extinguish this claim.
+  if (settlement.tokenId !== undefined && !tokenMatchesAsset(settlement.tokenId, params.position.asset)) {
+    throw new Error(
+      `payout settlement is for token ${settlement.tokenId}, `
+      + `not the position asset ${params.position.asset}`,
+    );
+  }
   // The withdrawal intent fixes who may be paid; evidence for a redirected
   // payout must not settle it.
   if (params.recipientAddress !== params.intent.ownerAddress) {
@@ -210,6 +280,8 @@ async function verifyPayoutFinality(params: ExecutePoolPayoutParams): Promise<vo
     withdrawalId: params.intent.withdrawalId,
     recipientAddress: params.recipientAddress,
     amount: params.intent.amount,
+    // OMN-192: the verifier must bind the evidence to the position's asset.
+    tokenId: params.position.asset,
   });
   if (!verdict || verdict.valid !== true) {
     throw new Error(`payout settlement not verified: ${verdict?.reason ?? 'unknown'}`);
@@ -281,6 +353,14 @@ export async function executePoolPayout(
 
   const position = authoritativePosition;
   const intent = authoritativeIntent;
+  // OMN-192: an intent bound to a different asset than the authoritative
+  // position can never pay out, whatever the evidence says.
+  if (intent.tokenId !== undefined && !tokenMatchesAsset(intent.tokenId, position.asset)) {
+    throw new Error(
+      `withdrawal intent ${intent.withdrawalId} is for token ${intent.tokenId}, `
+      + `not the position asset ${position.asset}`,
+    );
+  }
   const paid: ExecutePoolPayoutParams = { ...params, position, intent };
 
   // Verify finality first: a forged or unverifiable settlement must not reach
@@ -305,14 +385,16 @@ export async function executePoolPayout(
     const draft = await paid.ctx.vtxo.createExitDraft(vtxo);
     execution = draft;
   } else if (position.omniaChannelId && paid.ctx?.omnia) {
-    // Omnia settlement requires the live channel object; we materialize it from
-    // the position's omniaChannelId via ctx.loadChannel (or an attached snapshot).
+    // Omnia settlement requires the live channel object; materialize it from
+    // the position's omniaChannelId via ctx.loadChannel (never metadata) and
+    // bind it to the position before reconciling or signing.
     const channel = await resolveChannelForPayout(paid);
     if (!channel) {
-      throw new Error('channel-backed withdrawal requires ctx.loadChannel or a withdrawalChannel in position metadata');
+      throw new Error('channel-backed withdrawal requires ctx.loadChannel');
     }
+    const lpParty = assertChannelBinding(channel, position);
     // Reconcile the LP's on-channel balance against the payout before settling (#22).
-    reconcileChannelBalance(channel, position.lpAddress, intent.amount);
+    reconcileChannelBalance(channel, lpParty, intent.amount);
     const settlement = await paid.ctx.omnia.proposeSettlement(channel);
     if (paid.ctx.saveChannelSnapshot) await paid.ctx.saveChannelSnapshot(channel);
     execution = settlement;

@@ -30,6 +30,7 @@ import type {
   RebalanceAllocationParams,
 } from './types.js';
 import { maybeSignTransition } from './rooting.js';
+import { resolveRegisteredPosition } from './position-guard.js';
 
 function allocateTypeMatchesPurpose(type: AllocationType, purpose: LiquidityPurpose): boolean {
   // Purpose/type alignment table (permissive — backends may be more specific).
@@ -149,7 +150,10 @@ export async function allocatePositionCapital(
   registry: LiquidityBondRegistryState,
 ): Promise<AllocationResult> {
   const amount = BigInt(params.amount);
-  const position = params.position;
+  // OMN-191: the registry record is authoritative. Allocation must not be sized
+  // from a caller-declared amount/effective/funding — self-declared
+  // chain-confirmed liquidity would otherwise enter allocation headroom.
+  const position = resolveRegisteredPosition(registry, params.position, 'allocatePositionCapital');
 
   if (!allocateTypeMatchesPurpose(params.allocationType, params.purpose)) {
     throw new Error(

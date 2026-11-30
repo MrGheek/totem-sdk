@@ -15,8 +15,10 @@ import {
   proposeSettlement,
   verifyStateForCoSign,
   markChannelClosed,
+  assertBroadcastProofs,
 } from '@totemsdk/omnia';
-import type { ChannelSigner } from '@totemsdk/omnia';
+import type { ChannelSigner, OmniaChannel, OmniaWitnessProofs } from '@totemsdk/omnia';
+import { buildScriptProof, hexToBytes } from '@totemsdk/core';
 import {
   createFactory,
   reallocate,
@@ -72,7 +74,54 @@ export interface OmniaPoolLivePorts {
 export function createOmniaPoolLivePorts(deps: OmniaPoolLivePortsDeps): OmniaPoolLivePorts {
   const { signer, leaseProvider, chainProvider } = deps;
   const now = deps.now ?? (() => Date.now());
-  const settleOpts = () => (chainProvider ? { signer, chainProvider } : { signer });
+
+  /**
+   * OMN-189: build the broadcast witness (coin + script proofs) for a channel
+   * settlement *before* `proposeSettlement` takes a signature lease.
+   *
+   * A chain-configured settlement requires these proofs (the omnia chain path
+   * asserts them); previously the pool port never supplied them, so every
+   * channel payout/close threw only after a WOTS leaf had already been leased.
+   * Failing here means no signature is ever burned.
+   */
+  const buildSettlementProofs = async (channel: OmniaChannel): Promise<OmniaWitnessProofs> => {
+    if (!chainProvider) {
+      throw new Error('settlement proofs require a chain provider');
+    }
+    if (typeof chainProvider.exportCoin !== 'function') {
+      throw new Error(
+        'channel settlement requires a chain provider that can export coin proofs (coinexport)',
+      );
+    }
+    const coinId = channel.latestCoinId ?? channel.fundingCoinId;
+    if (!coinId) {
+      throw new Error(`channel ${channel.channelId} has no coin to prove for settlement`);
+    }
+    const exported = await chainProvider.exportCoin(coinId);
+    if (!exported?.data) {
+      throw new Error(`no coin proof is available for channel ${channel.channelId} coin ${coinId}`);
+    }
+    if (!channel.fundingScript) {
+      throw new Error(`channel ${channel.channelId} has no funding script to prove`);
+    }
+    const proofs: OmniaWitnessProofs = {
+      coinProofs: [hexToBytes(exported.data.replace(/^0x/i, ''))],
+      scriptProofs: [buildScriptProof(channel.fundingScript)],
+    };
+    // Fail closed before signing if the witness is incomplete.
+    assertBroadcastProofs(proofs);
+    return proofs;
+  };
+
+  const settleChannel = async (channel: OmniaChannel) => {
+    const opts: NonNullable<Parameters<typeof proposeSettlement>[2]> = { signer };
+    if (chainProvider) {
+      opts.chainProvider = chainProvider;
+      // Built (and validated) before any lease is taken.
+      opts.broadcastProofs = await buildSettlementProofs(channel);
+    }
+    return proposeSettlement(channel, leaseProvider, opts);
+  };
 
   const omnia: OmniaExecutionPort = {
     async createChannel(params) {
@@ -90,13 +139,13 @@ export function createOmniaPoolLivePorts(deps: OmniaPoolLivePortsDeps): OmniaPoo
       return (await fulfillHTLC(channel, htlcId, hex, leaseProvider, chainProvider, signer)).channel;
     },
     async proposeSettlement(channel) {
-      return (await proposeSettlement(channel, leaseProvider, settleOpts())).settlementPayload;
+      return (await settleChannel(channel)).settlementPayload;
     },
     verifyStateForCoSign(channel, state) {
       return verifyStateForCoSign(channel, state);
     },
     async closeChannel(channel) {
-      const { settlementPayload } = await proposeSettlement(channel, leaseProvider, settleOpts());
+      const { settlementPayload } = await settleChannel(channel);
       return { channel: markChannelClosed(channel), settlementPayload };
     },
   };

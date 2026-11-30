@@ -31,6 +31,9 @@ export function createWithdrawalIntent(params: CreateWithdrawalIntentParams): Wi
     poolId: params.poolId,
     ownerAddress: params.ownerAddress,
     amount: params.amount,
+    // OMN-192: v2 intents carry the asset binding; v1 intents have no tokenId.
+    version: 2,
+    ...(params.tokenId !== undefined ? { tokenId: params.tokenId } : {}),
     status: 'requested',
     requestedAt: now,
     metadata: params.metadata,

@@ -470,6 +470,21 @@ export type ExecutePoolPayoutParams = {
   settlementVerifier?: PayoutSettlementVerifier;
 };
 
+/**
+ * OMN-187: verification for a `manual-adjustment` fee record. A manual
+ * adjustment is only counted in NAV when a live verifier (operator capability
+ * or accounting evidence source) confirms it; a caller-supplied amount alone is
+ * stored unverified and never moves NAV.
+ */
+export interface ManualAdjustmentVerifier {
+  verifyAdjustment(input: {
+    positionId: string;
+    poolId: string;
+    amount: bigint;
+    proof: unknown;
+  }): Promise<{ valid: boolean; reason?: string }> | { valid: boolean; reason?: string };
+}
+
 export type RecordPoolFeeParams = {
   pool: LiquidityPoolManifest;
   position: LiquidityPosition;
@@ -484,5 +499,13 @@ export type RecordPoolFeeParams = {
    * proof) the record is stored unverified, visible for audit but non-earnable.
    */
   feeProofVerifier?: import('@totemsdk/liquidity-bond').FeeProofVerifier;
+  /**
+   * OMN-187: proof for a `manual-adjustment` source. Adjustments are never
+   * trusted on the caller's word; without this and `adjustmentVerifier` the
+   * record is stored unverified and contributes nothing to NAV.
+   */
+  adjustmentProof?: unknown;
+  /** OMN-187: verifier that must confirm `adjustmentProof` for a manual adjustment to count. */
+  adjustmentVerifier?: ManualAdjustmentVerifier;
   metadata?: Record<string, unknown>;
 };

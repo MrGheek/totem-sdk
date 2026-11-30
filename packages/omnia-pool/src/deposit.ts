@@ -247,6 +247,10 @@ export async function depositToPool(
     params.pool,
     positionRegistry,
   );
+  // OMN-191: the returned position must be the registry record (receiptId
+  // included) so callers can pass it back to the mutating primitives, which
+  // now resolve and compare against the registry.
+  const storedPosition = finalRegistry.positions[position.positionId] ?? position;
 
   // OMN-111: a retried deposit must not issue a second LP receipt for the same
   // position; recorded liabilities stay equal to real backing capital.
@@ -256,16 +260,16 @@ export async function depositToPool(
       return {
         poolId: params.pool.poolId,
         pool: params.pool,
-        position,
+        position: storedPosition,
         receipt: existingReceipt,
         state: finalRegistry,
         signedTransition: await maybeSignTransition(params.rooting, finalRegistry, {
           type: 'deposit',
           poolId: params.pool.poolId,
-          positionId: position.positionId,
+          positionId: storedPosition.positionId,
           commitmentId: accepted.commitmentId,
           receiptId: existingReceipt.receiptId,
-          amount: position.amount,
+          amount: storedPosition.amount,
         }),
       };
     }
@@ -274,16 +278,16 @@ export async function depositToPool(
   const signedTransition = await maybeSignTransition(params.rooting, finalRegistry, {
     type: 'deposit',
     poolId: params.pool.poolId,
-    positionId: position.positionId,
+    positionId: storedPosition.positionId,
     commitmentId: accepted.commitmentId,
     receiptId: receipt.receiptId,
-    amount: position.amount,
+    amount: storedPosition.amount,
   });
 
   return {
     poolId: params.pool.poolId,
     pool: params.pool,
-    position,
+    position: storedPosition,
     receipt,
     state: finalRegistry,
     signedTransition,

@@ -18,6 +18,7 @@ import {
   type LiquidityPosition,
 } from '@totemsdk/liquidity-bond';
 import type { ClaimFeesOptions, CompoundFeesOptions, OmniaPoolFeeRecord, RecordPoolFeeParams } from './types.js';
+import { resolveRegisteredPosition } from './position-guard.js';
 
 function splitFee(
   gross: bigint,
@@ -30,13 +31,62 @@ function splitFee(
 }
 
 /**
+ * OMN-188: the registry manifest is the only fee-split authority. A caller that
+ * supplies a different asset or policy for the same pool is rejected rather than
+ * silently mis-accounting operator revenue.
+ */
+function assertRegisteredPool(
+  registered: LiquidityPoolManifest,
+  claimed: LiquidityPoolManifest,
+): LiquidityPoolManifest {
+  const mismatches: string[] = [];
+  if (claimed.poolId !== registered.poolId) mismatches.push('poolId');
+  if (claimed.asset !== registered.asset) mismatches.push('asset');
+  if ((claimed.feePolicy?.feeModel ?? 'pro-rata') !== (registered.feePolicy?.feeModel ?? 'pro-rata')) {
+    mismatches.push('feePolicy.feeModel');
+  }
+  if ((claimed.feePolicy?.lpFeeBps ?? 0) !== (registered.feePolicy?.lpFeeBps ?? 0)) {
+    mismatches.push('feePolicy.lpFeeBps');
+  }
+  if ((claimed.feePolicy?.operatorFeeBps ?? 0) !== (registered.feePolicy?.operatorFeeBps ?? 0)) {
+    mismatches.push('feePolicy.operatorFeeBps');
+  }
+  if (mismatches.length > 0) {
+    throw new Error(
+      `recordPoolFee: caller pool manifest disagrees with the registered pool `
+      + `(${mismatches.join(', ')}); the registered policy is authoritative`,
+    );
+  }
+  return registered;
+}
+
+/**
+ * OMN-187: a manual adjustment counts only when a live verifier confirms the
+ * supplied proof. The caller cannot make an adjustment verified by asserting it.
+ */
+async function verifyManualAdjustment(params: RecordPoolFeeParams): Promise<boolean> {
+  if (params.adjustmentProof === undefined) return false;
+  const verifier = params.adjustmentVerifier;
+  if (!verifier || typeof verifier.verifyAdjustment !== 'function') return false;
+  const verdict = await verifier.verifyAdjustment({
+    positionId: params.position.positionId,
+    poolId: params.pool.poolId,
+    amount: BigInt(params.grossAmount),
+    proof: params.adjustmentProof,
+  });
+  return verdict?.valid === true;
+}
+
+/**
  * Record a fee against a pool position, splitting between LP and operator.
  *
- * `verified` is never accepted from the caller: for an earnable source the
- * earn-proof is run through the supplied `feeProofVerifier` (the same verifier
- * `verifyLiquidityFeeRecord` uses) and the record is marked earnable only when
- * that verification passes. Without a verifier the record is stored unverified
- * — visible for audit but never counted toward LP entitlement.
+ * The split comes from the pool manifest registered in `registry.pools`, never
+ * from the caller's copy (OMN-188). `verified` is never accepted from the
+ * caller: for an earnable source the earn-proof is run through the supplied
+ * `feeProofVerifier` (the same verifier `verifyLiquidityFeeRecord` uses), and a
+ * manual adjustment only becomes verified through `adjustmentVerifier`. Records
+ * that fail (or skip) verification are stored for audit but never counted
+ * toward LP entitlement or NAV.
  */
 export async function recordPoolFee(
   params: RecordPoolFeeParams,
@@ -45,16 +95,28 @@ export async function recordPoolFee(
   feeRecord: LiquidityFeeRecord;
   registry: LiquidityBondRegistryState;
 }> {
+  const registered = registry.pools[params.pool.poolId];
+  if (!registered) {
+    throw new Error(`recordPoolFee: pool ${params.pool.poolId} is not registered`);
+  }
+  const pool = assertRegisteredPool(registered, params.pool);
+  if (params.position.poolId !== pool.poolId) {
+    throw new Error(
+      `recordPoolFee: position ${params.position.positionId} belongs to pool `
+      + `${params.position.poolId}, not ${pool.poolId}`,
+    );
+  }
+
   const gross = BigInt(params.grossAmount);
-  const policy = params.pool.feePolicy;
+  const policy = pool.feePolicy;
   const lpBps = policy?.lpFeeBps ?? 0;
   const operatorBps = policy?.operatorFeeBps ?? 0;
   const { lp, operator } = splitFee(gross, lpBps, operatorBps);
 
   const recorded = recordLiquidityFee({
     positionId: params.position.positionId,
-    poolId: params.pool.poolId,
-    feeAsset: params.pool.asset,
+    poolId: pool.poolId,
+    feeAsset: pool.asset,
     grossFeeAmount: gross,
     lpFeeAmount: lp,
     operatorFeeAmount: operator,
@@ -64,7 +126,9 @@ export async function recordPoolFee(
   });
 
   let feeRecord = recorded;
-  if (isEarnableSource(recorded.source)) {
+  if (params.source === 'manual-adjustment') {
+    feeRecord = { ...recorded, verified: await verifyManualAdjustment(params) };
+  } else if (isEarnableSource(recorded.source)) {
     const check = await verifyLiquidityFeeRecord({
       record: recorded,
       position: params.position,
@@ -109,7 +173,12 @@ export function claimFees(
   if (!opts.payoutRef) {
     throw new Error('claimFees requires a payoutRef (settled payout) to bind the claim to');
   }
-  const unclaimed = computeUnclaimedFees(position, registry);
+  // OMN-191: resolve the registry position; the caller's copy is only a claim.
+  const authoritativePosition = resolveRegisteredPosition(registry, position, 'claimFees');
+  if (pool.poolId !== authoritativePosition.poolId) {
+    throw new Error(`claimFees: position ${authoritativePosition.positionId} belongs to pool ${authoritativePosition.poolId}, not ${pool.poolId}`);
+  }
+  const unclaimed = computeUnclaimedFees(authoritativePosition, registry);
   const requested = opts.amount ? BigInt(opts.amount) : unclaimed;
   if (requested > unclaimed) {
     throw new Error('claim amount exceeds unclaimed fees');
@@ -119,13 +188,16 @@ export function claimFees(
   }
 
   const feeRecord = recordLiquidityFee({
-    positionId: position.positionId,
-    poolId: pool.poolId,
-    feeAsset: pool.asset,
+    positionId: authoritativePosition.positionId,
+    poolId: authoritativePosition.poolId,
+    feeAsset: authoritativePosition.asset,
     grossFeeAmount: 0n,
     lpFeeAmount: -requested,
     operatorFeeAmount: 0n,
     source: 'manual-adjustment',
+    // OMN-187: this reduction is only ever written after the bound settled
+    // payout was verified and consumed below, so it is a trusted adjustment.
+    verified: true,
     payoutRef: opts.payoutRef,
     metadata: {
       action: 'claim',
@@ -134,8 +206,8 @@ export function claimFees(
   });
 
   const consumed = consumeSettledFeePayout(registry, opts.payoutRef, {
-    positionId: position.positionId,
-    poolId: pool.poolId,
+    positionId: authoritativePosition.positionId,
+    poolId: authoritativePosition.poolId,
     amount: requested,
     consumedBy: feeRecord.feeRecordId,
   });
@@ -161,50 +233,58 @@ export function compoundFees(
   if (!opts.payoutRef) {
     throw new Error('compoundFees requires a payoutRef (settled payout) to bind the compound to');
   }
-  const unclaimed = computeUnclaimedFees(position, registry);
+  // OMN-191: the registry's position is authoritative; a caller copy that
+  // disagrees (or a position that does not exist) is rejected.
+  const authoritativePosition = resolveRegisteredPosition(registry, position, 'compoundFees');
+  if (pool.poolId !== authoritativePosition.poolId) {
+    throw new Error(`compoundFees: position ${authoritativePosition.positionId} belongs to pool ${authoritativePosition.poolId}, not ${pool.poolId}`);
+  }
+  const unclaimed = computeUnclaimedFees(authoritativePosition, registry);
   if (unclaimed <= 0n) {
     // Nothing to compound, but a forged or reused reference is still rejected
     // rather than silently ignored.
     assertSettledFeePayoutUsable(registry, opts.payoutRef, {
-      positionId: position.positionId,
-      poolId: pool.poolId,
+      positionId: authoritativePosition.positionId,
+      poolId: authoritativePosition.poolId,
     });
-    return { compoundedAmount: 0n, position, registry };
+    return { compoundedAmount: 0n, position: authoritativePosition, registry };
   }
 
   const feeRecord = recordLiquidityFee({
-    positionId: position.positionId,
-    poolId: pool.poolId,
-    feeAsset: pool.asset,
+    positionId: authoritativePosition.positionId,
+    poolId: authoritativePosition.poolId,
+    feeAsset: authoritativePosition.asset,
     grossFeeAmount: 0n,
     lpFeeAmount: -unclaimed,
     operatorFeeAmount: 0n,
     source: 'manual-adjustment',
+    // OMN-187: written only against a consumed, verifier-backed settled payout.
+    verified: true,
     payoutRef: opts.payoutRef,
     metadata: { action: 'compound' },
   });
 
   const feeReg = attachLiquidityFeeRecord(
     consumeSettledFeePayout(registry, opts.payoutRef, {
-      positionId: position.positionId,
-      poolId: pool.poolId,
+      positionId: authoritativePosition.positionId,
+      poolId: authoritativePosition.poolId,
       amount: unclaimed,
       consumedBy: feeRecord.feeRecordId,
     }),
     feeRecord,
   );
 
-  const newAmount = position.amount + unclaimed;
+  const newAmount = authoritativePosition.amount + unclaimed;
   const updatedPosition: LiquidityPosition = {
-    ...position,
+    ...authoritativePosition,
     amount: newAmount,
-    effectiveAmount: (position.effectiveAmount ?? position.amount) + unclaimed,
-    availableAmount: (position.availableAmount ?? 0n) + unclaimed,
+    effectiveAmount: (authoritativePosition.effectiveAmount ?? authoritativePosition.amount) + unclaimed,
+    availableAmount: (authoritativePosition.availableAmount ?? 0n) + unclaimed,
     updatedAt: Date.now(),
   };
 
   const positions = { ...feeReg.positions };
-  positions[position.positionId] = updatedPosition;
+  positions[authoritativePosition.positionId] = updatedPosition;
   const nextRegistry: LiquidityBondRegistryState = {
     ...feeReg,
     positions,

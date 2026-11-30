@@ -12,22 +12,41 @@ import {
 import type { PoolNAV } from './types.js';
 
 /**
+ * Position statuses that no longer represent live capital. A written-off
+ * position must not contribute to committed capital, utilisation or NAV.
+ */
+const NON_CONTRIBUTING_STATUSES: ReadonlySet<string> = new Set([
+  'withdrawn',
+  'depleted',
+  'invalid',
+  'expired',
+]);
+
+function isExpired(position: LiquidityPosition, now: number): boolean {
+  return position.expiresAt !== undefined && position.expiresAt <= now;
+}
+
+/**
  * Compute the net asset value of a pool from its registry state.
  *
  * NAV is the number PIPE broadcasts as POOL_NAV, so it must be spoof-proof:
- * only positions whose funding is chain-confirmed contribute, and only fee
- * records whose earnings are verified (or non-earnable adjustments) accrue.
- * An optional `filter` narrows which positions contribute further.
+ * only positions whose funding is chain-confirmed and whose status still
+ * represents live capital contribute, and only fee records that a verifier
+ * confirmed accrue. An optional `filter` narrows which positions contribute
+ * further.
  */
 export function computePoolNAV(
   pool: LiquidityPoolManifest,
   registry: LiquidityBondRegistryState,
   filter?: (position: LiquidityPosition) => boolean,
+  now: number = Date.now(),
 ): PoolNAV {
   const positions = Object.values(registry.positions).filter(
     (p) =>
       p.poolId === pool.poolId &&
       p.funding?.status === 'chain-confirmed' &&
+      !NON_CONTRIBUTING_STATUSES.has(p.status) &&
+      !isExpired(p, now) &&
       (filter ? filter(p) : true),
   );
   const records = positions.flatMap((p) => registry.feeRecords[p.positionId] ?? []);
@@ -44,8 +63,12 @@ export function computePoolNAV(
     totalAvailable += pos.availableAmount ?? 0n;
   }
 
+  // OMN-187: only verified records accrue. Manual adjustments are stored by
+  // `recordPoolFee` as unverified unless an adjustment verifier confirmed them,
+  // and the internal claim/compound reductions are written verified because
+  // they consume a settled payout that a live verifier registered.
   const accruedFees = records
-    .filter((r) => r.source === 'manual-adjustment' || r.verified === true)
+    .filter((r) => r.verified === true)
     .reduce((sum, r) => sum + (r.lpFeeAmount ?? 0n), 0n);
   const nav = totalCommitted + accruedFees;
 

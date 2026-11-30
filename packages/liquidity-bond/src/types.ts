@@ -146,6 +146,11 @@ export interface PayoutSettlementEvidence {
 export interface PayoutSettlementBinding {
   poolId: string;
   positionId: string;
+  /**
+   * OMN-192: asset (token id) the payout is denominated in. Evidence for a
+   * different token must not extinguish a claim of the same numeric amount.
+   */
+  tokenId?: string;
   /** Destination address of the payout. */
   recipientAddress: string;
   /**
@@ -170,6 +175,8 @@ export interface PayoutSettlementVerifier {
     positionId: string;
     /** Present for withdrawal payouts. */
     withdrawalId?: string;
+    /** OMN-192: asset the payout must be denominated in (the position asset). */
+    tokenId?: string;
     recipientAddress: string;
     amount: bigint;
   }): Promise<{ valid: boolean; reason?: string }>;
@@ -436,6 +443,13 @@ export interface WithdrawalIntent {
   poolId: string;
   ownerAddress: string;
   amount: bigint;
+  /**
+   * OMN-192: asset (token id) the withdrawal is denominated in, derived from
+   * the authoritative position. Absent on legacy (v1) intents.
+   */
+  tokenId?: string;
+  /** Intent shape version. 2 adds the asset binding; absent means v1. */
+  version?: number;
   status: WithdrawalStatus;
   requestedAt: number;
   approvedAt?: number;
@@ -654,6 +668,8 @@ export interface CreateWithdrawalIntentParams {
   poolId: string;
   ownerAddress: string;
   amount: bigint;
+  /** OMN-192: asset the withdrawal is denominated in (from the position). */
+  tokenId?: string;
   requestedAt?: number;
   /** Per-position nonce — the withdrawal ID is a domain hash over it (non-replayable). */
   nonce?: string;

@@ -39,8 +39,19 @@ export async function loadChannelFromSnapshotStore(store: ChannelSnapshotStore, 
   return recoverChannel(deserializeChannelSnapshot(snapshot));
 }
 
-/** Persist a channel's snapshot so it can be recovered later by id. */
+/**
+ * Persist a channel's snapshot so it can be recovered later by id.
+ *
+ * OMN-213: persistence is a request, not a best-effort hint. A read-only store
+ * (no `set`) is rejected loudly instead of reporting a save that never happened
+ * — otherwise a newly funded channel exists only in memory and cannot be
+ * recovered, contested or settled after a restart.
+ */
 export async function saveChannelSnapshot(store: ChannelSnapshotStore, channel: OmniaChannel): Promise<void> {
-  if (typeof store.set !== 'function') return;
+  if (typeof store.set !== 'function') {
+    throw new Error(
+      'channel snapshot store is read-only (no set()); persistence was requested but cannot be provided',
+    );
+  }
   await store.set(channel.channelId, serializeChannelSnapshot(channel));
 }

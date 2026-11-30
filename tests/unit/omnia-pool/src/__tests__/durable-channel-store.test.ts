@@ -13,6 +13,8 @@ import { MemoryStore } from '@totemsdk/storage';
 import { FileStore } from '@totemsdk/storage/fs';
 import { StorageError } from '@totemsdk/storage/errors';
 import { createDurableChannelSnapshotStore } from '../durable-channel-store.js';
+import { loadChannelFromSnapshotStore, saveChannelSnapshot } from '../load-channel.js';
+import type { OmniaChannel } from '@totemsdk/omnia';
 
 const VOLATILE = { requireAckMode: 'volatile' as const };
 
@@ -118,5 +120,42 @@ describe('createDurableChannelSnapshotStore', () => {
     expect(() => createDurableChannelSnapshotStore(new MemoryStore())).toThrow(
       /acknowledges "volatile" but consumer requires "durably-acknowledged"/,
     );
+  });
+
+  describe('OMN-213 — a save that cannot persist is an error', () => {
+    const channel = {
+      channelId: 'ch-1',
+      status: 'active',
+      tokenId: '0x00',
+      parties: [
+        { partyId: 'a', publicKeyDigest: '0x' + '11'.repeat(32), addressIndex: 0, settlementAddress: 'Mxa' },
+        { partyId: 'b', publicKeyDigest: '0x' + '22'.repeat(32), addressIndex: 1, settlementAddress: 'Mxb' },
+      ],
+      balances: { a: 60n, b: 40n },
+      totalValue: 100n,
+      currentSequence: 0,
+    } as unknown as OmniaChannel;
+
+    it('rejects a read-only store when persistence is requested', async () => {
+      const readOnly = { get: () => undefined };
+      await expect(saveChannelSnapshot(readOnly, channel)).rejects.toThrow(/read-only/);
+    });
+
+    it('a successful save is readable through the loader', async () => {
+      const saved = new Map<string, string>();
+      const store = {
+        get: (channelId: string) => saved.get(channelId),
+        set: (channelId: string, snapshot: string) => {
+          saved.set(channelId, snapshot);
+        },
+      };
+
+      await saveChannelSnapshot(store, channel);
+      const loaded = await loadChannelFromSnapshotStore(store, 'ch-1');
+
+      expect(loaded.channelId).toBe('ch-1');
+      expect(loaded.tokenId).toBe('0x00');
+      expect(loaded.balances.a).toBe(60n);
+    });
   });
 });

@@ -10,6 +10,7 @@ import {
   createEmptyLiquidityBondRegistryState,
   serializeLiquidityBondState,
 } from '@totemsdk/liquidity-bond';
+import type { OmniaChannel } from '@totemsdk/omnia';
 import {
   approveWithdrawal,
   createOmniaPool,
@@ -17,6 +18,7 @@ import {
   executePoolPayout,
   withdrawLiquidity,
   type CreateOmniaPoolParams,
+  type OmniaExecutionPort,
   type PayoutFinality,
   type PayoutSettlementVerifier,
 } from '../index.js';
@@ -254,6 +256,7 @@ describe('omnia-pool payout finality (OMN-004)', () => {
       withdrawalId: ctx.approved.withdrawalId,
       recipientAddress: lp,
       amount: ctx.approved.amount,
+      tokenId: ctx.position.asset,
     });
     expect(result.intent.status).toBe('settled-externally');
     expect(result.position.amount).toBe(ctx.position.amount - ctx.approved.amount);
@@ -357,5 +360,202 @@ describe('omnia-pool payout finality (OMN-004)', () => {
     expect(result.intent.status).toBe('approved');
     expect(result.position.amount).toBe(ctx.position.amount);
     expect(result.registry).toBe(ctx.registry);
+  });
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // OMN-192 — asset binding
+  // ───────────────────────────────────────────────────────────────────────────
+
+  it('OMN-192: binds the withdrawal intent to the position asset', async () => {
+    const ctx = await approvedWithdrawal();
+    expect(ctx.approved.tokenId).toBe(ctx.position.asset);
+  });
+
+  it('OMN-192: rejects settlement evidence for a different token before accounting', async () => {
+    const ctx = await approvedWithdrawal();
+    const before = serializeLiquidityBondState(ctx.registry);
+    const verifier = passVerifier();
+
+    await expect(
+      executePoolPayout(
+        {
+          pool: ctx.manifest,
+          position: ctx.position,
+          intent: ctx.approved,
+          recipientAddress: lp,
+          settlement: evidence(ctx, { tokenId: '0xUSDT' }),
+          settlementVerifier: verifier,
+        },
+        ctx.registry,
+      ),
+    ).rejects.toThrow(/not the position asset/);
+
+    expect(verifier.verifySettlement).not.toHaveBeenCalled();
+    expect(serializeLiquidityBondState(ctx.registry)).toBe(before);
+  });
+
+  it('OMN-192: settles evidence bound to the matching token', async () => {
+    const ctx = await approvedWithdrawal();
+    const result = await executePoolPayout(
+      {
+        pool: ctx.manifest,
+        position: ctx.position,
+        intent: ctx.approved,
+        recipientAddress: lp,
+        settlement: evidence(ctx, { tokenId: ctx.position.asset }),
+        settlementVerifier: passVerifier(),
+      },
+      ctx.registry,
+    );
+    expect(result.intent.status).toBe('settled-externally');
+    expect(result.registry.payoutEvidence?.['idx-1']).toBe(ctx.approved.withdrawalId);
+  });
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // OMN-190 / OMN-192 — channel payouts resolve the stored channel only
+  // ───────────────────────────────────────────────────────────────────────────
+
+  function channelFixture(channelId = 'ch-1', tokenId = '0x00'): OmniaChannel {
+    return {
+      channelId,
+      status: 'open',
+      tokenId,
+      parties: [
+        {
+          partyId: 'lp-party',
+          publicKeyDigest: '0x' + '11'.repeat(32),
+          addressIndex: 0,
+          settlementAddress: lp,
+        },
+      ],
+      balances: { 'lp-party': 50000n },
+    } as unknown as OmniaChannel;
+  }
+
+  function settlementPort(): OmniaExecutionPort & { proposeSettlement: jest.Mock } {
+    return {
+      createChannel: jest.fn(),
+      updateState: jest.fn(),
+      addHTLC: jest.fn(),
+      fulfillHTLC: jest.fn(),
+      proposeSettlement: jest.fn(async () => ({ settlementId: 's-1' })),
+      verifyStateForCoSign: jest.fn(async () => ({ valid: true, errors: [] })),
+      closeChannel: jest.fn(),
+    } as OmniaExecutionPort & { proposeSettlement: jest.Mock };
+  }
+
+  async function channelWithdrawal(metadata?: Record<string, unknown>) {
+    const empty = createEmptyLiquidityBondRegistryState();
+    const { manifest, registry: poolReg } = createOmniaPool(basePoolParams(), empty);
+    fundingSeq++;
+    const { position, state } = await depositToPool(
+      {
+        pool: manifest,
+        lpAddress: lp,
+        amount: '100000',
+        purpose: 'omnia-channel-capital',
+        underlyingUtxoRef: `0xFUND${fundingSeq}`,
+        underlyingRefs: { omniaChannelId: 'ch-1' },
+        metadata,
+        chainProvider: passFundingVerifier,
+      },
+      poolReg,
+    );
+    const { intent, state: withIntent } = withdrawLiquidity(
+      manifest,
+      position,
+      { positionId: position.positionId, amount: '1000', recipientAddress: lp },
+      state,
+    );
+    const { intent: approved, registry } = approveWithdrawal(intent, position, withIntent);
+    return { manifest, position, approved, registry };
+  }
+
+  it('OMN-190: ignores a channel attached in position metadata', async () => {
+    const forged = channelFixture('ch-evil', '0xEVIL');
+    const ctx = await channelWithdrawal({ withdrawalChannel: forged });
+    const port = settlementPort();
+    // The store has nothing for the forged channel; only the real id resolves.
+    const real = channelFixture('ch-1');
+    const loadChannel = jest.fn(async (channelId: string) => {
+      if (channelId !== 'ch-1') throw new Error(`no snapshot for ${channelId}`);
+      return real;
+    });
+
+    const result = await executePoolPayout(
+      {
+        pool: ctx.manifest,
+        position: ctx.position,
+        intent: ctx.approved,
+        recipientAddress: lp,
+        ctx: { omnia: port, loadChannel },
+      },
+      ctx.registry,
+    );
+
+    expect(loadChannel).toHaveBeenCalledWith('ch-1');
+    expect(port.proposeSettlement).toHaveBeenCalledWith(real);
+    expect(port.proposeSettlement).not.toHaveBeenCalledWith(forged);
+    expect(result.intent.status).toBe('approved');
+  });
+
+  it('OMN-190: metadata is not a channel source without ctx.loadChannel', async () => {
+    const forged = channelFixture('ch-1');
+    const ctx = await channelWithdrawal({ withdrawalChannel: forged });
+    const port = settlementPort();
+
+    await expect(
+      executePoolPayout(
+        {
+          pool: ctx.manifest,
+          position: ctx.position,
+          intent: ctx.approved,
+          recipientAddress: lp,
+          ctx: { omnia: port },
+        },
+        ctx.registry,
+      ),
+    ).rejects.toThrow(/requires ctx\.loadChannel/);
+    expect(port.proposeSettlement).not.toHaveBeenCalled();
+  });
+
+  it('OMN-190: rejects a stored channel whose id does not match the position', async () => {
+    const ctx = await channelWithdrawal();
+    const port = settlementPort();
+    const loadChannel = jest.fn(async () => channelFixture('ch-other'));
+
+    await expect(
+      executePoolPayout(
+        {
+          pool: ctx.manifest,
+          position: ctx.position,
+          intent: ctx.approved,
+          recipientAddress: lp,
+          ctx: { omnia: port, loadChannel },
+        },
+        ctx.registry,
+      ),
+    ).rejects.toThrow(/is not the position channel ch-1/);
+    expect(port.proposeSettlement).not.toHaveBeenCalled();
+  });
+
+  it('OMN-192: rejects a channel whose token does not match the position asset', async () => {
+    const ctx = await channelWithdrawal();
+    const port = settlementPort();
+    const loadChannel = jest.fn(async () => channelFixture('ch-1', '0xUSDT'));
+
+    await expect(
+      executePoolPayout(
+        {
+          pool: ctx.manifest,
+          position: ctx.position,
+          intent: ctx.approved,
+          recipientAddress: lp,
+          ctx: { omnia: port, loadChannel },
+        },
+        ctx.registry,
+      ),
+    ).rejects.toThrow(/carries token 0xUSDT, not the position asset/);
+    expect(port.proposeSettlement).not.toHaveBeenCalled();
   });
 });

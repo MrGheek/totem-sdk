@@ -421,4 +421,82 @@ describe('omnia-pool fee verification (OMN-005)', () => {
 
     expect(computeRegistryRoot(feeReg)).toBe(root);
   });
+
+  it('OMN-188: rejects a caller manifest whose fee policy differs from the registry', async () => {
+    const { manifest, position, registry } = await withPosition();
+    const forged = {
+      ...manifest,
+      feePolicy: { ...(manifest.feePolicy ?? {}), lpFeeBps: 10000, operatorFeeBps: 0 },
+    };
+
+    await expect(
+      recordPoolFee(
+        {
+          pool: forged,
+          position,
+          grossAmount: '10000',
+          source: 'route-fee',
+          earnProof: { htlcId: 'h-1' },
+          feeProofVerifier: passFeeProofVerifier(),
+        },
+        registry,
+      ),
+    ).rejects.toThrow(/disagrees with the registered pool \(feePolicy\.lpFeeBps, feePolicy\.operatorFeeBps\)/);
+  });
+
+  it('OMN-188: rejects a caller manifest that swaps the pool asset', async () => {
+    const { manifest, position, registry } = await withPosition();
+    const forged = { ...manifest, asset: '0xEVIL' };
+
+    await expect(
+      recordPoolFee(
+        {
+          pool: forged,
+          position,
+          grossAmount: '10000',
+          source: 'route-fee',
+          earnProof: { htlcId: 'h-1' },
+          feeProofVerifier: passFeeProofVerifier(),
+        },
+        registry,
+      ),
+    ).rejects.toThrow(/disagrees with the registered pool \(asset\)/);
+  });
+
+  it('OMN-188: rejects recording against an unregistered pool', async () => {
+    const { manifest, position } = await withPosition();
+    const empty = createEmptyLiquidityBondRegistryState();
+
+    await expect(
+      recordPoolFee(
+        {
+          pool: manifest,
+          position,
+          grossAmount: '10000',
+          source: 'route-fee',
+          earnProof: { htlcId: 'h-1' },
+          feeProofVerifier: passFeeProofVerifier(),
+        },
+        empty,
+      ),
+    ).rejects.toThrow(/is not registered/);
+  });
+
+  it('OMN-188: the registered 50/10 policy governs the split', async () => {
+    const { manifest, position, registry } = await withPosition();
+    const { feeRecord } = await recordPoolFee(
+      {
+        pool: manifest,
+        position,
+        grossAmount: '10000',
+        source: 'route-fee',
+        earnProof: { htlcId: 'h-1' },
+        feeProofVerifier: passFeeProofVerifier(),
+      },
+      registry,
+    );
+    expect(feeRecord.lpFeeAmount).toBe(50n);
+    expect(feeRecord.operatorFeeAmount).toBe(10n);
+    expect(feeRecord.feeAsset).toBe(manifest.asset);
+  });
 });

@@ -881,6 +881,7 @@ describe('omnia-pool', () => {
     const channel = {
       channelId: 'ch-9',
       status: 'open',
+      tokenId: '0x00',
       parties: [{ partyId: 'lp-party', publicKeyDigest: '0x00', addressIndex: 0, settlementAddress: lp }],
       balances: { 'lp-party': 20000n },
     } as unknown as import('@totemsdk/omnia').OmniaChannel;
@@ -1070,6 +1071,112 @@ describe('payout authority, reconciliation and receipts', () => {
     const successor = result.registry.receipts[successorId]!;
     expect(successor.amount).toBe(70000n);
     expect(successor.consumedAt).toBeUndefined();
+    // OMN-192: a successor receipt inherits the position's asset.
+    expect(successor.asset).toBe(position.asset);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// OMN-191 — mutating primitives resolve the registry position
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('registry-authoritative mutating primitives', () => {
+  async function deposited() {
+    const { manifest, registry: reg } = createOmniaPool(basePoolParams(), registry);
+    const { position, state } = await makeDeposit(
+      { pool: manifest, lpAddress: lp, amount: '100000', purpose: 'omnia-channel-capital' },
+      reg,
+    );
+    return { manifest, position, state };
+  }
+
+  it('OMN-191: rejects a withdrawal for a position absent from the registry', async () => {
+    const { manifest, position, state } = await deposited();
+    const ghost = { ...position, positionId: 'pos-ghost' };
+    expect(() =>
+      withdrawLiquidity(manifest, ghost, { positionId: 'pos-ghost', amount: '1000', recipientAddress: lp }, state),
+    ).toThrow(/not in the registry/);
+  });
+
+  it('OMN-191: rejects a withdrawal whose amount disagrees with the registry', async () => {
+    const { manifest, position, state } = await deposited();
+    const inflated = { ...position, amount: position.amount + 50000n };
+    expect(() =>
+      withdrawLiquidity(manifest, inflated, { positionId: position.positionId, amount: '1000', recipientAddress: lp }, state),
+    ).toThrow(/disagrees with the registry \(amount\)/);
+  });
+
+  it('OMN-191: rejects a withdrawal whose funding claim disagrees with the registry', async () => {
+    const { manifest, position, state } = await deposited();
+    const refunded = {
+      ...position,
+      funding: { ...position.funding!, utxoRef: '0xATTACKER', status: 'chain-confirmed' as const },
+    };
+    expect(() =>
+      withdrawLiquidity(manifest, refunded, { positionId: position.positionId, amount: '1000', recipientAddress: lp }, state),
+    ).toThrow(/disagrees with the registry \(funding\)/);
+  });
+
+  it('OMN-191: rejects an allocation for an unknown position (no phantom chain-confirmed funding)', async () => {
+    const { position, state } = await deposited();
+    const phantom = {
+      ...position,
+      positionId: 'pos-phantom',
+      funding: { ...position.funding!, utxoRef: '0xPHANTOM', status: 'chain-confirmed' as const },
+    };
+
+    await expect(
+      allocatePositionCapital(
+        {
+          position: phantom,
+          amount: '1000',
+          allocationType: 'manual-reserve',
+          purpose: 'community-liquidity',
+          target: { type: 'reserve', purpose: 'phantom' },
+        },
+        state,
+      ),
+    ).rejects.toThrow(/not in the registry/);
+    expect(state.positions['pos-phantom']).toBeUndefined();
+  });
+
+  it('OMN-191: rejects an allocation whose reported amount disagrees with the registry', async () => {
+    const { position, state } = await deposited();
+    const inflated = { ...position, amount: position.amount + 1n };
+    await expect(
+      allocatePositionCapital(
+        {
+          position: inflated,
+          amount: '1000',
+          allocationType: 'manual-reserve',
+          purpose: 'community-liquidity',
+          target: { type: 'reserve', purpose: 'inflated' },
+        },
+        state,
+      ),
+    ).rejects.toThrow(/disagrees with the registry \(amount\)/);
+  });
+
+  it('OMN-191: rejects a compound for a position absent from the registry', async () => {
+    const { manifest, position, state } = await deposited();
+    const ghost = { ...position, positionId: 'pos-ghost' };
+    expect(() =>
+      compoundFees(manifest, ghost, state, {
+        positionId: 'pos-ghost',
+        payoutRef: { payoutId: 'p-ghost', nonce: 'n', kind: 'vtxo-mint' },
+      }),
+    ).toThrow(/not in the registry/);
+  });
+
+  it('OMN-191: rejects a compound whose available amount disagrees with the registry', async () => {
+    const { manifest, position, state } = await deposited();
+    const inflated = { ...position, availableAmount: (position.availableAmount ?? 0n) + 1n };
+    expect(() =>
+      compoundFees(manifest, inflated, state, {
+        positionId: position.positionId,
+        payoutRef: { payoutId: 'p-inflated', nonce: 'n', kind: 'vtxo-mint' },
+      }),
+    ).toThrow(/disagrees with the registry \(availableAmount\)/);
   });
 });
 });
