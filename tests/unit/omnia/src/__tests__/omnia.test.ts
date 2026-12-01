@@ -2126,6 +2126,43 @@ describe('@totemsdk/omnia — HTLC lifecycle', () => {
     ]));
   });
 
+  // R2-WIT-1: the co-signer requires every prior HTLC record in the state, but
+  // the update builder filtered to pending — so every ordinary update after the
+  // first settled HTLC was rejected as "terminal HTLC … was removed from
+  // history", and the host could only hide it by patching the payload after
+  // signing.
+  it('keeps terminal HTLC history in the next update (R2-WIT-1)', async () => {
+    const { preimage, hash } = require('@totemsdk/core').HTLCHelper.generateSecret();
+    const { channel: ch1, htlcId } = await addHTLC(channel, {
+      amount: 100n,
+      hashlock: hash,
+      timeoutBlock: 1000n,
+      direction: 'offered',
+      counterpartPublicKeyDigest: BOB_PKD,
+    }, leaseProvider as any, aliceSigner);
+    const bobSigner = makeMockSigner('bob', BOB_PKD);
+    const { channel: ch2 } = await fulfillHTLC(
+      ch1, htlcId, preimage, leaseProvider as any, makeTipProvider(0) as any, bobSigner,
+    );
+
+    const { signedState } = await updateState(
+      ch2,
+      { newBalances: { alice: 500n, bob: 500n } },
+      makeMockLeaseProvider() as any,
+      aliceSigner,
+    );
+
+    expect(signedState.pendingHTLCs).toEqual([
+      expect.objectContaining({ htlcId, status: 'fulfilled' }),
+    ]);
+
+    const { verifyState } = await import('../sign');
+    const errors = (await verifyState(ch2, signedState as SignedChannelState, { preimage })).errors;
+    expect(errors).not.toEqual(
+      expect.arrayContaining([`terminal HTLC ${htlcId} was removed from history`]),
+    );
+  });
+
   it('fulfillHTLC: throws on wrong preimage', async () => {
     const { hash } = require('@totemsdk/core').HTLCHelper.generateSecret();
     const params: AddHTLCParams = {

@@ -112,7 +112,9 @@ export function buildHtlcFulfillmentReceipt(
   if (!pending) {
     throw new Error(`HTLC ${htlcId} is not pending in the predecessor state`);
   }
-  if (next.pendingHTLCs.some(h => h.htlcId === htlcId)) {
+  // R2-WIT-1: the successor keeps terminal records as history, so presence is
+  // not the failure — still being `pending` is.
+  if (next.pendingHTLCs.some(h => h.htlcId === htlcId && h.status === 'pending')) {
     throw new Error(`Signed state still carries HTLC ${htlcId} as pending`);
   }
 

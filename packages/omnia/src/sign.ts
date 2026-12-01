@@ -129,6 +129,11 @@ export function buildStateUpdate(
   const signerParty = channel.parties.find(p => p.publicKeyDigest === signerDigest);
   if (!signerParty) throw new Error('Signer public key digest not found in channel parties');
 
+  // R2-WIT-1: the signed state carries the channel's whole HTLC history. The
+  // transaction and the commitment cover only pending records, but a state that
+  // drops terminal ones is rejected by the next co-signer ("terminal HTLC …
+  // was removed from history"), so every ordinary update after the first
+  // settled HTLC failed until the host patched the payload after signing.
   const pendingHTLCs = channel.pendingHTLCs.filter(h => h.status === 'pending');
   const htlcTotal = pendingHTLCs.reduce((sum, h) => sum + h.amount, 0n);
   const balanceSum = Object.values(newBalances).reduce((sum, value) => sum + value, 0n);
@@ -152,7 +157,7 @@ export function buildStateUpdate(
   const unsignedClosePackage = buildUnsignedClosePackage(channel, {
     sequence: newSequence,
     balances: newBalances,
-    pendingHTLCs,
+    pendingHTLCs: channel.pendingHTLCs,
     stateVariables: draft.stateVariables,
     programTransition,
   });
@@ -161,7 +166,7 @@ export function buildStateUpdate(
     channel,
     newSequence,
     newBalances,
-    pendingHTLCs,
+    pendingHTLCs: channel.pendingHTLCs,
     stateVariables: draft.stateVariables,
     programTransition,
     transactionHex: serializeTxDraft(draft),
