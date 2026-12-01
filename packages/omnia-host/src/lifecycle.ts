@@ -772,7 +772,8 @@ export function createOmniaHost(
       const factoryReplies = new ReplyCache();
       const vcReplies = new ReplyCache();
 
-      const onFactoryMessage = (peer: any, msg: any): Promise<void> => withChannelLock(channelLockKey(msg), async () => {
+      // R2-CON-5: factory records are one object; every writer takes `factory:<id>`.
+      const onFactoryMessage = (peer: any, msg: any): Promise<void> => withChannelLock(`factory:${channelLockKey(msg)}`, async () => {
         if (!factories || !localBundle) return;
         if (
           msg?.type !== 'FACTORY_PROPOSAL' &&
@@ -1135,7 +1136,14 @@ export function createOmniaHost(
           data: { payload },
         });
       };
-      const onVcMessage = (peer: any, msg: any): Promise<void> => withChannelLock(channelLockKey(msg), async () => {
+      // R2-CON-5: a VC final write mutates the factory's allocations, so it must
+      // take the factory lock, not the virtual channel's.
+      const onVcMessage = (peer: any, msg: any): Promise<void> => withChannelLock(
+        `factory:${(() => {
+          const p = (msg?.payload ?? {}) as Record<string, unknown>;
+          return typeof p.factoryId === 'string' ? p.factoryId : channelLockKey(msg);
+        })()}`,
+        async () => {
         if (!factories || !localBundle) return;
         const payload = (msg?.payload ?? {}) as Record<string, any>;
         if (msg?.type === 'VC_FINALIZED') {

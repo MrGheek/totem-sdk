@@ -2039,9 +2039,22 @@ function registerPreparedPayMethods(
       const spliceSignature = hexBytes(params.spliceSignature, 'spliceSignature');
       const updateIndices = signingIndicesParam(params.quiesceUpdateIndices);
       const settlementIndices = signingIndicesParam(params.quiesceSettlementIndices);
+      // R2-CON-4: the splice signature consumes its own one-time leaf. The old
+      // default of 0:0:0 silently reused the leaf (and collided with the quiesce
+      // signatures), so a splice could be signed twice with one key slot.
       const spliceIndices = params.spliceIndices
         ? signingIndicesParam(params.spliceIndices)
-        : { addressIndex: 0, l1: 0, l2: 0 };
+        : undefined;
+      if (!spliceIndices) {
+        throw new Error('submitSplice requires spliceIndices for the splice signature');
+      }
+      const sameLeaf = (a: typeof spliceIndices, b: typeof spliceIndices): boolean =>
+        a.addressIndex === b.addressIndex && a.l1 === b.l1 && a.l2 === b.l2;
+      if (sameLeaf(spliceIndices, updateIndices) || sameLeaf(spliceIndices, settlementIndices)) {
+        throw new Error(
+          'splice signature must use a different signing leaf than the quiesce signatures',
+        );
+      }
 
       if (!verifyChannelSignature(quiesceIntentSignature, signRequestPayload(entry.quiesce.intent), localPkd)) {
         throw new Error('quiesce intent signature does not verify');
@@ -3888,6 +3901,21 @@ export function createHostMethods(context: HostApiContext): Map<string, JsonRpcH
   };
   register('totem_omniaOpenChannel', openChannel, 'omnia/openChannel');
 
+  /**
+   * R2-CON-2: a failed co-sign round has already signed sequence N+1, sealing
+   * that watermark. Restoring the pre-update object leaves the sequence
+   * signed-but-unusable, so a retry with different balances is a different
+   * payload at a sealed sequence and is rejected forever. Keep the signed
+   * sequence (so the next attempt advances past it) but keep the old balances:
+   * nothing was co-signed, so the payment must not be applied locally.
+   */
+  const advancePastFailedUpdate = (channel: OmniaChannel, signedSequence: number): OmniaChannel => ({
+    ...channel,
+    currentSequence: Math.max(channel.currentSequence, signedSequence),
+    pendingProposal: undefined,
+    updatedAt: Date.now(),
+  });
+
   const pay: JsonRpcHandler = async (raw) => {
     const params = paramsObject(raw);
     requireMutationContext(context);
@@ -3930,7 +3958,10 @@ export function createHostMethods(context: HostApiContext): Map<string, JsonRpcH
         );
         if (!reply || reply.type !== 'ACK') {
           const payload = (reply?.payload ?? {}) as { error?: unknown };
-          context.channels.set(channelId, channel);
+          context.channels.set(
+            channelId,
+            advancePastFailedUpdate(channel, result.channel.currentSequence),
+          );
           return {
             success: false,
             channelId,
@@ -3948,7 +3979,10 @@ export function createHostMethods(context: HostApiContext): Map<string, JsonRpcH
         const signature = partial?.signatures?.[remotePartyId];
         const indices = partial?.signingIndices?.[remotePartyId];
         if (!partial || !signature || !indices) {
-          context.channels.set(channelId, channel);
+          context.channels.set(
+            channelId,
+            advancePastFailedUpdate(channel, result.channel.currentSequence),
+          );
           return {
             success: false,
             channelId,
@@ -3970,7 +4004,10 @@ export function createHostMethods(context: HostApiContext): Map<string, JsonRpcH
           committed = merged.channel;
           acknowledged = true;
         } catch (err) {
-          context.channels.set(channelId, channel);
+          context.channels.set(
+            channelId,
+            advancePastFailedUpdate(channel, result.channel.currentSequence),
+          );
           return {
             success: false,
             channelId,
@@ -4007,7 +4044,14 @@ export function createHostMethods(context: HostApiContext): Map<string, JsonRpcH
   };
   register('totem_omniaPay', pay, 'omnia/pay');
 
-  const sendHtlcState = async (channel: OmniaChannel, state: Partial<import('@totemsdk/omnia').SignedChannelState>): Promise<void> => {
+  const sendHtlcState = async (
+    channel: OmniaChannel,
+    state: Partial<import('@totemsdk/omnia').SignedChannelState>,
+    // R2-CH-2: a fulfilment is only co-signable if the peer receives the
+    // preimage that proves it; without it the receiver rejects the terminal
+    // transition ("cannot be fulfilled without a revealed preimage").
+    preimage?: string,
+  ): Promise<void> => {
     const localPartyId = context.localParticipant!.partyId;
     const remote = channel.parties.find((party) => party.partyId !== localPartyId);
     if (!context.swarm || !remote) return;
@@ -4015,7 +4059,12 @@ export function createHostMethods(context: HostApiContext): Map<string, JsonRpcH
       ?? await context.swarm.connectToPeer(remote.publicKeyDigest, channel.channelId, remote.transportPubkey);
     // R2-WIT-1: the signed state already carries the full HTLC history; patching
     // it in here masked a builder that dropped terminal records.
-    await peer.sendMessage({ type: 'STATE_UPDATE', channelId: channel.channelId, nonce: Date.now(), payload: { ...state } });
+    await peer.sendMessage({
+      type: 'STATE_UPDATE',
+      channelId: channel.channelId,
+      nonce: Date.now(),
+      payload: { ...state, ...(preimage ? { preimage } : {}) },
+    });
   };
 
   const addHtlcMethod: JsonRpcHandler = async (raw) => {
@@ -4067,7 +4116,11 @@ export function createHostMethods(context: HostApiContext): Map<string, JsonRpcH
         ...(typeof params.operationId === 'string' ? { operationId: params.operationId } : {}),
         data: { htlcId: params.htlcId },
       });
-      await sendHtlcState(fulfilled.channel, fulfilled.partialState);
+      await sendHtlcState(
+        fulfilled.channel,
+        fulfilled.partialState,
+        requiredString(params, 'preimage'),
+      );
       return { success: true, channelId, sequence: fulfilled.channel.currentSequence };
     });
   };
@@ -4635,7 +4688,13 @@ export function createHostMethods(context: HostApiContext): Map<string, JsonRpcH
       return { success: true, channelId: result.channel.channelId, factoryId };
     });
   };
-  register('totem_omniaOpenVirtualChannel', openVirtual, 'omnia/openVirtualChannel');
+  // R2-CON-5: VC mutation writes the factory's allocations; take the factory
+  // lock so two concurrent VC operations cannot both claim the same successor.
+  register('totem_omniaOpenVirtualChannel', (raw): Promise<unknown> => {
+    const params = paramsObject(raw);
+    const factoryId = typeof params.factoryId === 'string' ? params.factoryId : '';
+    return withChannelLock(`factory:${factoryId}`, async () => openVirtual(raw));
+  }, 'omnia/openVirtualChannel');
 
   const closeVirtual: JsonRpcHandler = async (raw) => {
     const params = paramsObject(raw);
@@ -4703,7 +4762,11 @@ export function createHostMethods(context: HostApiContext): Map<string, JsonRpcH
       };
     });
   };
-  register('totem_omniaCloseVirtualChannel', closeVirtual, 'omnia/closeVirtualChannel');
+  register('totem_omniaCloseVirtualChannel', (raw): Promise<unknown> => {
+    const params = paramsObject(raw);
+    const factoryId = typeof params.factoryId === 'string' ? params.factoryId : '';
+    return withChannelLock(`factory:${factoryId}`, async () => closeVirtual(raw));
+  }, 'omnia/closeVirtualChannel');
 
   const closeFactoryMethod: JsonRpcHandler = async (raw) => {
     const params = paramsObject(raw);
@@ -4748,7 +4811,15 @@ export function createHostMethods(context: HostApiContext): Map<string, JsonRpcH
           type: 'FACTORY_CLOSE_FINALIZED',
           channelId: factoryId,
           nonce: message.nonce,
-          payload: { factoryId, txId: payload.txpowId, finalAllocations: payload.finalAllocations },
+          // R2-HOST-2: the acceptor demands the settlement transaction it
+          // co-signed, not just a txid and a matching split — omitting it made
+          // every cooperative factory close fail on the peer.
+          payload: {
+            factoryId,
+            txId: payload.txpowId,
+            settlementTxHex: payload.settlementTxHex,
+            finalAllocations: payload.finalAllocations,
+          },
         });
       } else {
         payload = await closeFactory(factory, context.factoryBundles!, context.chainProvider, { coinProof });
