@@ -95,6 +95,15 @@ export interface OmniaIntegrationConfig {
   chainProvider?: MinimalChainProvider;
   /** Consent policy for inbound peer states. Defaults to defaultCoSignPolicy. */
   coSignPolicy?: CoSignPolicy;
+  /**
+   * R2-CON-3: the caller's per-channel mutation coordinator. Inbound
+   * `STATE_UPDATE` and `SETTLEMENT_PROPOSAL` handlers read the channel, await
+   * verification/signing, then write it back; without the same lock the RPC and
+   * peer paths hold, two concurrent deliveries can both co-sign a different
+   * state at one sequence (an eltoo double-spend). When supplied, every inbound
+   * channel mutation runs inside it.
+   */
+  withChannelLock?: (channelId: string, run: () => Promise<void>) => Promise<void>;
   onChannelAccepted?: (channel: OmniaChannel, peer: OmniaPeer) => void;
   onStateUpdated?: (channel: OmniaChannel, peer: OmniaPeer) => void;
   /**
@@ -241,6 +250,10 @@ export function createOmniaIntegration(
 ): Unsubscribe {
   const boundPeers = new Set<OmniaPeer>();
 
+  // R2-CON-3: one place to honour the caller's per-channel lock.
+  const locked = (channelId: string, run: () => Promise<void>): Promise<void> =>
+    config.withChannelLock ? config.withChannelLock(channelId, run) : run();
+
   const FACTORY_TYPES = new Set<OmniaMessage['type']>([
     'FACTORY_PROPOSAL', 'FACTORY_ACCEPT', 'FACTORY_FUNDING_REQUEST',
     'FACTORY_FUNDING_RESPONSE', 'FACTORY_CLOSE_PROPOSAL',
@@ -268,11 +281,11 @@ export function createOmniaIntegration(
       // first STATE_UPDATE on a newly-bound peer would otherwise be consumed by
       // this listener before the handler exists, so dispatch that one directly.
       if (firstContact && msg.type === 'STATE_UPDATE') {
-        void _handleStateUpdate(peer, msg, store, config);
+        void locked(msg.channelId, () => _handleStateUpdate(peer, msg, store, config));
         return;
       }
       if (firstContact && msg.type === 'SETTLEMENT_PROPOSAL') {
-        void _handleSettlementProposal(peer, msg, store, config);
+        void locked(msg.channelId, () => _handleSettlementProposal(peer, msg, store, config));
         return;
       }
       if (msg.type === 'CHANNEL_PROPOSAL') {
@@ -328,12 +341,16 @@ export function bindPeerIntegration(
         });
         break;
       case 'STATE_UPDATE':
-        _handleStateUpdate(peer, msg, store, config).catch(() => {
+        (config.withChannelLock
+          ? config.withChannelLock(msg.channelId, () => _handleStateUpdate(peer, msg, store, config))
+          : _handleStateUpdate(peer, msg, store, config)).catch(() => {
           _sendError(peer, msg.channelId, msg.nonce, 'STATE_UPDATE handler failed');
         });
         break;
       case 'SETTLEMENT_PROPOSAL':
-        _handleSettlementProposal(peer, msg, store, config).catch(() => {
+        (config.withChannelLock
+          ? config.withChannelLock(msg.channelId, () => _handleSettlementProposal(peer, msg, store, config))
+          : _handleSettlementProposal(peer, msg, store, config)).catch(() => {
           _sendError(peer, msg.channelId, msg.nonce, 'SETTLEMENT_PROPOSAL handler failed');
         });
         break;

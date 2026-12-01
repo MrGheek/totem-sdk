@@ -1315,6 +1315,8 @@ export function createOmniaHost(
         onChannelAccepted,
         onStateUpdated,
         onSettlementProposed,
+        // R2-CON-3: inbound channel mutations share the RPC/peer lock.
+        withChannelLock,
         ...(hostStateStore
           ? {
               settlementReplayStore: {

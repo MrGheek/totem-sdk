@@ -1552,3 +1552,35 @@ describe('createOmniaIntegration', () => {
     expect(innerUnsub).toHaveBeenCalledTimes(1);
   });
 });
+
+// R2-CON-3: inbound channel mutations must run inside the caller's per-channel
+// lock. Without it, two concurrent deliveries both read the same channel and
+// co-sign different states at one sequence (an eltoo double-spend).
+describe('R2-CON-3 inbound handlers take the channel lock', () => {
+  it('wraps a STATE_UPDATE in the supplied lock', async () => {
+    const [sideA, sideB] = createInMemoryPair();
+    const peerA = new OmniaPeerImpl(sideA, { pubkey: '0xSRV' });
+    const peerB = new OmniaPeerImpl(sideB, { pubkey: '0xCLI' });
+
+    const locks: string[] = [];
+    bindPeerIntegration(peerA, new Map(), {
+      withChannelLock: async (channelId, run) => {
+        locks.push(channelId);
+        await run();
+      },
+    });
+
+    await peerB.sendMessage({
+      type: 'STATE_UPDATE',
+      channelId: 'ch-lock',
+      nonce: 1,
+      payload: { sequence: 1 },
+    });
+    await waitNextTick(6);
+
+    expect(locks).toContain('ch-lock');
+
+    peerA.disconnect();
+    peerB.disconnect();
+  });
+});
