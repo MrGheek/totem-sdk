@@ -490,3 +490,62 @@ describe('OMN-066 openQuote authenticates, binds and re-applies policy', () => {
     expect(host.openChannel).not.toHaveBeenCalled();
   });
 });
+
+describe('R2-LSP-1 / R2-LSP-2 capacity and reservation integrity', () => {
+  // maxChannel 1000 so three 400-unit requests are individually legal.
+  function wideManifest() {
+    const m = manifest();
+    const base = m.assets[0];
+    return {
+      ...m,
+      assets: [{ ...base, minChannel: '1', maxChannel: '1000', inboundCapacity: '1000', outboundCapacity: '1000' }],
+    } as OmniaLspManifest;
+  }
+  const big = { ...baseRequest, localAmount: '400', remoteAmount: '400' };
+
+  test('R2-LSP-2: concurrent quotes cannot over-admit the provider', async () => {
+    const provider = createOmniaLspProvider({
+      manifest: wideManifest(),
+      host: { openChannel: jest.fn(), closeChannel: jest.fn() },
+      signQuote: signWithHash,
+      verifyQuoteSignature: verifyHash,
+      ledger: createMemoryQuoteLedger(),
+    });
+
+    const results = await Promise.allSettled([
+      provider.quote(big),
+      provider.quote(big),
+      provider.quote(big),
+    ]);
+
+    const accepted = results.filter((r) => r.status === 'fulfilled').length;
+    // 400 + 400 fits 1000; the third must be refused rather than all three
+    // reading the same pre-reservation total.
+    expect(accepted).toBe(2);
+  });
+
+  test('R2-LSP-1: a thrown open keeps the quote single-use', async () => {
+    const host = {
+      openChannel: jest.fn(async () => { throw new Error('transport failed'); }),
+      closeChannel: jest.fn(async () => ({ success: true })),
+    };
+    const provider = createOmniaLspProvider({
+      manifest: manifest(),
+      host,
+      signQuote: signWithHash,
+      verifyQuoteSignature: verifyHash,
+      ledger: createMemoryQuoteLedger(),
+    });
+
+    const quote = await provider.quote(baseRequest);
+    const consumer = { partyId: quote.consumerPartyId };
+    await expect(provider.openQuote(quote, '0xcoin', { consumer })).rejects.toThrow('transport failed');
+
+    // The host may have funded the channel before throwing: the quote must not
+    // be redeemable a second time.
+    const second = await provider.openQuote(quote, '0xcoin', { consumer });
+    expect(second.success).toBe(false);
+    expect(String((second as { errorCode?: string }).errorCode)).toMatch(/ALREADY_CONSUMED/);
+    expect(host.openChannel).toHaveBeenCalledTimes(1);
+  });
+});

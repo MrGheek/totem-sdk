@@ -157,6 +157,15 @@ export function createOmniaLspProvider(config: OmniaLspProviderConfig): OmniaLsp
   const ledger = config.quoteLedger ?? createMemoryQuoteLedger();
   let quoteCounter = 0;
 
+  // R2-LSP-2: serialise "read outstanding, then reserve" so concurrent quotes
+  // cannot both pass a capacity check that only one of them satisfies.
+  let reservationChain: Promise<unknown> = Promise.resolve();
+  const withReservationLock = async <T>(fn: () => Promise<T>): Promise<T> => {
+    const run = reservationChain.then(fn, fn);
+    reservationChain = run.then(() => undefined, () => undefined);
+    return run;
+  };
+
   /**
    * Re-apply admission to a quote that is being redeemed (OMN-066). The quote
    * does not carry `direction` or the lease flag, so this uses the conservative
@@ -199,33 +208,38 @@ export function createOmniaLspProvider(config: OmniaLspProviderConfig): OmniaLsp
     const remote = parseDecimalUnits(signed.remoteAmount);
     if (!remote.ok) throw new Error(`cannot reserve provider capacity: ${remote.error}`);
 
-    // Outstanding reservations count against the same capacity the manifest
-    // advertises, so concurrent quotes cannot collectively exceed it (OMN-068).
-    if (decision.asset) {
-      const outstanding = await ledger.outstanding(
-        signed.tokenId,
-        config.manifest.providerId,
-        issuedAt,
-      );
-      if (!hasCapacity(decision.asset, request.direction, outstanding + remote.units)) {
-        throw new Error(
-          'Open request rejected: provider capacity is exhausted by outstanding quotes',
+    // R2-LSP-2: reading the outstanding total and reserving must be one step.
+    // Two concurrent quotes otherwise both see the pre-reservation total, both
+    // pass, and their sum exceeds the advertised capacity.
+    return withReservationLock(async () => {
+      // Outstanding reservations count against the same capacity the manifest
+      // advertises, so concurrent quotes cannot collectively exceed it (OMN-068).
+      if (decision.asset) {
+        const outstanding = await ledger.outstanding(
+          signed.tokenId,
+          config.manifest.providerId,
+          issuedAt,
         );
+        if (!hasCapacity(decision.asset, request.direction, outstanding + remote.units)) {
+          throw new Error(
+            'Open request rejected: provider capacity is exhausted by outstanding quotes',
+          );
+        }
       }
-    }
 
-    await ledger.reserve({
-      quoteId: signed.quoteId,
-      providerId: config.manifest.providerId,
-      tokenId: signed.tokenId,
-      amount: signed.remoteAmount,
-      amountUnits: remote.units,
-      expiresAt: signed.expiresAt,
-      state: 'reserved',
-      updatedAt: issuedAt,
+      await ledger.reserve({
+        quoteId: signed.quoteId,
+        providerId: config.manifest.providerId,
+        tokenId: signed.tokenId,
+        amount: signed.remoteAmount,
+        amountUnits: remote.units,
+        expiresAt: signed.expiresAt,
+        state: 'reserved',
+        updatedAt: issuedAt,
+      });
+
+      return signed;
     });
-
-    return signed;
   }
 
   async function redeem(
@@ -246,17 +260,15 @@ export function createOmniaLspProvider(config: OmniaLspProviderConfig): OmniaLsp
       return reject(`Quote ${quote.quoteId} has already been used`, 'QUOTE_ALREADY_CONSUMED');
     }
 
-    let result;
-    try {
-      result = await config.host.openChannel({
-        quote,
-        ...fundingInput(funding),
-      });
-    } catch (error) {
-      // A thrown host call funded nothing; return the reservation.
-      await ledger.release(quote.quoteId, now());
-      throw error;
-    }
+    // R2-LSP-1: a thrown host call is not proof that nothing was funded — the
+    // channel may exist and only the response failed. The reservation stays
+    // consumed, so the quote cannot fund a second channel; reconciliation
+    // releases it through `releaseChannel` once the channel is known not to
+    // exist. Releasing here made the quote redeemable again (OMN-185).
+    const result = await config.host.openChannel({
+      quote,
+      ...fundingInput(funding),
+    });
     if (result?.success === true && typeof result.channelId === 'string') {
       // OMN-148: the commitment becomes real here; keep it counting until the
       // channel closes.
