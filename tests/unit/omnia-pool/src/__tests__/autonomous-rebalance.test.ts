@@ -224,6 +224,21 @@ describe('autonomous rebalance slice', () => {
     expect(canonical.effects.channels?.[0].operation).toBe('simulate');
   });
 
+  // R2-POOL-5: omitting the draft left `spends` empty and the policy bounded
+  // nothing, while the channel update still executed.
+  it('refuses a channel update that carries no draft to bound (R2-POOL-5)', () => {
+    const channel = makeChannel();
+    const step = {
+      stepId: 'no-draft',
+      action: 'state_update',
+      nonce: 'no-draft',
+      channelUpdate: { channel, newBalances: { alice: 0n, bob: 1000n }, operation: 'state_update' },
+      simulation: { ok: true },
+    };
+    expect(() => prepareRebalanceStep('run-1', PRINCIPAL_ID, ADDR_AGENT, step as never))
+      .toThrow(/without the draft/);
+  });
+
   it('reduces an external spend draft to a canonical spend', () => {
     const channel = makeChannel();
     const draft = makeExternalSpendDraft(channel, '400', '0x' + 'cc'.repeat(32));

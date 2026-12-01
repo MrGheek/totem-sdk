@@ -109,6 +109,15 @@ export function prepareRebalanceStep(
   agentId: string,
   step: PreparedRebalanceStep,
 ): { canonical: CanonicalAgentAction; prepared: PreparedStep } {
+  // R2-POOL-5: an update without its draft authorizes an action with no spends,
+  // and the policy then bounds nothing. A channel update is only authorizable
+  // with the transaction it will execute.
+  if (step.channelUpdate && !step.draft) {
+    throw new Error(
+      'rebalance step carries a channel update without the draft it was built from; '
+      + 'the action cannot be bounded',
+    );
+  }
   // OMN-151: the executed balances and the authorized draft must be the same
   // transaction. Rebuild from the channel and require the digest to match.
   if (step.channelUpdate && step.draft) {
