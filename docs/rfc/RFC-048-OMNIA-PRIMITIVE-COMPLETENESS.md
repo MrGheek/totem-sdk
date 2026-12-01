@@ -565,7 +565,7 @@ algorithms, AMMs and derivatives in **Eefi**, not the Omnia package family.
 ## 12. Amendment — Port allocation, party scaling and the non-removal custody constraint
 
 This amendment adds the state-port/party-count analysis and the committed-set custody constraint
-(also referenced by RFC-049 §5), and records the resolved safety fixes.
+(also referenced by RFC-049 §7), and records the resolved safety fixes.
 
 ### 12.1 Ports are bytes; allocation is scarce
 

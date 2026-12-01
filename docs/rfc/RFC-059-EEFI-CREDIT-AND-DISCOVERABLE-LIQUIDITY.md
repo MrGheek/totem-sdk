@@ -118,7 +118,7 @@ The repository already contains the substrate this RFC composes:
 
 RFC-048 §3.4 is explicit: bond semantics live in reusable KISSVM templates and
 must not be duplicated as a lending-market package; credit underwriting, collateral
-ratios, interest and liquidation belong to Eefi. RFC-049 §10 repeats this. RFC-050
+ratios, interest and liquidation belong to Eefi. RFC-050
 §8 places Collateralized Machine Credit at product #5.
 
 Omnia's role is narrower: programmable channel state, typed condition witnesses and
