@@ -27,6 +27,18 @@ function isSwapHop(hop: RoutingHop | SwapHop): hop is SwapHop {
 }
 
 /**
+ * A segment in route order: newly locked by this run, or recorded settled by an
+ * earlier run (OMN-199).
+ *
+ * R2-RTR-3: a segment the ledger matched by hashlock has no htlcId — the
+ * earlier run locked it and this run only knows the payment hashlock — so it is
+ * reported as settled without an id rather than inventing one.
+ */
+type PlannedSegment =
+  | { channelId: string; htlcId: string; alreadySettled: boolean }
+  | { channelId: string; htlcId?: undefined; alreadySettled: true };
+
+/**
  * Durable settled-segment sink (OMN-199).
  *
  * The host passes the router's durable ledger (`createDurableRouterLedger`), or
@@ -35,9 +47,17 @@ function isSwapHop(hop: RoutingHop | SwapHop): hop is SwapHop {
  * mid-route never loses which segments already settled. When `isSettled` is
  * present, a re-run skips a segment that is already recorded instead of
  * locking it a second time.
+ *
+ * R2-RTR-3: a re-run normally starts from a route it has to rebuild, so its
+ * hops carry no `htlcId` and the htlcId-keyed `isSettled` above can never
+ * match — the re-run would lock and settle the same hashlock again. When
+ * `isSettledByHashlock` is present, a hop without an `htlcId` is checked by the
+ * payment hashlock it is about to lock instead.
  */
 export interface SettledSegmentSink {
   isSettled?(channelId: string, htlcId: string): Promise<boolean> | boolean;
+  /** R2-RTR-3: true when this channel already settled a segment for `hashlock`. */
+  isSettledByHashlock?(channelId: string, hashlock: string): Promise<boolean> | boolean;
   recordSettled(segment: SettledSegment): Promise<void> | void;
 }
 
@@ -217,7 +237,7 @@ export async function executeMultiHopPayment(
    * Every segment in route order: newly locked now, or recorded by a previous
    * run and already settled (OMN-199). Only `locked` is eligible for rollback.
    */
-  const planned: Array<{ channelId: string; htlcId: string; alreadySettled: boolean }> = [];
+  const planned: PlannedSegment[] = [];
 
   // ── Forward: lock HTLCs ───────────────────────────────────────────────────
   for (let i = 0; i < plainHops.length; i++) {
@@ -231,6 +251,18 @@ export async function executeMultiHopPayment(
     // OMN-199: a segment already recorded as settled must not be locked again.
     if (hop.htlcId && await settledSegments?.isSettled?.(hop.channelId, hop.htlcId)) {
       planned.push({ channelId: hop.channelId, htlcId: hop.htlcId, alreadySettled: true });
+      continue;
+    }
+
+    // R2-RTR-3: a route rebuilt by a re-route carries no htlcId, so the check
+    // above can never match and the hop would be locked (and the same hashlock
+    // settled) a second time. Ask the ledger by the hashlock this hop is about
+    // to lock instead; a hit means an earlier run already settled it.
+    if (
+      !hop.htlcId
+      && await settledSegments?.isSettledByHashlock?.(hop.channelId, paymentRequest.hashlock)
+    ) {
+      planned.push({ channelId: hop.channelId, alreadySettled: true });
       continue;
     }
 
@@ -285,14 +317,19 @@ export async function executeMultiHopPayment(
   const fulfilledSet         = new Set<string>();
   const feeProofs: RouterFeeProof[] = [];
 
-  for (const { channelId, htlcId, alreadySettled } of [...planned].reverse()) {
-    if (alreadySettled) {
+  for (const segment of [...planned].reverse()) {
+    if (segment.alreadySettled) {
       // Recorded settled by an earlier run: nothing left to reveal on this hop.
-      settled.push(htlcId);
-      fulfilledSet.add(htlcId);
+      // R2-RTR-3: a hashlock-matched segment has no htlcId to report — it was
+      // locked and revealed by the run that recorded it.
+      if (segment.htlcId !== undefined) {
+        settled.push(segment.htlcId);
+        fulfilledSet.add(segment.htlcId);
+      }
       continue;
     }
 
+    const { channelId, htlcId } = segment;
     const channel = channels.get(channelId)!;
     const lp      = leaseProviders.get(channelId)!;
 
@@ -326,6 +363,10 @@ export async function executeMultiHopPayment(
         htlcId,
         preimage,
         settledAt: Date.now(),
+        // R2-RTR-3: record the hashlock the HTLC locked (the request's when the
+        // channel no longer carries the fulfilled HTLC) so a re-route that lost
+        // the htlcId can still see this segment as settled.
+        hashlock: settledHtlc?.hashlock ?? paymentRequest.hashlock,
         tokenId: fulfillResult.channel.tokenId,
         ...(settledHtlc
           ? {
@@ -770,7 +811,7 @@ export async function executeCrossTokenPayment(
    * Every lock in route order: newly locked now or recorded as settled by an
    * earlier run (OMN-199). Only `locked` participates in rollback.
    */
-  const planned: Array<{ channelId: string; htlcId: string; alreadySettled: boolean }> = [];
+  const planned: PlannedSegment[] = [];
 
   /**
    * Lock a single HTLC, add it to `locked`, and return the htlcId.
@@ -835,6 +876,16 @@ export async function executeCrossTokenPayment(
         pos += 2;
         continue;
       }
+      // R2-RTR-3: a rebuilt route has no htlcId, so the check above cannot
+      // match — ask by the hashlock this swap is about to lock instead.
+      if (
+        !hop.htlcId
+        && await settledSegments?.isSettledByHashlock?.(hop.inboundChannelId, paymentRequest.hashlock)
+      ) {
+        planned.push({ channelId: hop.inboundChannelId, alreadySettled: true });
+        pos += 2;
+        continue;
+      }
       // Inbound channel (sender → intermediary, tokenIn side)
       const inTimeout = hopTimeout(paymentRequest.expiryBlock, expiryPlan.plan.delta, pos++);
       try {
@@ -883,6 +934,16 @@ export async function executeCrossTokenPayment(
         pos += 1;
         continue;
       }
+      // R2-RTR-3: same hole as the swap branch — a rebuilt hop has no htlcId,
+      // so match it by the hashlock it is about to lock onto this channel.
+      if (
+        !hop.htlcId
+        && await settledSegments?.isSettledByHashlock?.(hop.channelId, paymentRequest.hashlock)
+      ) {
+        planned.push({ channelId: hop.channelId, alreadySettled: true });
+        pos += 1;
+        continue;
+      }
       const timeout = hopTimeout(paymentRequest.expiryBlock, expiryPlan.plan.delta, pos++);
       try {
         hop.htlcId = await lockHTLC(
@@ -904,13 +965,18 @@ export async function executeCrossTokenPayment(
   const settled: string[]   = [];
   const fulfilledSet        = new Set<string>();
 
-  for (const { channelId, htlcId, alreadySettled } of [...planned].reverse()) {
-    if (alreadySettled) {
-      settled.push(htlcId);
-      fulfilledSet.add(htlcId);
+  for (const segment of [...planned].reverse()) {
+    if (segment.alreadySettled) {
+      // R2-RTR-3: a hashlock-matched segment has no htlcId to report — it was
+      // locked and revealed by the run that recorded it.
+      if (segment.htlcId !== undefined) {
+        settled.push(segment.htlcId);
+        fulfilledSet.add(segment.htlcId);
+      }
       continue;
     }
 
+    const { channelId, htlcId } = segment;
     const channel = channels.get(channelId)!;
     const lp      = leaseProviders.get(channelId)!;
 
@@ -941,6 +1007,9 @@ export async function executeCrossTokenPayment(
         htlcId,
         preimage,
         settledAt: Date.now(),
+        // R2-RTR-3: index the hashlock this lock settled so a re-route that
+        // lost the htlcId still sees the segment as settled.
+        hashlock: settledHtlc?.hashlock ?? paymentRequest.hashlock,
         tokenId: fulfillResult.channel.tokenId,
         ...(settledHtlc
           ? {

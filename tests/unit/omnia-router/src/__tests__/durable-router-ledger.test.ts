@@ -358,3 +358,100 @@ describe('OMN-199 executor settlement journal', () => {
     expect(result.settledHops).toEqual(['htlc-c3-1']);
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// R2-RTR-3 — a re-route that lost the htlcId must still see the settlement
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('R2-RTR-3 hashlock index', () => {
+  it('finds a settled segment by channel+hashlock when the htlcId is unknown', async () => {
+    const ledger = createDurableRouterLedger(new MemoryStore(), VOLATILE);
+    await ledger.recordSettled({
+      channelId: 'c1', htlcId: 'h1', preimage: '0xP', settledAt: 1, hashlock: '0xHASHLOCK',
+    });
+
+    expect(await ledger.isSettledByHashlock('c1', '0xHASHLOCK')).toBe(true);
+    // Another hashlock on the same channel, and the same hashlock on another
+    // channel, are different segments.
+    expect(await ledger.isSettledByHashlock('c1', '0xOTHER')).toBe(false);
+    expect(await ledger.isSettledByHashlock('c2', '0xHASHLOCK')).toBe(false);
+    // The pre-existing htlcId index keeps working.
+    expect(await ledger.isSettled('c1', 'h1')).toBe(true);
+  });
+
+  it('indexes nothing for a segment recorded without a hashlock', async () => {
+    const ledger = createDurableRouterLedger(new MemoryStore(), VOLATILE);
+    await ledger.recordSettled({ channelId: 'c1', htlcId: 'h1', preimage: '0xP', settledAt: 1 });
+    expect(await ledger.isSettled('c1', 'h1')).toBe(true);
+    expect(await ledger.isSettledByHashlock('c1', '0xHASHLOCK')).toBe(false);
+  });
+
+  it('persists the hashlock index across a restart', async () => {
+    const dir = await fs.mkdtemp(join(tmpdir(), 'totem-omnia-router-hashlock-'));
+    try {
+      const first = createDurableRouterLedger(new FileStore(dir));
+      await first.recordSettled({
+        channelId: 'c1', htlcId: 'h1', preimage: '0xP', settledAt: 1, hashlock: '0xHASHLOCK',
+      });
+
+      // A fresh ledger over the same on-disk store is what a restarted host has.
+      const restarted = createDurableRouterLedger(new FileStore(dir));
+      expect(await restarted.isSettledByHashlock('c1', '0xHASHLOCK')).toBe(true);
+      expect(await restarted.isSettledByHashlock('c1', '0xOTHER')).toBe(false);
+      expect(await restarted.isSettled('c1', 'h1')).toBe(true);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('indexes a replay of a segment recorded before the hashlock existed, keeping its first record', async () => {
+    const ledger = createDurableRouterLedger(new MemoryStore(), VOLATILE);
+    await ledger.recordSettled({ channelId: 'c1', htlcId: 'h1', preimage: '0xFIRST', settledAt: 1 });
+    await ledger.recordSettled({
+      channelId: 'c1', htlcId: 'h1', preimage: '0xSECOND', settledAt: 2, hashlock: '0xHASHLOCK',
+    });
+
+    expect(await ledger.isSettledByHashlock('c1', '0xHASHLOCK')).toBe(true);
+    const seg = await ledger.getSettled('c1', 'h1');
+    expect(seg?.preimage).toBe('0xFIRST');
+    expect(seg?.hashlock).toBe('0xHASHLOCK');
+  });
+
+  it('does not lock a rebuilt hop again when its hashlock already settled', async () => {
+    const { channels, lps, request, route } = paymentSetup();
+    const ledger = createDurableRouterLedger(new MemoryStore(), VOLATILE);
+    // The earlier run settled the recipient hop; the crash lost its htlcId, so
+    // the re-route only knows the payment hashlock.
+    await ledger.recordSettled({
+      channelId: 'c3',
+      htlcId: 'htlc-c3-1',
+      preimage: request.preimage!,
+      settledAt: 1,
+      hashlock: request.hashlock,
+    });
+
+    const lockedChannels: string[] = [];
+    const base = makeMockOps();
+    const counting: ChannelOps = {
+      ...base,
+      async addHTLC(channel, params, lp) {
+        lockedChannels.push(channel.channelId);
+        return base.addHTLC(channel, params, lp);
+      },
+    };
+
+    // A re-route rebuilt from the graph: no hop carries an htlcId.
+    const rebuilt = mkRoute(route);
+    expect(rebuilt.hops.every(h => h.htlcId === undefined)).toBe(true);
+
+    const result = await executeMultiHopPayment(
+      counting, channels, rebuilt, request, lps, undefined, undefined, ledger,
+    );
+
+    expect(result.success).toBe(true);
+    // c3 settled under this hashlock already: locking it again would settle the
+    // same hashlock twice.
+    expect(lockedChannels).toEqual(['c1', 'c2']);
+    expect(result.settledHops).toEqual(['htlc-c2-1', 'htlc-c1-1']);
+  });
+});

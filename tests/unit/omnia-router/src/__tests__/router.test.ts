@@ -18,6 +18,7 @@ import {
   buildAuthenticatedRouterFeeProof,
   buildRouterFeeProof,
   verifyRouterFeeProof,
+  createDurableRouterLedger,
 } from '../index';
 import type {
   RouterChannel,
@@ -28,6 +29,7 @@ import type {
   PaymentRequest,
   CrossTokenRoute,
 } from '../index';
+import { MemoryStore } from '@totemsdk/storage';
 
 // ─── Test helpers ─────────────────────────────────────────────────────────────
 
@@ -728,6 +730,42 @@ describe('executeCrossTokenPayment', () => {
     expect(addCalls).toHaveLength(2);
     expect(addCalls.filter(id => id === 'in-chan').length).toBe(1);
     expect(addCalls.filter(id => id === 'out-chan').length).toBe(1);
+  });
+
+  test('R2-RTR-3: a rebuilt swap whose hashlock already settled is not locked again', async () => {
+    const { channels, lps, route, paymentReq } = crossSetup();
+    const ledger = createDurableRouterLedger(new MemoryStore(), { requireAckMode: 'volatile' });
+    // A previous run settled this swap; the crash lost the htlcId, so the
+    // re-route only knows the payment hashlock.
+    await ledger.recordSettled({
+      channelId: 'in-chan',
+      htlcId: 'htlc-in-chan-1',
+      preimage: paymentReq.preimage!,
+      settledAt: 1,
+      hashlock: paymentReq.hashlock,
+    });
+
+    const rebuilt: CrossTokenRoute = {
+      ...route,
+      hops: route.hops.map(hop => ({ ...hop, htlcId: undefined })),
+    };
+    const addCalls: string[] = [];
+    const trackingOps = makeMockOps({
+      async addHTLC(channel, params, lp) {
+        addCalls.push(channel.channelId);
+        return makeMockOps().addHTLC(channel, params, lp);
+      },
+    });
+
+    const result = await executeCrossTokenPayment(
+      trackingOps, channels, rebuilt, paymentReq, lps, undefined, undefined, ledger,
+    );
+
+    expect(result.success).toBe(true);
+    // Neither leg is re-locked: a swap settles outbound-then-inbound, so a
+    // recorded inbound segment means the whole swap is done.
+    expect(addCalls).toEqual([]);
+    expect(result.settledHops).toEqual([]);
   });
 
   test('both channels have exactly one fulfilled HTLC after success', async () => {
