@@ -19,6 +19,7 @@ import {
 } from './sign.js';
 import { verifyClosePackage } from './close-package.js';
 import {
+  buildSettlementSigningRequest,
   proposeSettlement,
   signSettlementRequest,
   type SettlementSigningRequest,
@@ -28,6 +29,7 @@ import type {
   ChannelProposal,
   SignedChannelState,
   ChannelSigner,
+  SettlementPayload,
 } from './types.js';
 import type {
   OmniaPeer,
@@ -90,7 +92,12 @@ export interface OmniaIntegrationConfig {
    * cannot choose where the acceptor's balance is paid.
    */
   localSettlementAddress?: string;
-  /** OMN-162: require a proposer signature on inbound channel proposals. Default true. */
+  /**
+   * R2-SIGN-1 / OMN-162: require an inbound channel proposal to carry a
+   * proposer signature over the canonical proposal payload, verified against
+   * the proposer's public key digest. Applies to both the CHANNEL_PROPOSAL and
+   * CHANNEL_OPEN_COSIGN paths. Default true; only `false` opts out.
+   */
   requireProposerSignature?: boolean;
   chainProvider?: MinimalChainProvider;
   /** Consent policy for inbound peer states. Defaults to defaultCoSignPolicy. */
@@ -121,7 +128,8 @@ export interface OmniaIntegrationConfig {
   }) => void | Promise<void>;
   onSettlementProposed?: (payload: unknown, peer: OmniaPeer) => void;
   /**
-   * OMN-028: durable replay store for settlement co-signatures. Keyed by
+   * OMN-028 / R2-SET-1: durable replay store for settlement signatures, shared
+   * by the co-sign request path and the local `proposeSettlement` path. Keyed by
    * `settlement-sign:<channel>:<sequence>:<digest>` and
    * `settlement-seq:<channel>:<sequence>`. When omitted, an in-memory bounded
    * cache still prevents duplicate leaf use within one process.
@@ -145,7 +153,8 @@ export interface OmniaIntegrationConfig {
   /**
    * Test/dev escape hatch: allow a CHANNEL_PROPOSAL whose local/remote parties
    * are not bound to this signer and the authenticated peer. Never enable on a
-   * network-facing host.
+   * network-facing host. R2-SIGN-1: this does NOT disable the OMN-162 proposer
+   * signature requirement (`requireProposerSignature`).
    */
   allowUnverifiedChannelProposal?: boolean;
   /**
@@ -515,6 +524,17 @@ async function _handleChannelProposal(
       // `peer.pubkey` is the authenticated transport identity of the proposer.
       remoteTransportPubkey: enforcing ? peer.pubkey : undefined,
       requireChainProvider: enforcing,
+      // R2-SIGN-1: OMN-162's proposer-signature rule has to cover this, the main
+      // inbound CHANNEL_PROPOSAL path, not only CHANNEL_OPEN_COSIGN. Without it
+      // the proposal is authorised purely by the party digests it carries, so
+      // anyone who can reach the transport can open a channel in a victim's name
+      // (and, because the acceptor later funds/settles it, redirect value). The
+      // transport identity is not a substitute: the relay is untrusted and the
+      // signature is the only proof that the proposer key agreed to these exact
+      // terms (amounts, script, funding coin, settlement addresses). Default on;
+      // `requireProposerSignature: false` is the only way to opt out, and
+      // `allowUnverifiedChannelProposal` deliberately does not weaken this.
+      requireProposerSignature: config.requireProposerSignature ?? true,
       allowShortContestDelay: config.allowShortContestDelay
         ?? process.env.OMNIA_ALLOW_SHORT_CONTEST_DELAY === '1',
     });
@@ -737,11 +757,30 @@ interface SettlementSignResponse {
   indices: unknown;
 }
 
-const settlementReplayByConfig = new WeakMap<object, Map<string, SettlementSignResponse>>();
+/** R2-SET-1: ACK payload of the `proposeSettlement` (proposal) path. */
+interface SettlementProposalResponse {
+  ok: true;
+  settlementPayload: SettlementPayload;
+  partialState: Partial<SignedChannelState>;
+}
+
+type SettlementResponse = SettlementSignResponse | SettlementProposalResponse;
+
+/**
+ * R2-SET-1: a durable replay entry records which path produced the signature so
+ * a cached reply is only replayed to the same kind of request. The two ACK
+ * shapes are not interchangeable.
+ */
+interface SettlementReplayRecord {
+  readonly kind: 'sign-request' | 'proposal';
+  readonly response: SettlementResponse;
+}
+
+const settlementReplayByConfig = new WeakMap<object, Map<string, SettlementReplayRecord>>();
 const settlementSequenceByConfig = new WeakMap<object, Map<string, string>>();
 const SETTLEMENT_REPLAY_LIMIT = 256;
 
-function settlementReplay(config: OmniaIntegrationConfig): Map<string, SettlementSignResponse> {
+function settlementReplay(config: OmniaIntegrationConfig): Map<string, SettlementReplayRecord> {
   let cache = settlementReplayByConfig.get(config);
   if (!cache) {
     cache = new Map();
@@ -759,21 +798,79 @@ function settlementSequences(config: OmniaIntegrationConfig): Map<string, string
   return cache;
 }
 
-function rememberSign(
+/**
+ * R2-SET-1: canonical form of a settlement digest for replay keys. Without it a
+ * peer can present the identical settlement as `AABB…`, `aabb…` (or with and
+ * without the `0x` prefix) and get a second signature at the same sequence.
+ * The `0x`-prefixed lower-case form is what `buildSettlementSigningRequest()`
+ * emits, so it keeps existing durable keys valid.
+ */
+function canonicalSettlementDigest(value: unknown): string {
+  return '0x' + String(value ?? '').replace(/^0x/i, '').toLowerCase();
+}
+
+/** Decode a durable entry, accepting the pre-R2-SET-1 untagged shape. */
+function decodeSettlementReplayRecord(value: unknown): SettlementReplayRecord | null {
+  if (!value || typeof value !== 'object') return null;
+  const record = value as { kind?: unknown; response?: unknown };
+  if (record.kind === 'sign-request' || record.kind === 'proposal') {
+    return record.response ? (value as SettlementReplayRecord) : null;
+  }
+  // Entries written before R2-SET-1 are bare co-signature replies.
+  if ((value as { signRequest?: unknown }).signRequest === true) {
+    return { kind: 'sign-request', response: value as SettlementSignResponse };
+  }
+  return null;
+}
+
+function rememberSettlement(
   config: OmniaIntegrationConfig,
   signKey: string,
   seqKey: string,
   digest: string,
-  response: SettlementSignResponse,
+  kind: SettlementReplayRecord['kind'],
+  response: SettlementResponse,
 ): void {
   const cache = settlementReplay(config);
-  cache.set(signKey, response);
+  cache.set(signKey, { kind, response });
   while (cache.size > SETTLEMENT_REPLAY_LIMIT) {
     const first = cache.keys().next().value;
     if (first === undefined) break;
     cache.delete(first);
   }
   settlementSequences(config).set(seqKey, digest);
+}
+
+/**
+ * R2-SET-1: the single replay guard used by BOTH settlement signing paths.
+ *
+ * OMN-028 only guarded the `signRequest` co-sign branch. The fallback branch
+ * calls `proposeSettlement()`, which burns a WOTS leaf with purpose
+ * `settlement-seq-<sequence>`: replaying one SETTLEMENT_PROPOSAL therefore
+ * produced two signatures at one sequence (two leaves gone, two equally
+ * authoritative settlements for the same state). Both paths now share this
+ * lookup, the same `settlement-sign:<channel>:<seq>:<digest>` /
+ * `settlement-seq:<channel>:<seq>` keys, the same durable store, and the same
+ * bounded in-memory cache, so a duplicate is answered from the record instead
+ * of signing again and a different settlement at a used sequence is refused.
+ */
+async function loadSettlementReplay(
+  config: OmniaIntegrationConfig,
+  signKey: string,
+  seqKey: string,
+  digest: string,
+): Promise<SettlementReplayRecord | null> {
+  const store = config.settlementReplayStore;
+  const durable = store ? await store.get<unknown>(`settlement-sign:${signKey}`) : null;
+  const record = decodeSettlementReplayRecord(durable) ?? settlementReplay(config).get(signKey) ?? null;
+  const durableSeq = store ? await store.get<string>(`settlement-seq:${seqKey}`) : null;
+  const priorDigest = durableSeq ?? settlementSequences(config).get(seqKey);
+  // A used sequence can never carry a second, different settlement: that would
+  // be two valid closes for one channel state.
+  if (priorDigest !== undefined && canonicalSettlementDigest(priorDigest) !== digest) {
+    throw new Error('conflicting settlement request for the same channel and sequence');
+  }
+  return record;
 }
 
 async function _handleSettlementProposal(
@@ -795,32 +892,30 @@ async function _handleSettlementProposal(
     // draft (both signatures are required by the eltoo MULTISIG(2 …) branch).
     // We sign and ACK; the initiator broadcasts.
     if (payload?.signRequest === true && typeof payload.settlementTxHex === 'string') {
-      const digest = String((payload as { digestHex?: unknown }).digestHex ?? '').toLowerCase();
+      const digest = canonicalSettlementDigest((payload as { digestHex?: unknown }).digestHex);
       const seqKey = `${msg.channelId}:${String((payload as { sequence?: unknown }).sequence)}`;
       const signKey = `${seqKey}:${digest}`;
-      const replay = settlementReplay(config);
       try {
-        // OMN-028: an identical request reuses the existing co-signature; a
-        // different settlement for the same channel+sequence is a conflict.
-        const durable = config.settlementReplayStore
-          ? await config.settlementReplayStore.get<SettlementSignResponse>(`settlement-sign:${signKey}`)
-          : null;
-        const cached = durable ?? replay.get(signKey);
+        // OMN-028 (shared with R2-SET-1): an identical request reuses the
+        // existing co-signature; a different settlement for the same
+        // channel+sequence is a conflict.
+        const cached = await loadSettlementReplay(config, signKey, seqKey, digest);
         if (cached) {
+          if (cached.kind !== 'sign-request') {
+            // R2-SET-1: the same settlement digest was already signed by the
+            // proposal path at this sequence. Re-signing here would spend a
+            // second WOTS leaf for one settlement, so fail closed.
+            throw new Error(
+              'settlement for this channel and sequence was already signed by a settlement proposal',
+            );
+          }
           await peer.sendMessage({
             type: 'ACK',
             channelId: msg.channelId,
             nonce: msg.nonce,
-            payload: cached,
+            payload: cached.response,
           });
           return;
-        }
-        const durableSeq = config.settlementReplayStore
-          ? await config.settlementReplayStore.get<string>(`settlement-seq:${seqKey}`)
-          : null;
-        const priorDigest = durableSeq ?? settlementSequences(config).get(seqKey);
-        if (priorDigest !== undefined && priorDigest !== digest) {
-          throw new Error('conflicting settlement request for the same channel and sequence');
         }
 
         const coSig = await signSettlementRequest(
@@ -839,9 +934,12 @@ async function _handleSettlementProposal(
           signature: '0x' + signatureHex,
           indices: coSig.indices,
         };
-        rememberSign(config, signKey, seqKey, digest, response);
+        rememberSettlement(config, signKey, seqKey, digest, 'sign-request', response);
         if (config.settlementReplayStore) {
-          await config.settlementReplayStore.set(`settlement-sign:${signKey}`, response);
+          await config.settlementReplayStore.set<unknown>(
+            `settlement-sign:${signKey}`,
+            { kind: 'sign-request', response } satisfies SettlementReplayRecord,
+          );
           await config.settlementReplayStore.set(`settlement-seq:${seqKey}`, digest);
         }
         await peer.sendMessage({
@@ -857,17 +955,81 @@ async function _handleSettlementProposal(
     }
 
     try {
+      // R2-SET-1: identify the settlement BEFORE signing so this branch uses the
+      // same replay guard as the co-sign branch above. The identity is rebuilt
+      // from the channel state (never from the wire) and is exactly the draft
+      // `proposeSettlement()` will sign.
+      let identity: { signKey: string; seqKey: string; digest: string } | undefined;
+      try {
+        const request = buildSettlementSigningRequest(channel, {
+          partyAddresses: (msg.payload as { partyAddresses?: Record<string, string> } | undefined)
+            ?.partyAddresses,
+        });
+        const digest = canonicalSettlementDigest(request.digestHex);
+        const seqKey = `${channel.channelId}:${request.sequence}`;
+        identity = { signKey: `${seqKey}:${digest}`, seqKey, digest };
+      } catch {
+        // Cannot even build the draft (e.g. missing settlement addresses). Let
+        // `proposeSettlement()` raise the authoritative error; it fails before
+        // it signs anything, so there is no leaf to burn.
+        identity = undefined;
+      }
+
+      if (identity) {
+        const cached = await loadSettlementReplay(
+          config,
+          identity.signKey,
+          identity.seqKey,
+          identity.digest,
+        );
+        if (cached) {
+          if (cached.kind !== 'proposal') {
+            throw new Error(
+              'settlement for this channel and sequence was already signed as a co-signature request',
+            );
+          }
+          // Replay the recorded reply. `onSettlementProposed` is not fired again:
+          // hosts broadcast/hand off from that callback, and a duplicate must not
+          // look like a second settlement.
+          await peer.sendMessage({
+            type: 'ACK',
+            channelId: msg.channelId,
+            nonce: msg.nonce,
+            payload: cached.response,
+          });
+          return;
+        }
+      }
+
       const { settlementPayload, partialState } = await proposeSettlement(
         channel,
         config.leaseProvider,
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         msg.payload as any,
       );
+      const response: SettlementProposalResponse = { ok: true, settlementPayload, partialState };
+      if (identity) {
+        rememberSettlement(
+          config,
+          identity.signKey,
+          identity.seqKey,
+          identity.digest,
+          'proposal',
+          response,
+        );
+        if (config.settlementReplayStore) {
+          await config.settlementReplayStore.set<unknown>(
+            `settlement-sign:${identity.signKey}`,
+            { kind: 'proposal', response } satisfies SettlementReplayRecord,
+          );
+          await config.settlementReplayStore.set(`settlement-seq:${identity.seqKey}`, identity.digest);
+        }
+      }
       await peer.sendMessage({
         type: 'ACK',
         channelId: msg.channelId,
         nonce: msg.nonce,
-        payload: { ok: true, settlementPayload, partialState },
+        payload: response,
       });
       config.onSettlementProposed?.(settlementPayload, peer);
     } catch (err) {

@@ -1752,9 +1752,16 @@ function registerPreparedPayMethods(
             channel.channelId,
             remote.transportPubkey,
           );
+          // R2-SIGN-1: peers now require the proposer signature on the main
+          // CHANNEL_PROPOSAL path, so sign the canonical proposal before sending.
+          const signedProposal = await signChannelProposal(
+            proposal,
+            context.signer!,
+            context.leaseProvider!,
+          );
           const reply = await requestPeerReply(
             peer,
-            { type: 'CHANNEL_PROPOSAL', channelId: channel.channelId, nonce: Date.now(), payload: proposal },
+            { type: 'CHANNEL_PROPOSAL', channelId: channel.channelId, nonce: Date.now(), payload: signedProposal },
             channel.channelId,
             20_000,
           );
@@ -1813,9 +1820,15 @@ function registerPreparedPayMethods(
     const remote = channel.parties.find((party) => party.partyId !== localPartyId);
     if (!remote) throw new Error('Channel counterparty not found');
     const peer = await context.swarm.connectToPeer(remote.publicKeyDigest, channelId, remote.transportPubkey);
+    // R2-SIGN-1: the rebuilt proposal must carry our signature.
+    const signedProposal = await signChannelProposal(
+      proposalForChannel(channel, localPartyId),
+      context.signer!,
+      context.leaseProvider!,
+    );
     const reply = await requestPeerReply(
       peer,
-      { type: 'CHANNEL_PROPOSAL', channelId, nonce: Date.now(), payload: proposalForChannel(channel, localPartyId) },
+      { type: 'CHANNEL_PROPOSAL', channelId, nonce: Date.now(), payload: signedProposal },
       channelId,
       20_000,
     );
