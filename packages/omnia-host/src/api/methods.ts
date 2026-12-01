@@ -258,6 +258,17 @@ export async function settlementInclusion(
       reason: `chain tip unavailable: ${error instanceof Error ? error.message : String(error)}`,
     };
   }
+  if (request.txpowId && typeof chain.getTransaction !== 'function') {
+    // R2-HOST-1: with a settlement tx id in hand, falling back to "a coin sits
+    // at the payout address" reports an unmined (or unrelated) settlement as
+    // confirmed. Providers that cannot serve bodies must leave it pending.
+    return {
+      confirmed: false,
+      included: false,
+      depth: null,
+      reason: 'chain provider cannot look up transactions; settlement inclusion cannot be proven',
+    };
+  }
   if (request.txpowId && typeof chain.getTransaction === 'function') {
     try {
       const transaction = await chain.getTransaction(request.txpowId);
@@ -290,8 +301,10 @@ export async function settlementInclusion(
       if (!output.address) continue;
       try {
         const coins = await chain.getCoins({ address: output.address, tokenId: undefined });
+        // R2-HOST-1: an output of the expected amount, not "at least" it. A
+        // larger unrelated coin at the address is not evidence of this payout.
         const match = coins.find(
-          (coin) => !coin.spent && coinAmountAtoms(coin) >= output.amount,
+          (coin) => !coin.spent && coinAmountAtoms(coin) === output.amount,
         );
         if (!match) continue;
         found += 1;
@@ -4000,7 +4013,9 @@ export function createHostMethods(context: HostApiContext): Map<string, JsonRpcH
     if (!context.swarm || !remote) return;
     const peer = context.channelPeers?.get(channel.channelId)
       ?? await context.swarm.connectToPeer(remote.publicKeyDigest, channel.channelId, remote.transportPubkey);
-    await peer.sendMessage({ type: 'STATE_UPDATE', channelId: channel.channelId, nonce: Date.now(), payload: { ...state, pendingHTLCs: channel.pendingHTLCs } });
+    // R2-WIT-1: the signed state already carries the full HTLC history; patching
+    // it in here masked a builder that dropped terminal records.
+    await peer.sendMessage({ type: 'STATE_UPDATE', channelId: channel.channelId, nonce: Date.now(), payload: { ...state } });
   };
 
   const addHtlcMethod: JsonRpcHandler = async (raw) => {

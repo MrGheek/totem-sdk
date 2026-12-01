@@ -1,5 +1,5 @@
 import { amountToAtoms } from '@totemsdk/core';
-import { createHostMethods } from '../api/methods.js';
+import { createHostMethods, settlementInclusion } from '../api/methods.js';
 import { InProcessRoutingProvider } from '../router/routing-provider.js';
 
 /** Channel/pool internals are integer atoms; RPC amounts are decimal MINIMA text. */
@@ -188,5 +188,69 @@ describe('activation requires the peer acknowledgement', () => {
 
     const view = await methods.get('totem_omniaGetChannelState')!({ channelId: 'channel-1' }) as Record<string, unknown>;
     expect(view.status).toBe('active');
+  });
+});
+
+describe('settlementInclusion (R2-HOST-1)', () => {
+  const payout = 'MxPAYOUT';
+
+  it('fails closed when the provider cannot serve transaction bodies', async () => {
+    // An unspent coin at the payout address is not evidence of *this* settlement.
+    const chainProvider = {
+      getTip: async () => ({ block: 500 }),
+      getCoins: async () => [{ coinid: 'c1', address: payout, amount: '1', tokenid: '0x00', spent: false, created: '1' }],
+    } as any;
+
+    const result = await settlementInclusion(
+      { chainProvider },
+      {
+        txpowId: '0xsettle',
+        outputs: [{ address: payout, amount: amountToAtoms('1') }],
+        minConfirmations: 1,
+      },
+    );
+
+    expect(result.confirmed).toBe(false);
+    expect(result.reason).toMatch(/cannot look up transactions/);
+  });
+
+  it('does not treat an unmined settlement as included', async () => {
+    const chainProvider = {
+      getTip: async () => ({ block: 500 }),
+      getTransaction: async () => null,
+    } as any;
+
+    const result = await settlementInclusion({ chainProvider }, { txpowId: '0xsettle', minConfirmations: 1 });
+
+    expect(result.confirmed).toBe(false);
+    expect(result.included).toBe(false);
+  });
+
+  it('reports the depth of the settlement transaction, not of a nearby coin', async () => {
+    const chainProvider = {
+      getTip: async () => ({ block: 500 }),
+      getTransaction: async () => ({ txpowid: '0xsettle', block: 495, inputs: [], outputs: [] }),
+      getCoins: async () => [{ coinid: 'c1', address: payout, amount: '1', tokenid: '0x00', spent: false, created: '400' }],
+    } as any;
+
+    const result = await settlementInclusion(
+      { chainProvider },
+      { txpowId: '0xsettle', outputs: [{ address: payout, amount: amountToAtoms('1') }], minConfirmations: 1 },
+    );
+
+    expect(result).toEqual({ confirmed: true, included: true, depth: 5 });
+  });
+
+  it('keeps a settlement in its tip block pending', async () => {
+    const chainProvider = {
+      getTip: async () => ({ block: 500 }),
+      getTransaction: async () => ({ txpowid: '0xsettle', block: 500, inputs: [], outputs: [] }),
+    } as any;
+
+    const result = await settlementInclusion({ chainProvider }, { txpowId: '0xsettle', minConfirmations: 1 });
+
+    expect(result.confirmed).toBe(false);
+    expect(result.included).toBe(true);
+    expect(result.depth).toBe(0);
   });
 });
