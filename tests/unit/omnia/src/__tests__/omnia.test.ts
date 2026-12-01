@@ -61,6 +61,7 @@ import {
   confirmUnilateralSettlement,
   replaceUnilateralCloseState,
   recordUnilateralUpdateCoin,
+  advanceUnilateralClose,
   buildDisputePayload,
   buildSettlementSigningRequest,
   signSettlementRequest,
@@ -2473,6 +2474,8 @@ describe('@totemsdk/omnia — unilateral close lifecycle', () => {
           tokenId,
         }],
       })),
+      // Coin listing is the fallback when a node omits output coin ids.
+      getCoins: jest.fn(async () => []),
       getCoin: jest.fn(async (id: string) => {
         if (id.toLowerCase() !== UPDATE_COIN.toLowerCase()) {
           // The channel's live coin: spent by the recorded update transaction.
@@ -2881,6 +2884,141 @@ describe('@totemsdk/omnia — unilateral close lifecycle', () => {
       chainProvider.getTip.mockResolvedValueOnce({ block: 101, hash: '0x65' });
       await expect(recordUnilateralUpdateCoin(started.channel, UPDATE_COIN, withoutTransaction))
         .rejects.toThrow(/cannot look up transactions/);
+    });
+  });
+
+  // Exit path 3/5: `closing_unilateral` used to be terminal because nothing in
+  // the host ever called record/finalize/confirm. `advanceUnilateralClose` takes
+  // exactly one legal step per call so a watcher can drive the close.
+  describe('exit path 3/5 — advancing a unilateral close', () => {
+    const startClosing = async () => {
+      const { channel, signedState } = await makeCompleteSignedState(
+        makeTestChannel(),
+        { alice: 500n, bob: 500n },
+      );
+      const chainProvider = makeUnilateralProvider(channel.fundingAddress, signedState);
+      const started = await startUnilateralClose(
+        { ...channel, latestState: signedState },
+        chainProvider as any,
+        MOCK_BROADCAST_PROOFS,
+      );
+      return { chainProvider, started, signedState };
+    };
+
+    const recordStep = async () => {
+      const { chainProvider, started, signedState } = await startClosing();
+      chainProvider.getTip.mockResolvedValueOnce({ block: 101, hash: '0x65' });
+      const recorded = await advanceUnilateralClose(started.channel, chainProvider as any);
+      return { chainProvider, recorded, signedState };
+    };
+
+    it('records the update coin when the body names it', async () => {
+      const { recorded } = await recordStep();
+      expect(recorded.step).toBe('record');
+      expect(recorded.channel.unilateralClose?.updateCoinId).toBe(UPDATE_COIN);
+    });
+
+    it('finds the update coin when the node omits output coin ids', async () => {
+      const { channel, signedState } = await makeCompleteSignedState(
+        makeTestChannel(),
+        { alice: 500n, bob: 500n },
+      );
+      const chainProvider = makeUnilateralProvider(channel.fundingAddress, signedState);
+      const commitment = signedState.stateVariables.find(sv => sv.port === 102)!;
+      chainProvider.getTransaction.mockResolvedValueOnce({
+        txpowid: '0xupdate',
+        inputs: [{ coinId: COINID_ELTOO }],
+        outputs: [{
+          address: channel.fundingAddress,
+          amount: atomsToAmount(1000n),
+          tokenId: '0x00',
+        }],
+      });
+      chainProvider.getCoins.mockResolvedValueOnce([{
+        coinid: UPDATE_COIN,
+        address: channel.fundingAddress,
+        amount: atomsToAmount(1000n),
+        tokenid: '0x00',
+        spent: false,
+        created: '100',
+        state: [
+          { port: 101, value: String(signedState.sequence) },
+          { port: 102, value: String(commitment.value) },
+        ],
+      }] as any);
+      const started = await startUnilateralClose(
+        { ...channel, latestState: signedState },
+        chainProvider as any,
+        MOCK_BROADCAST_PROOFS,
+      );
+
+      chainProvider.getTip.mockResolvedValueOnce({ block: 101, hash: '0x65' });
+      const recorded = await advanceUnilateralClose(started.channel, chainProvider as any);
+
+      expect(recorded.step).toBe('record');
+      expect(recorded.channel.unilateralClose?.updateCoinId).toBe(UPDATE_COIN);
+    });
+
+    it('does nothing while the update is not visible, or the window is open', async () => {
+      const { chainProvider, started } = await startClosing();
+      // The update has not been mined: neither the body nor a coin resolves it.
+      chainProvider.getTransaction.mockResolvedValueOnce(null);
+      const pendingUpdate = await advanceUnilateralClose(started.channel, chainProvider as any);
+      expect(pendingUpdate.step).toBe('none');
+
+      const { chainProvider: p2, recorded } = await recordStep();
+      const proofs = jest.fn(async () => MOCK_BROADCAST_PROOFS);
+      p2.getTip.mockResolvedValueOnce({
+        block: recorded.channel.unilateralClose!.contestDeadlineBlock - 1,
+        hash: '0xearly',
+      });
+      const pendingWindow = await advanceUnilateralClose(recorded.channel, p2 as any, {
+        broadcastProofs: proofs,
+      });
+      expect(pendingWindow.step).toBe('none');
+      // The witness material is not exported until finalisation is actually due.
+      expect(proofs).not.toHaveBeenCalled();
+    });
+
+    it('finalizes after the contest window and confirms once the settlement is mined', async () => {
+      const { chainProvider, recorded } = await recordStep();
+      const deadline = recorded.channel.unilateralClose!.contestDeadlineBlock;
+
+      chainProvider.getTip.mockResolvedValue({ block: deadline, hash: '0xready' });
+      const finalized = await advanceUnilateralClose(recorded.channel, chainProvider as any, {
+        broadcastProofs: MOCK_BROADCAST_PROOFS,
+      });
+      expect(finalized.step).toBe('finalize');
+      expect(finalized.channel.status).toBe('closing_unilateral');
+      expect(finalized.channel.unilateralClose?.status).toBe('settlement_broadcast');
+
+      // Broadcast is not a closure: nothing happens until the chain shows it.
+      chainProvider.getTransaction.mockResolvedValueOnce(null);
+      const unseen = await advanceUnilateralClose(finalized.channel, chainProvider as any);
+      expect(unseen.step).toBe('none');
+
+      // Persistent: the step probes the body, then `confirmUnilateralSettlement`
+      // reads it again to prove the settlement spends the update coin.
+      chainProvider.getTransaction.mockResolvedValue({
+        txpowid: '0xsettle',
+        block: deadline,
+        inputs: [{ coinId: UPDATE_COIN }],
+        outputs: [],
+      });
+      chainProvider.getTip.mockResolvedValue({ block: deadline + 1, hash: '0xconf' });
+      const confirmed = await advanceUnilateralClose(finalized.channel, chainProvider as any);
+
+      expect(confirmed.step).toBe('confirm');
+      expect(confirmed.channel.status).toBe('closed');
+      expect(confirmed.channel.unilateralClose?.status).toBe('settlement_confirmed');
+    });
+
+    it('leaves a channel that is not closing alone', async () => {
+      const channel = makeTestChannel();
+      const chainProvider = makeUnilateralProvider(channel.fundingAddress);
+      const result = await advanceUnilateralClose(channel, chainProvider as any);
+      expect(result.step).toBe('none');
+      expect(result.channel).toBe(channel);
     });
   });
 

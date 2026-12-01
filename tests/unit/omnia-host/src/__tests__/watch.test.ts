@@ -243,3 +243,63 @@ describe('stale-state successor detection', () => {
     expect(contested).toHaveLength(0);
   });
 });
+
+describe('exit path 3/5: the watcher advances unilateral closes', () => {
+  const closing = (over: Record<string, unknown> = {}) => channel({
+    status: 'closing_unilateral',
+    unilateralClose: {
+      channelId: 'chan-1',
+      sequence: 2,
+      updateTxHex: '0xupdate',
+      settlementTxHex: '0xsettle',
+      contestStartBlock: 100,
+      contestDeadlineBlock: 400,
+      status: 'update_broadcast',
+      updateTxpowId: '0xtx',
+      ...over,
+    },
+  } as never);
+
+  it('emits a close-progress finding and runs the action under the lock', async () => {
+    const calls: string[] = [];
+    const service = createChannelWatchService({
+      channels: new Map([['chan-1', closing()]]),
+      chain: { getTip: async () => ({ block: 101 }), getCoin: async () => ({ spent: false }) },
+      lock: (channelId, run) => withChannelLock(channelId, run),
+      onCloseProgress: async (current) => {
+        calls.push(`${current.channelId}:${current.unilateralClose?.status}`);
+      },
+    });
+
+    const findings = await service.runOnce();
+
+    expect(findings.filter((f) => f.kind === 'close-progress')).toHaveLength(1);
+    expect(calls).toEqual(['chan-1:update_broadcast']);
+  });
+
+  it('keeps driving the close instead of marking it closed after one pass', async () => {
+    let passes = 0;
+    const service = createChannelWatchService({
+      channels: new Map([['chan-1', closing()]]),
+      chain: { getTip: async () => ({ block: 101 }), getCoin: async () => ({ spent: false }) },
+      onCloseProgress: () => { passes += 1; },
+      onUnilateralClose: () => { throw new Error('a closing channel is not a fresh close claim'); },
+    });
+
+    await service.runOnce();
+    await service.runOnce();
+
+    expect(passes).toBe(2);
+  });
+
+  it('does not emit close-progress for channels that are not closing', async () => {
+    const service = createChannelWatchService({
+      channels: new Map([['chan-1', channel()]]),
+      chain: { getTip: async () => ({ block: 100 }), getCoin: async () => ({ spent: false }) },
+      onCloseProgress: () => { throw new Error('must not run for an active channel'); },
+    });
+
+    const findings = await service.runOnce();
+    expect(findings).toHaveLength(0);
+  });
+});

@@ -811,6 +811,158 @@ export async function confirmUnilateralSettlement(
 }
 
 /**
+ * The step that advanced a unilateral close, or `'none'` when it is not time.
+ */
+export type UnilateralCloseStep = 'record' | 'finalize' | 'confirm' | 'none';
+
+export interface AdvanceUnilateralCloseOptions {
+  /** Confirmations required for the update coin and the settlement. Default 1. */
+  minConfirmations?: number;
+  /**
+   * Witness material for the settlement broadcast. Required only once the
+   * contest window has elapsed; a function defers the export until then.
+   */
+  broadcastProofs?: OmniaWitnessProofs | (() => Promise<OmniaWitnessProofs>);
+  /**
+   * Resolve the update coin when the node does not report output coin ids.
+   * The host supplies this when its provider can list coins at the channel
+   * address; without it only a body that names the output coin can be recorded.
+   */
+  findUpdateCoin?: (channel: OmniaChannel) => Promise<string | null>;
+}
+
+export interface AdvanceUnilateralCloseResult {
+  channel: OmniaChannel;
+  step: UnilateralCloseStep;
+}
+
+function transactionOutputMatchesChannel(
+  channel: OmniaChannel,
+  output: { address: string; amount: string; tokenId?: string },
+  expectedAmount: bigint,
+): boolean {
+  if (normalizeHex(output.address) !== normalizeHex(channel.fundingAddress)) return false;
+  if (output.tokenId !== undefined && normalizeHex(output.tokenId) !== normalizeHex(channel.tokenId)) {
+    return false;
+  }
+  try {
+    return coinAmountAtoms({ amount: output.amount }) === expectedAmount;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * OMN-166 (exit path 3/5): resolve the coin the unilateral update produced.
+ *
+ * The update transaction is already on chain; what is missing is its output coin
+ * id. Prefer the transaction body, then fall back to the coins at the channel
+ * address carrying the signed state's sequence — a real node may omit output
+ * coin ids, and without a candidate the close can never be recorded.
+ */
+async function resolveUnilateralUpdateCoin(
+  channel: OmniaChannel,
+  chainProvider: ChainStateProvider,
+  findUpdateCoin?: (channel: OmniaChannel) => Promise<string | null>,
+): Promise<string | null> {
+  if (findUpdateCoin) return findUpdateCoin(channel);
+
+  const closeState = channel.unilateralClose;
+  const expectedAmount = toRawMinima(channel.totalValue, channel.tokenScale ?? 0);
+
+  if (closeState?.updateTxpowId && typeof chainProvider.getTransaction === 'function') {
+    const transaction = await chainProvider.getTransaction(closeState.updateTxpowId);
+    if (transaction) {
+      const matches = transaction.outputs.filter(
+        (output) => transactionOutputMatchesChannel(channel, output, expectedAmount),
+      );
+      const named = matches.find((output) => output.coinId !== undefined);
+      if (named?.coinId) return named.coinId;
+    }
+  }
+
+  const sequence = channel.latestState?.sequence;
+  if (sequence === undefined) return null;
+  const coins = await chainProvider.getCoins({
+    address: channel.fundingAddress,
+    tokenId: channel.tokenId,
+  });
+  const candidates = coins.filter((coin) => {
+    if (coin.spent) return false;
+    if (coinAmountAtoms(coin) !== expectedAmount) return false;
+    if (normalizeHex(coin.tokenid) !== normalizeHex(channel.tokenId)) return false;
+    const coinSequence = coinStateValue(coin, STATE_SEQUENCE_PORT);
+    return coinSequence !== null && Number(coinSequence) === sequence;
+  });
+  return candidates.length === 1 ? candidates[0].coinid : null;
+}
+
+/**
+ * OMN-166 (exit path 3/5): advance a unilateral close one step.
+ *
+ * `closing_unilateral` was terminal: `recordUnilateralUpdateCoin`,
+ * `finalizeUnilateralClose` and `confirmUnilateralSettlement` had no caller
+ * outside this module, so a close could broadcast and then stop, leaving funds
+ * locked in the channel coin until an operator intervened.
+ *
+ * Each call performs at most one step and is idempotent — it reads the recorded
+ * state, decides which single transition is now legal, and returns the new
+ * channel. Callers loop until `step` is `'none'`, inside their per-channel lock.
+ */
+export async function advanceUnilateralClose(
+  channel: OmniaChannel,
+  chainProvider: ChainStateProvider,
+  options: AdvanceUnilateralCloseOptions = {},
+): Promise<AdvanceUnilateralCloseResult> {
+  if (channel.status !== 'closing_unilateral' && channel.status !== 'disputing') {
+    return { channel, step: 'none' };
+  }
+  const closeState = channel.unilateralClose;
+  if (!closeState) {
+    throw new Error('Cannot advance unilateral close: no unilateral close in progress');
+  }
+  const minConfirmations = options.minConfirmations ?? 1;
+
+  // 1. The update is on chain but its coin has not been recorded yet.
+  if (!closeState.updateCoinId) {
+    const coinId = await resolveUnilateralUpdateCoin(channel, chainProvider, options.findUpdateCoin);
+    if (!coinId) return { channel, step: 'none' };
+    const recorded = await recordUnilateralUpdateCoin(channel, coinId, chainProvider, minConfirmations);
+    return { channel: recorded, step: 'record' };
+  }
+
+  // 2. The contest window has elapsed: broadcast the settlement.
+  if (closeState.status !== 'settlement_broadcast') {
+    const tip = await chainProvider.getTip();
+    if (tip.block < closeState.contestDeadlineBlock) return { channel, step: 'none' };
+    const proofs = typeof options.broadcastProofs === 'function'
+      ? await options.broadcastProofs()
+      : options.broadcastProofs;
+    if (!proofs) {
+      throw new Error('Cannot finalize unilateral close: broadcast proofs are required');
+    }
+    const finalized = await finalizeUnilateralClose(channel, chainProvider, proofs);
+    return { channel: finalized.channel, step: 'finalize' };
+  }
+
+  // 3. The settlement is broadcast: close once the chain shows it, deep enough.
+  const settlementTxpowId = closeState.settlementTxpowId;
+  if (!settlementTxpowId) return { channel, step: 'none' };
+  if (typeof chainProvider.getTransaction !== 'function') {
+    throw new Error('Cannot confirm settlement: the chain adapter cannot look up transactions');
+  }
+  const settlement = await chainProvider.getTransaction(settlementTxpowId);
+  if (!settlement) return { channel, step: 'none' };
+  if (minConfirmations > 0) {
+    if (settlement.block === undefined) return { channel, step: 'none' };
+    const tip = await chainProvider.getTip();
+    if (tip.block - settlement.block < minConfirmations) return { channel, step: 'none' };
+  }
+  const confirmed = await confirmUnilateralSettlement(channel, chainProvider, minConfirmations);
+  return { channel: confirmed, step: 'confirm' };
+}
+
+/**
  * Replace the in-flight unilateral close with a newer signed state and rebroadcast
  * its update transaction.
  *

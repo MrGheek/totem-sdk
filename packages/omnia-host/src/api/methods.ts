@@ -24,6 +24,7 @@ import {
   signInitialChannelState,
   signChannelProposal,
   verifyClosePackage,
+  advanceUnilateralClose,
   makeSelfCustody,
   buildStateUpdate,
   finalizeStateUpdateWithIndices,
@@ -82,7 +83,7 @@ import {
   type LiquidityPosition,
   type WithdrawalIntent,
 } from '@totemsdk/liquidity-bond';
-import { amountToAtoms, atomsToAmount, coinAmountAtoms, decodeMx, MINIMA_DECIMALS, unscaledToAmount } from '@totemsdk/core';
+import { amountToAtoms, atomsToAmount, buildScriptProof, coinAmountAtoms, decodeMx, MINIMA_DECIMALS, unscaledToAmount } from '@totemsdk/core';
 import { confirmationDepth, type ChainStateProvider } from '@totemsdk/chain-provider';
 import type { PayoutSettlementStatus, PayoutSettlementVerifier } from '@totemsdk/liquidity-bond';
 import type { SigningIndices, WotsLeaseProvider } from '@totemsdk/wots-lease';
@@ -4274,6 +4275,77 @@ export function createHostMethods(context: HostApiContext): Map<string, JsonRpcH
     });
   };
   register('totem_omniaCloseChannel', closeChannel, 'omnia/closeChannel');
+
+  /**
+   * Exit path 3/5: advance a unilateral close one step.
+   *
+   * The watcher drives this on its own interval; the RPC exists for an operator
+   * to nudge a close (or to run it from a host that does not enable the watcher).
+   * Returns the step it took so a caller can loop until `'none'`.
+   */
+  const advanceClose: JsonRpcHandler = async (raw) => {
+    const params = paramsObject(raw);
+    requireMutationContext(context);
+    const channelId = requiredString(params, 'channelId');
+    const minConfirmations = params.minConfirmations === undefined
+      ? 1
+      : Number(params.minConfirmations);
+    if (!Number.isInteger(minConfirmations) || minConfirmations < 0) {
+      throw new Error('minConfirmations must be a non-negative integer');
+    }
+    return withOperation(context, params, async () => {
+      const channel = context.channels.get(channelId);
+      if (!channel) throw new Error(`Channel ${channelId} not found`);
+      const adapter = context.chainProvider!;
+      const result = await advanceUnilateralClose(channel, adapter, {
+        minConfirmations,
+        broadcastProofs: async () => {
+          const updateCoinId = channel.unilateralClose?.updateCoinId;
+          if (!updateCoinId) {
+            throw new Error('Unilateral close has no recorded update coin to finalise');
+          }
+          if (!adapter.exportCoin) {
+            throw new Error('Unilateral close cannot be finalised without an exportCoin capability');
+          }
+          const exported = await adapter.exportCoin(updateCoinId);
+          if (!exported?.data) {
+            throw new Error('Unilateral close cannot be finalised: the update coin proof is unavailable');
+          }
+          return {
+            coinProofs: [Uint8Array.from(Buffer.from(exported.data.replace(/^0x/i, ''), 'hex'))],
+            scriptProofs: [await buildScriptProof(channel.fundingScript)],
+          };
+        },
+      });
+      if (result.step !== 'none') {
+        context.channels.set(channelId, result.channel);
+        await context.observe?.emit({
+          domain: 'channel',
+          kind: 'channel.unilateral_close',
+          phase: result.step === 'confirm' ? 'confirmed' : 'broadcast',
+          entity: { type: 'channel', id: channelId },
+          transitionHash: channelTransitionHash(result.channel),
+          ...(typeof params.operationId === 'string' ? { operationId: params.operationId } : {}),
+          data: {
+            step: result.step,
+            closeStatus: result.channel.unilateralClose?.status,
+            ...(result.channel.unilateralClose?.settlementTxpowId
+              ? { settlementTxpowId: result.channel.unilateralClose.settlementTxpowId }
+              : {}),
+          },
+        });
+      }
+      return {
+        success: true,
+        channelId,
+        step: result.step,
+        status: result.channel.status,
+        closeStatus: result.channel.unilateralClose?.status ?? null,
+        contestDeadlineBlock: result.channel.unilateralClose?.contestDeadlineBlock ?? null,
+      };
+    });
+  };
+  register('totem_omniaAdvanceClose', advanceClose, 'omnia/advanceClose');
 
   const createFactoryMethod: JsonRpcHandler = async (raw) => {
     const params = paramsObject(raw);

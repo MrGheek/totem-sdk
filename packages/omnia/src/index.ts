@@ -356,8 +356,14 @@ export {
   markChannelClosing,
   markChannelClosed,
   recordUnilateralUpdateCoin,
+  advanceUnilateralClose,
 } from './settlement.js';
-export type { SettlementSigningRequest } from './settlement.js';
+export type {
+  SettlementSigningRequest,
+  AdvanceUnilateralCloseOptions,
+  AdvanceUnilateralCloseResult,
+  UnilateralCloseStep,
+} from './settlement.js';
 
 export { executeIntent } from './intent.js';
 

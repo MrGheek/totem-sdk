@@ -399,3 +399,91 @@ describe('unknown operation outcomes (OMN-079)', () => {
     expect(operations.get('early-1')!.status).toBe('failed');
   });
 });
+
+describe('exit path 3/5: totem_omniaAdvanceClose', () => {
+  const UPDATE_COIN = '0x' + 'cc'.repeat(32);
+  const COMMITMENT = '0x' + 'dd'.repeat(32);
+
+  function closingContext() {
+    const channels = new Map<string, any>([['channel-1', channel({
+      status: 'closing_unilateral',
+      latestState: { sequence: 3, stateVariables: [{ port: 102, value: COMMITMENT }] },
+      unilateralClose: {
+        channelId: 'channel-1',
+        sequence: 3,
+        updateTxHex: '0xupdate',
+        settlementTxHex: '0xsettle',
+        contestStartBlock: 100,
+        contestDeadlineBlock: 400,
+        status: 'update_broadcast',
+        updateTxpowId: '0xtx',
+      },
+    })]]);
+    const chainProvider = {
+      getTip: jest.fn(async () => ({ block: 101, hash: '0x65' })),
+      getTransaction: jest.fn(async (txpowid: string) => ({
+        txpowid,
+        inputs: [{ coinId: '0x01' }],
+        outputs: [{
+          coinId: UPDATE_COIN,
+          address: '0x' + '33'.repeat(32),
+          amount: '10',
+          tokenId: '0x00',
+        }],
+      })),
+      getCoin: jest.fn(async (id: string) => (id.toLowerCase() === UPDATE_COIN.toLowerCase()
+        ? {
+            coinid: id,
+            address: '0x' + '33'.repeat(32),
+            amount: '10',
+            tokenid: '0x00',
+            spent: false,
+            created: '100',
+            state: [{ port: 101, value: '3' }, { port: 102, value: COMMITMENT }],
+          }
+        : {
+            coinid: id,
+            address: '0x' + '33'.repeat(32),
+            amount: '10',
+            tokenid: '0x00',
+            spent: true,
+            created: '99',
+            state: [],
+          })),
+      exportCoin: jest.fn(async () => ({ coinid: UPDATE_COIN, data: '0x00' })),
+      broadcastTxPoW: jest.fn(async () => ({ txpowid: '0xtx' })),
+    } as any;
+
+    const context = {
+      channels,
+      operations: operationStore() as any,
+      routing: new InProcessRoutingProvider(),
+      signer: { publicKeyDigest: '0x' + 'aa'.repeat(32), sign: async () => new Uint8Array(1088) },
+      leaseProvider: {} as any,
+      localParticipant: channels.get('channel-1')!.parties[0],
+      chainProvider,
+    };
+    return { context, channels, chainProvider };
+  }
+
+  it('records the update coin and persists the advanced channel', async () => {
+    const { context, channels } = closingContext();
+    const methods = createHostMethods(context);
+    const result = await methods.get('totem_omniaAdvanceClose')!({
+      operationId: 'advance-1',
+      channelId: 'channel-1',
+    }) as any;
+
+    expect(result.step).toBe('record');
+    expect(result.closeStatus).toBe('update_broadcast');
+    expect(channels.get('channel-1')!.unilateralClose.updateCoinId).toBe(UPDATE_COIN);
+  });
+
+  it('is not registered without mutation capabilities', () => {
+    const methods = createHostMethods({
+      channels: new Map(),
+      routing: new InProcessRoutingProvider(),
+    });
+    expect(methods.has('totem_omniaAdvanceClose')).toBe(false);
+  });
+});

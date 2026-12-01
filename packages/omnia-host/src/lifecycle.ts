@@ -17,6 +17,7 @@ import {
   setSigningJournal,
   signingJournalIsInMemory,
   STATE_SEQUENCE_PORT,
+  advanceUnilateralClose,
   startUnilateralClose,
   timeoutHTLC,
 } from '@totemsdk/omnia';
@@ -1533,6 +1534,49 @@ export function createOmniaHost(
                 contestStartBlock: contested.contestStartBlock,
                 contestDeadlineBlock: contested.contestDeadlineBlock,
                 updateTxpowId: contested.updateTxpowId,
+              },
+            });
+          },
+          onCloseProgress: async (channel) => {
+            // Exit path 3/5: drive the close to completion. `advanceUnilateralClose`
+            // performs at most one transition per pass, so the watcher's own
+            // interval paces recording, finalisation and confirmation.
+            if (!chainAdapter) {
+              throw new Error('unilateral close in progress but no chain adapter is configured');
+            }
+            const result = await advanceUnilateralClose(channel, chainAdapter, {
+              broadcastProofs: async () => {
+                const updateCoinId = channel.unilateralClose?.updateCoinId;
+                if (!updateCoinId) {
+                  throw new Error('unilateral close has no recorded update coin to prove');
+                }
+                if (!chainAdapter!.exportCoin) {
+                  throw new Error('unilateral close cannot be finalised without an exportCoin capability');
+                }
+                const exported = await chainAdapter!.exportCoin(updateCoinId);
+                if (!exported?.data) {
+                  throw new Error('unilateral close cannot be finalised: the update coin proof is unavailable');
+                }
+                return {
+                  coinProofs: [Uint8Array.from(Buffer.from(exported.data.replace(/^0x/i, ''), 'hex'))],
+                  scriptProofs: [await buildScriptProof(channel.fundingScript)],
+                };
+              },
+            });
+            if (result.step === 'none') return;
+            channelStore?.set(result.channel.channelId, result.channel);
+            void observation?.emit({
+              domain: 'channel',
+              kind: 'channel.unilateral_close',
+              phase: result.step === 'confirm' ? 'confirmed' : 'broadcast',
+              entity: { type: 'channel', id: result.channel.channelId },
+              transitionHash: channelTransitionHash(result.channel),
+              data: {
+                step: result.step,
+                closeStatus: result.channel.unilateralClose?.status,
+                ...(result.channel.unilateralClose?.settlementTxpowId
+                  ? { settlementTxpowId: result.channel.unilateralClose.settlementTxpowId }
+                  : {}),
               },
             });
           },

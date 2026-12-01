@@ -34,7 +34,7 @@ export interface WatchChainView {
 }
 
 export interface WatchFinding {
-  kind: 'unilateral-close' | 'htlc-expiring';
+  kind: 'unilateral-close' | 'htlc-expiring' | 'close-progress';
   channelId: string;
   /** The coin the finding is about (the live coin when it was observed spent). */
   coinId?: string;
@@ -52,6 +52,12 @@ export interface ChannelWatchOptions {
   htlcLeadBlocks?: number;
   /** Invoked once per detected close (per channel) until it succeeds. */
   onUnilateralClose?: (channel: OmniaChannel, finding: WatchFinding) => Promise<void> | void;
+  /**
+   * Invoked while a channel is in a unilateral close. The action advances the
+   * close one step (record the update coin, finalize, confirm); returning with
+   * nothing leaves the finding for the next pass.
+   */
+  onCloseProgress?: (channel: OmniaChannel, finding: WatchFinding) => Promise<void> | void;
   /** Invoked for each pending HTLC inside the lead window. */
   onHtlcExpiring?: (
     channel: OmniaChannel,
@@ -182,6 +188,21 @@ export function createChannelWatchService(options: ChannelWatchOptions): Channel
         }
       }
 
+      // Exit path 3/5: a unilateral close is a sequence — record the update
+      // coin, finalize after the contest window, confirm on chain. Watching only
+      // `active` channels made `closing_unilateral` terminal.
+      if (channel.status === 'closing_unilateral' || channel.status === 'disputing') {
+        const closeState = channel.unilateralClose;
+        findings.push({
+          kind: 'close-progress',
+          channelId: channel.channelId,
+          ...(closeState?.updateCoinId ? { coinId: closeState.updateCoinId } : {}),
+          detail:
+            `unilateral close ${closeState?.status ?? 'in progress'}`
+            + ` (sequence ${closeState?.sequence ?? '?'}, deadline ${closeState?.contestDeadlineBlock ?? '?'})`,
+        });
+      }
+
       for (const htlc of channel.pendingHTLCs) {
         if (htlc.status !== 'pending') continue;
         const remaining = Number(htlc.timeoutBlock) - tip.block;
@@ -217,6 +238,14 @@ export function createChannelWatchService(options: ChannelWatchOptions): Channel
             await options.onUnilateralClose!(current, finding);
           }));
           closed.add(finding.channelId);
+        } else if (finding.kind === 'close-progress' && options.onCloseProgress) {
+          // Same coordinator and reload as every other mutation: a close step
+          // must not interleave with an RPC or peer write on the channel.
+          await withRetry(() => withLock(finding.channelId, async () => {
+            const current = options.channels.get(finding.channelId);
+            if (!current) return;
+            await options.onCloseProgress!(current, finding);
+          }));
         } else if (finding.kind === 'htlc-expiring' && options.onHtlcExpiring && finding.htlcId) {
           await withRetry(() => withLock(finding.channelId, async () => {
             const current = options.channels.get(finding.channelId);
