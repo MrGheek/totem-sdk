@@ -73,7 +73,8 @@ describe('planRouteExpiry — swap hop channels (OMN-198)', () => {
     expect(plan.ok).toBe(true);
     if (plan.ok) {
       expect(plan.plan.contestDelayBlocks).toBe(200n);
-      expect(plan.plan.delta).toBe(201n);
+      // R2-RTR-1: the hop into the swap needs both windows (5 + 200) + margin.
+      expect(plan.plan.delta).toBe(206n);
     }
   });
 
@@ -99,7 +100,7 @@ describe('planRouteExpiry — swap hop channels (OMN-198)', () => {
     expect(inbound - outbound).toBeGreaterThanOrEqual(200n);
   });
 
-  test('a single-token route keeps the routing-hop delta', () => {
+  test('a single-token route uses the adjacent-pair contest sum', () => {
     const channels = new Map<string, RouterChannel>([
       ['c1', channel('c1', 64)],
       ['c2', channel('c2', 64)],
@@ -113,7 +114,29 @@ describe('planRouteExpiry — swap hop channels (OMN-198)', () => {
     );
 
     expect(plan.ok).toBe(true);
-    if (plan.ok) expect(plan.plan.delta).toBe(65n);
+    // R2-RTR-1: the forwarder between c1 and c2 needs 64 + 64 + margin.
+    if (plan.ok) expect(plan.plan.delta).toBe(129n);
+  });
+
+  test('R2-RTR-1: the planned delta satisfies the forwarder rule for mixed windows', () => {
+    const channels = new Map<string, RouterChannel>([
+      ['c1', channel('c1', 10)],
+      ['c2', channel('c2', 300)],
+      ['c3', channel('c3', 50)],
+    ]);
+    const plan = planRouteExpiry(
+      channels,
+      route([hop('c1', 'pk-a', 'pk-b'), hop('c2', 'pk-b', 'pk-c'), hop('c3', 'pk-c', 'pk-d')]),
+      10_000n,
+      3,
+      { recoveryMarginBlocks: 1 },
+    );
+
+    expect(plan.ok).toBe(true);
+    if (!plan.ok) return;
+    // Every adjacent pair must clear contest(in) + contest(out) + margin.
+    expect(plan.plan.delta).toBeGreaterThanOrEqual(10n + 300n + 1n);
+    expect(plan.plan.delta).toBeGreaterThanOrEqual(300n + 50n + 1n);
   });
 
   test('a missing channel is an error, not a zero delay', () => {

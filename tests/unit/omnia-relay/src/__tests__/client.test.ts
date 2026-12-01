@@ -510,9 +510,10 @@ const leaseProvider = {
     })) as { status: string };
 
     expect(result.status).toBe('first-hop-accepted');
-    expect(forwardTimeouts(sendMessage)).toEqual([9743n, 9486n]);
-    expect(10000n - 9743n).toBeGreaterThanOrEqual(256n);
-    expect(9743n - 9486n).toBeGreaterThanOrEqual(256n);
+    // R2-RTR-1: the gap covers both channels' contest windows.
+    expect(forwardTimeouts(sendMessage)).toEqual([9487n, 8974n]);
+    expect(10000n - 9487n).toBeGreaterThanOrEqual(512n);
+    expect(9487n - 8974n).toBeGreaterThanOrEqual(512n);
     await client.close();
   });
 
@@ -530,7 +531,7 @@ const leaseProvider = {
     })) as { status: string };
 
     expect(result.status).toBe('first-hop-accepted');
-    expect(forwardTimeouts(sendMessage)).toEqual([9743n, 9486n]);
+    expect(forwardTimeouts(sendMessage)).toEqual([9487n, 8974n]);
     await client.close();
   });
 
@@ -576,7 +577,7 @@ const leaseProvider = {
 
     expect(result.success).toBe(false);
     expect(result.errorCode).toBe('ROUTE_EXPIRY_REJECTED');
-    expect(result.error).toMatch(/below the 257-block contest floor/);
+    expect(result.error).toMatch(/below the 513-block contest floor/);
     expect(client.channels.get(channel.channelId)?.pendingHTLCs).toHaveLength(0);
     await client.close();
   });

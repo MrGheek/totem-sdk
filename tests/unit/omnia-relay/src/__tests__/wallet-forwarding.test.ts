@@ -271,3 +271,40 @@ describe('createWalletForwarding (RFC-035 B4 hook)', () => {
     ]);
   });
 });
+
+// R2-RTR-2: `peer.pubkey` is the transport identity. On the native swarm it is
+// the ed25519 transport key, not the channel signing digest, so binding it to
+// `publicKeyDigest` never matched and every genuine forward was dropped.
+describe('R2-RTR-2 counterparty binding uses the transport identity', () => {
+  it('accepts the counterparty that presents its declared transport key', async () => {
+    const { inChannel, hashlock, forwarding, envelope, errors } = await setup();
+    // The inbound channel's remote party advertises a transport key that is not
+    // its signing digest.
+    const remote = inChannel.parties.find((party) => party.publicKeyDigest !== I)!;
+    const transportKey = '0x' + 'ab'.repeat(32);
+    (remote as { transportPubkey?: string }).transportPubkey = transportKey;
+
+    const peer = fakePeer(transportKey);
+    forwarding.bindPeer(peer.peer);
+    peer.deliver(stateUpdate(inChannel.channelId, { forward: { hashlock, envelope } }));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(errors).toEqual([]);
+  });
+
+  it('still rejects a peer that presents the signing digest instead of the transport key', async () => {
+    const { inChannel, hashlock, forwarding, envelope, errors } = await setup();
+    const remote = inChannel.parties.find((party) => party.publicKeyDigest !== I)!;
+    const transportKey = '0x' + 'cd'.repeat(32);
+    (remote as { transportPubkey?: string }).transportPubkey = transportKey;
+
+    const peer = fakePeer(remote.publicKeyDigest);
+    forwarding.bindPeer(peer.peer);
+    peer.deliver(stateUpdate(inChannel.channelId, { forward: { hashlock, envelope } }));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(errors).toEqual([
+      { reason: 'not-counterparty', channelId: inChannel.channelId, hashlock },
+    ]);
+  });
+});

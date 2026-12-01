@@ -1213,13 +1213,14 @@ describe('OMN-081 expiry spread derives from the contest window', () => {
     ]);
   }
 
-  test('delta is the largest contest delay plus the recovery margin', () => {
+  test('delta covers both contest windows in an adjacent pair (R2-RTR-1)', () => {
     const plan = planRouteExpiry(channelsWithDelay(256), route3(), 10_000n, 3, { recoveryMarginBlocks: 1 });
     expect(plan.ok).toBe(true);
     if (plan.ok) {
       expect(plan.plan.contestDelayBlocks).toBe(256n);
-      expect(plan.plan.delta).toBe(257n);
-      expect(plan.plan.earliest).toBe(10_000n - 2n * 257n);
+      // The forwarder needs contest(in) + contest(out) + margin between hops.
+      expect(plan.plan.delta).toBe(513n);
+      expect(plan.plan.earliest).toBe(10_000n - 2n * 513n);
     }
   });
 
@@ -1262,17 +1263,17 @@ describe('OMN-081 expiry spread derives from the contest window', () => {
 
     expect(result.success).toBe(true);
     const timeouts = ['c1', 'c2', 'c3'].map((id) => channels.get(id)!.pendingHTLCs[0]!.timeoutBlock);
-    expect(timeouts[0]! - timeouts[1]!).toBe(65n);
-    expect(timeouts[1]! - timeouts[2]!).toBe(65n);
-    expect(timeouts[2]).toBe(10_000n - 2n * 65n);
+    expect(timeouts[0]! - timeouts[1]!).toBe(129n);
+    expect(timeouts[1]! - timeouts[2]!).toBe(129n);
+    expect(timeouts[2]).toBe(10_000n - 2n * 129n);
   });
 
   test('the override can raise the delta but never lower it below the contest window', () => {
     const low = planRouteExpiry(channelsWithDelay(256), route3(), 10_000n, 3, { minHopExpiryDelta: 10n });
-    expect(low.ok && low.plan.delta).toBe(257n);
+    expect(low.ok && low.plan.delta).toBe(513n);
 
-    const high = planRouteExpiry(channelsWithDelay(256), route3(), 10_000n, 3, { minHopExpiryDelta: 400n });
-    expect(high.ok && high.plan.delta).toBe(400n);
+    const high = planRouteExpiry(channelsWithDelay(256), route3(), 10_000n, 3, { minHopExpiryDelta: 1000n });
+    expect(high.ok && high.plan.delta).toBe(1000n);
   });
 
   test('a channel with no declared contest window is refused when the policy requires one', () => {

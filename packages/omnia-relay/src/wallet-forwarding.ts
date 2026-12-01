@@ -94,10 +94,17 @@ function isCounterparty(peer: OmniaPeer, channel: OmniaChannel, localDigest: str
   const peerKey = normaliseKey(peer.pubkey);
   if (peerKey.length === 0) return false;
   // Any non-local party is a legitimate counterparty; a third party is not.
-  return parties.some(
-    (party) => normaliseKey(party.publicKeyDigest) !== local
-      && normaliseKey(party.publicKeyDigest) === peerKey,
-  );
+  return parties.some((party) => {
+    if (normaliseKey(party.publicKeyDigest) === local) return false;
+    // R2-RTR-2: `peer.pubkey` is the *transport* identity. On the native swarm
+    // that is the ed25519 transport key, not the channel signing digest, so
+    // comparing it to `publicKeyDigest` never matched. Bind to the party's
+    // declared transport key when it has one, and only fall back to the digest
+    // for peers that advertise no separate transport identity.
+    const transport = party.transportPubkey ? normaliseKey(party.transportPubkey) : undefined;
+    if (transport) return transport === peerKey;
+    return normaliseKey(party.publicKeyDigest) === peerKey;
+  });
 }
 
 export function createWalletForwarding(options: WalletForwardingOptions): WalletForwarding {

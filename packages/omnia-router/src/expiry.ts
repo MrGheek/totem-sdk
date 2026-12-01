@@ -114,7 +114,7 @@ export function planRouteExpiry(
   let contestDelayBlocks = 0n;
   const fallback = BigInt(Math.max(0, Math.trunc(policy.defaultContestDelayBlocks ?? 0)));
 
-  const applyChannel = (channelId: string): void => {
+  const contestOf = (channelId: string): bigint => {
     const channel = channels.get(channelId);
     if (!channel) {
       // OMN-198: a route hop whose channel is not in the routing view cannot be
@@ -122,34 +122,48 @@ export function planRouteExpiry(
       // allowed a partial view (the payer's own view, OMN-193).
       if (!policy.allowUnknownChannels) {
         errors.push(`channel ${channelId} is not in the routing view`);
-        return;
+        return 0n;
       }
-      if (fallback > contestDelayBlocks) contestDelayBlocks = fallback;
-      return;
+      return fallback;
     }
     const declared = channel.contestDelayBlocks;
     if (declared === undefined) {
       if (policy.requireContestDelay) {
         errors.push(`channel ${channelId} does not declare contestDelayBlocks`);
-        return;
+        return 0n;
       }
-      if (fallback > contestDelayBlocks) contestDelayBlocks = fallback;
-      return;
+      return fallback;
     }
-    const value = BigInt(Math.max(0, Math.trunc(declared)));
-    if (value > contestDelayBlocks) contestDelayBlocks = value;
+    return BigInt(Math.max(0, Math.trunc(declared)));
   };
 
+  // R2-RTR-1: the forwarder requires the gap between an incoming and an
+  // outgoing timeout to cover BOTH channels' contest windows (it may have to
+  // close one channel and still resolve the other). A planner that spaced hops
+  // by a single contest window produced routes the first forwarder rejected.
+  // Record each hop's worst contest window, then require the largest adjacent
+  // pair plus the margin.
+  const hopContests: bigint[] = [];
   for (const hop of route.hops) {
     // OMN-198: a swap hop has TWO channels. Its `channelId` is the inbound
     // channel; the outbound channel is only in `outboundChannelId`. Reading one
     // channel could miss the larger contest window and collapse the post-swap
     // gap. Both legs contribute their maximum.
-    for (const channelId of channelIdsOfHop(hop)) applyChannel(channelId);
+    let hopMax = 0n;
+    for (const channelId of channelIdsOfHop(hop)) {
+      const value = contestOf(channelId);
+      if (value > hopMax) hopMax = value;
+    }
+    hopContests.push(hopMax);
+    if (hopMax > contestDelayBlocks) contestDelayBlocks = hopMax;
   }
 
   const recoveryMarginBlocks = BigInt(Math.max(0, Math.trunc(policy.recoveryMarginBlocks ?? 1)));
-  const derived = contestDelayBlocks + recoveryMarginBlocks;
+  let derived = contestDelayBlocks + recoveryMarginBlocks;
+  for (let index = 1; index < hopContests.length; index += 1) {
+    const pairGap = hopContests[index - 1]! + hopContests[index]! + recoveryMarginBlocks;
+    if (pairGap > derived) derived = pairGap;
+  }
   const floor = derived > 0n ? derived : 1n;
   const override = policy.minHopExpiryDelta ?? 0n;
   const delta = override > floor ? override : floor;
