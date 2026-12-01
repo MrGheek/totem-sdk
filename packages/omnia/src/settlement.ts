@@ -28,6 +28,7 @@ import { toRawMinima } from './transactions.js';
 import { verifyClosePackage } from './close-package.js';
 import { verifyChannelSignature } from './wots.js';
 import { resolveSettlementAddresses } from './addresses.js';
+import { COINID_ELTOO } from './script.js';
 import { channelContestDelay, coinCreatedBlock, coinStateValue, confirmationsAt } from './chain-truth.js';
 import {
   assertBroadcastProofs,
@@ -566,30 +567,76 @@ export async function recordUnilateralUpdateCoin(
     throw new Error(`Update output coin ${coinId} carries token ${coin.tokenid}, not ${channel.tokenId}`);
   }
 
-  // OMN-166: the update must be produced by the recorded update transaction,
-  // and that transaction must spend the live channel coin.
-  if (chainProvider.getTransaction) {
-    const updateTxpowId = closeState.updateTxpowId;
-    if (!updateTxpowId) {
-      throw new Error('Cannot prove update coin lineage: no update transaction id was recorded');
+  // OMN-166 (round 2): lineage must be attested by the chain, not by the coin
+  // ids in the transaction body. Update and settlement drafts are built with the
+  // floating `COINID_ELTOO` placeholder, so a body reports `0x01` for the spent
+  // input and `0x00` for outputs — comparing those against real coin ids could
+  // never succeed, and skipping the check when `getTransaction` was absent
+  // removed the guard entirely.
+  const updateTxpowId = closeState.updateTxpowId;
+  if (!updateTxpowId) {
+    throw new Error('Cannot prove update coin lineage: no update transaction id was recorded');
+  }
+  if (typeof chainProvider.getTransaction !== 'function') {
+    throw new Error('Cannot prove update coin lineage: the chain provider cannot look up transactions');
+  }
+  const transaction = await chainProvider.getTransaction(updateTxpowId);
+  if (!transaction) {
+    throw new Error(`Cannot prove update coin lineage: transaction ${updateTxpowId} is not visible`);
+  }
+
+  // (1) The successor must be an output of that transaction, matched by the terms
+  // the covenant enforces: exactly one output paying the channel script, in the
+  // channel token, for the channel total. When the node reports a concrete output
+  // coin id it must agree with the recorded one.
+  const eltooPlaceholder = normalizeHex(COINID_ELTOO);
+  const matches = transaction.outputs.filter((output) => {
+    if (normalizeHex(output.address) !== normalizeHex(channel.fundingAddress)) return false;
+    if (output.tokenId !== undefined && normalizeHex(output.tokenId) !== normalizeHex(channel.tokenId)) return false;
+    try {
+      // `txpow` reports output amounts as decimal MINIMA text, the same shape
+      // `getCoin` returns; `coinAmountAtoms` is the one normaliser for both.
+      return coinAmountAtoms({ amount: output.amount }) === expectedAmount;
+    } catch {
+      return false;
     }
-    const transaction = await chainProvider.getTransaction(updateTxpowId);
-    if (!transaction) {
-      throw new Error(`Cannot prove update coin lineage: transaction ${updateTxpowId} is not visible`);
-    }
-    const predecessor = channel.latestCoinId ?? channel.fundingCoinId;
-    const spendsPredecessor = transaction.inputs.some(
-      (input) => normalizeHex(input.coinId) === normalizeHex(predecessor),
+  });
+  if (matches.length !== 1) {
+    throw new Error(
+      `Cannot prove update coin lineage: transaction ${updateTxpowId} has ${matches.length} outputs `
+      + `paying the channel script in ${channel.tokenId} for ${expectedAmount.toString()} atoms (expected exactly 1)`,
     );
-    if (!spendsPredecessor) {
-      throw new Error(`Update output coin ${coinId} was not produced by a transaction spending the channel coin`);
-    }
-    const produced = transaction.outputs.some(
-      (output) => output.coinId !== undefined && normalizeHex(output.coinId) === normalizeHex(coinId),
+  }
+  const matchedCoinId = matches[0].coinId;
+  if (matchedCoinId !== undefined && normalizeHex(matchedCoinId) !== normalizeHex(coinId)) {
+    throw new Error(
+      `Update output coin ${coinId} is not the channel output of transaction ${updateTxpowId}`,
     );
-    if (transaction.outputs.length > 0 && !produced) {
-      throw new Error(`Update output coin ${coinId} is not an output of transaction ${updateTxpowId}`);
-    }
+  }
+
+  // (2) The predecessor must be spent. A concrete input coin id, when the body
+  // reports one, must be the predecessor; the floating placeholder proves nothing
+  // about which coin was spent, so the chain is asked instead.
+  const predecessor = channel.latestCoinId ?? channel.fundingCoinId;
+  if (!predecessor) {
+    throw new Error('Cannot prove update coin lineage: the channel has no live coin to spend');
+  }
+  const concreteInputs = transaction.inputs
+    .map((input) => normalizeHex(input.coinId))
+    .filter((id) => id.length > 0 && id !== eltooPlaceholder);
+  if (concreteInputs.length > 0 && !concreteInputs.includes(normalizeHex(predecessor))) {
+    throw new Error(
+      `Update output coin ${coinId} was not produced by a transaction spending the channel coin ${predecessor}`,
+    );
+  }
+  const predecessorCoin = await chainProvider.getCoin(predecessor);
+  if (!predecessorCoin) {
+    throw new Error(`Cannot prove update coin lineage: predecessor coin ${predecessor} is not visible`);
+  }
+  if (predecessorCoin.spent !== true) {
+    throw new Error(
+      `Cannot prove update coin lineage: predecessor coin ${predecessor} is still unspent`,
+    );
   }
 
   const includedAt = coinCreatedBlock(coin);

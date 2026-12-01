@@ -96,6 +96,12 @@ export function createTotemNodeAdapter(options: TotemNodeAdapterOptions): TotemN
     ...(provider.exportCoin
       ? { exportCoin: (coinId: string) => provider.exportCoin!(coinId) }
       : {}),
+    // Settlement inclusion and splice lineage both need the transaction body.
+    // Without it the caller can only fall back to "a coin exists at the payout
+    // address", which is not evidence that the transaction happened.
+    ...(provider.getTransaction
+      ? { getTransaction: (txpowId: string) => provider.getTransaction!(txpowId) }
+      : {}),
     getCoin: (coinId) => provider.getCoin(coinId),
     getProof: (coinId) => provider.getProof(coinId),
     getTip: () => provider.getTip(),

@@ -178,3 +178,38 @@ describe('OMN-211 waitForConfirmation honours minConfirmations', () => {
     }
   });
 });
+
+describe('OMN-166 chain adapter transaction bodies', () => {
+  it('forwards getTransaction when the provider implements it', async () => {
+    const body = {
+      txpowid: '0xtx',
+      inputs: [{ coinId: '0x01' }],
+      outputs: [{ address: 'MxFUND', amount: '1000', tokenId: '0x00' }],
+    };
+    const getTransaction = jest.fn(async () => body);
+    const adapter = createTotemNodeAdapter({
+      host: '127.0.0.1',
+      port: 1,
+      provider: provider({ getTransaction }),
+    } as never);
+    try {
+      await expect(adapter.getTransaction!('0xtx')).resolves.toBe(body);
+      expect(getTransaction).toHaveBeenCalledWith('0xtx');
+    } finally {
+      adapter.close();
+    }
+  });
+
+  it('omits getTransaction when the provider cannot serve it', () => {
+    const adapter = createTotemNodeAdapter({
+      host: '127.0.0.1',
+      port: 1,
+      provider: provider(),
+    } as never);
+    try {
+      expect(adapter.getTransaction).toBeUndefined();
+    } finally {
+      adapter.close();
+    }
+  });
+});

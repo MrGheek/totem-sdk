@@ -2454,28 +2454,52 @@ describe('@totemsdk/omnia — unilateral close lifecycle', () => {
     opts: { amount?: bigint; tokenId?: string } = {},
   ) => {
     const commitment = state?.stateVariables.find(sv => sv.port === 102);
+    const atoms = opts.amount ?? 1000n;
+    const tokenId = opts.tokenId ?? '0x00';
     return {
       ...makeMockChainProvider(),
       getTip: jest.fn(async () => ({ block: 100, hash: '0x64' })),
-      // The update transaction spends the channel's funding coin (OMN-166).
+      // A real update body carries the eltoo floating placeholder for its spent
+      // input and no concrete output coin ids, so lineage must be matched on the
+      // output's terms and on the predecessor actually being spent.
       getTransaction: jest.fn(async (txpowid: string) => ({
         txpowid,
-        inputs: [{ coinId: '0x' + 'aa'.repeat(32) }],
-        outputs: [],
+        inputs: [{ coinId: '0x01' }],
+        outputs: [{
+          coinId: UPDATE_COIN,
+          address: fundingAddress,
+          // `txpow` reports output amounts as decimal MINIMA text.
+          amount: atomsToAmount(atoms),
+          tokenId,
+        }],
       })),
-      getCoin: jest.fn(async (id: string) => ({
-        coinId: id,
-        address: fundingAddress,
-        // Node amounts are decimal MINIMA text; 1000 atoms is 1e-15 MINIMA.
-        amount: atomsToAmount(opts.amount ?? 1000n),
-        tokenid: opts.tokenId ?? '0x00',
-        spent: false,
-        created: '100',
-        state: [
-          { port: 101, value: String(state?.sequence ?? 1) },
-          { port: 102, value: commitment ? String(commitment.value) : '0x' + '00'.repeat(32) },
-        ],
-      })),
+      getCoin: jest.fn(async (id: string) => {
+        if (id.toLowerCase() !== UPDATE_COIN.toLowerCase()) {
+          // The channel's live coin: spent by the recorded update transaction.
+          return {
+            coinId: id,
+            address: fundingAddress,
+            amount: atomsToAmount(atoms),
+            tokenid: tokenId,
+            spent: true,
+            created: '99',
+            state: [],
+          };
+        }
+        return {
+          coinId: id,
+          address: fundingAddress,
+          // Node amounts are decimal MINIMA text; 1000 atoms is 1e-15 MINIMA.
+          amount: atomsToAmount(atoms),
+          tokenid: tokenId,
+          spent: false,
+          created: '100',
+          state: [
+            { port: 101, value: String(state?.sequence ?? 1) },
+            { port: 102, value: commitment ? String(commitment.value) : '0x' + '00'.repeat(32) },
+          ],
+        };
+      }),
     };
   };
 
@@ -2688,7 +2712,19 @@ describe('@totemsdk/omnia — unilateral close lifecycle', () => {
       { alice: 500n, bob: 500n },
     );
     const chainProvider = makeUnilateralProvider(updatedChannel.fundingAddress, signedState);
-    chainProvider.getTransaction.mockResolvedValueOnce({ txpowid: '0xother', block: 99, inputs: [{ coinId: '0xdead' }], outputs: [] });
+    // A body that does produce the successor, but names a different concrete
+    // input: the output check passes, so the predecessor check is what fires.
+    chainProvider.getTransaction.mockResolvedValueOnce({
+      txpowid: '0xother',
+      block: 99,
+      inputs: [{ coinId: '0x' + 'de'.repeat(32) }],
+      outputs: [{
+        coinId: UPDATE_COIN,
+        address: updatedChannel.fundingAddress,
+        amount: atomsToAmount(1000n),
+        tokenId: '0x00',
+      }],
+    });
     const started = await startUnilateralClose(
       { ...updatedChannel, latestState: signedState },
       chainProvider as any,
@@ -2698,6 +2734,154 @@ describe('@totemsdk/omnia — unilateral close lifecycle', () => {
     chainProvider.getTip.mockResolvedValueOnce({ block: 101, hash: '0x65' });
     await expect(recordUnilateralUpdateCoin(started.channel, UPDATE_COIN, chainProvider as any))
       .rejects.toThrow(/not produced by a transaction spending the channel coin/);
+  });
+
+  // OMN-166 (round 2): lineage is attested by the chain, not by the coin ids in
+  // the draft body. Update/settlement drafts serialise the floating
+  // `COINID_ELTOO` placeholder (0x01) for the spent input and no concrete output
+  // coin ids, so comparing body ids against real coin ids could never pass — and
+  // the guard was skipped entirely when the provider had no `getTransaction`.
+  describe('OMN-166 lineage matching against what the SDK emits', () => {
+    const startClosing = async (
+      chainProvider: ReturnType<typeof makeUnilateralProvider>,
+      state: SignedChannelState,
+      channel: OmniaChannel,
+    ) => startUnilateralClose(
+      { ...channel, latestState: state },
+      chainProvider as any,
+      MOCK_BROADCAST_PROOFS,
+    );
+
+    const signedChannel = async () => {
+      const { channel, signedState } = await makeCompleteSignedState(
+        makeTestChannel(),
+        { alice: 500n, bob: 500n },
+      );
+      return { channel, signedState };
+    };
+
+    it('accepts a real body: decimal MINIMA amounts, placeholder input, no output coin ids', async () => {
+      const { channel, signedState } = await signedChannel();
+      const chainProvider = makeUnilateralProvider(channel.fundingAddress, signedState);
+      chainProvider.getTransaction.mockResolvedValueOnce({
+        txpowid: '0xupdate',
+        inputs: [{ coinId: COINID_ELTOO }],
+        outputs: [{
+          address: channel.fundingAddress,
+          amount: atomsToAmount(1000n),
+          tokenId: '0x00',
+        }],
+      });
+      const started = await startClosing(chainProvider, signedState, channel);
+
+      chainProvider.getTip.mockResolvedValueOnce({ block: 101, hash: '0x65' });
+      const recorded = await recordUnilateralUpdateCoin(started.channel, UPDATE_COIN, chainProvider as any);
+
+      expect(recorded.unilateralClose?.updateCoinId).toBe(UPDATE_COIN);
+    });
+
+    it('rejects when no output pays the channel script for the channel total', async () => {
+      const { channel, signedState } = await signedChannel();
+      const chainProvider = makeUnilateralProvider(channel.fundingAddress, signedState);
+      chainProvider.getTransaction.mockResolvedValueOnce({
+        txpowid: '0xupdate',
+        inputs: [{ coinId: COINID_ELTOO }],
+        outputs: [{
+          // Right address, wrong amount: a decoy must not satisfy lineage.
+          address: channel.fundingAddress,
+          amount: atomsToAmount(999n),
+          tokenId: '0x00',
+        }],
+      });
+      const started = await startClosing(chainProvider, signedState, channel);
+
+      chainProvider.getTip.mockResolvedValueOnce({ block: 101, hash: '0x65' });
+      await expect(recordUnilateralUpdateCoin(started.channel, UPDATE_COIN, chainProvider as any))
+        .rejects.toThrow(/has 0 outputs paying the channel script/);
+    });
+
+    it('rejects when more than one output matches the channel terms', async () => {
+      const { channel, signedState } = await signedChannel();
+      const chainProvider = makeUnilateralProvider(channel.fundingAddress, signedState);
+      const output = {
+        address: channel.fundingAddress,
+        amount: atomsToAmount(1000n),
+        tokenId: '0x00',
+      };
+      chainProvider.getTransaction.mockResolvedValueOnce({
+        txpowid: '0xupdate',
+        inputs: [{ coinId: COINID_ELTOO }],
+        outputs: [output, { ...output }],
+      });
+      const started = await startClosing(chainProvider, signedState, channel);
+
+      chainProvider.getTip.mockResolvedValueOnce({ block: 101, hash: '0x65' });
+      await expect(recordUnilateralUpdateCoin(started.channel, UPDATE_COIN, chainProvider as any))
+        .rejects.toThrow(/has 2 outputs paying the channel script/);
+    });
+
+    it('rejects when the matched output names a different coin than the one recorded', async () => {
+      const { channel, signedState } = await signedChannel();
+      const chainProvider = makeUnilateralProvider(channel.fundingAddress, signedState);
+      chainProvider.getTransaction.mockResolvedValueOnce({
+        txpowid: '0xupdate',
+        inputs: [{ coinId: COINID_ELTOO }],
+        outputs: [{
+          coinId: '0x' + 'dd'.repeat(32),
+          address: channel.fundingAddress,
+          amount: atomsToAmount(1000n),
+          tokenId: '0x00',
+        }],
+      });
+      const started = await startClosing(chainProvider, signedState, channel);
+
+      chainProvider.getTip.mockResolvedValueOnce({ block: 101, hash: '0x65' });
+      await expect(recordUnilateralUpdateCoin(started.channel, UPDATE_COIN, chainProvider as any))
+        .rejects.toThrow(/is not the channel output of transaction/);
+    });
+
+    it('rejects when the predecessor coin is still unspent', async () => {
+      const { channel, signedState } = await signedChannel();
+      const chainProvider = makeUnilateralProvider(channel.fundingAddress, signedState);
+      const baseGetCoin = chainProvider.getCoin.getMockImplementation()!;
+      chainProvider.getCoin.mockImplementation(async (id: string) => {
+        const view = await baseGetCoin(id);
+        if (id.toLowerCase() === UPDATE_COIN.toLowerCase()) return view;
+        // The update transaction claims to spend it, but the chain disagrees.
+        return { ...view, spent: false };
+      });
+      const started = await startClosing(chainProvider, signedState, channel);
+
+      chainProvider.getTip.mockResolvedValueOnce({ block: 101, hash: '0x65' });
+      await expect(recordUnilateralUpdateCoin(started.channel, UPDATE_COIN, chainProvider as any))
+        .rejects.toThrow(/is still unspent/);
+    });
+
+    it('rejects when the predecessor coin is not visible', async () => {
+      const { channel, signedState } = await signedChannel();
+      const chainProvider = makeUnilateralProvider(channel.fundingAddress, signedState);
+      const baseGetCoin = chainProvider.getCoin.getMockImplementation()!;
+      chainProvider.getCoin.mockImplementation(async (id: string) => {
+        if (id.toLowerCase() === UPDATE_COIN.toLowerCase()) return baseGetCoin(id);
+        return null;
+      });
+      const started = await startClosing(chainProvider, signedState, channel);
+
+      chainProvider.getTip.mockResolvedValueOnce({ block: 101, hash: '0x65' });
+      await expect(recordUnilateralUpdateCoin(started.channel, UPDATE_COIN, chainProvider as any))
+        .rejects.toThrow(/predecessor coin .* is not visible/);
+    });
+
+    it('fails closed when the provider cannot look up transactions', async () => {
+      const { channel, signedState } = await signedChannel();
+      const chainProvider = makeUnilateralProvider(channel.fundingAddress, signedState);
+      const started = await startClosing(chainProvider, signedState, channel);
+      const { getTransaction: _omitted, ...withoutTransaction } = chainProvider as any;
+
+      chainProvider.getTip.mockResolvedValueOnce({ block: 101, hash: '0x65' });
+      await expect(recordUnilateralUpdateCoin(started.channel, UPDATE_COIN, withoutTransaction))
+        .rejects.toThrow(/cannot look up transactions/);
+    });
   });
 
   it('replaces stale unilateral state with a newer signed state during dispute', async () => {
