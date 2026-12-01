@@ -8,6 +8,7 @@ import type {
   ChannelSignature,
   ProgramTransition,
   VerifyStateOptions,
+  HTLCRecord,
 } from './types.js';
 import {
   BalanceConservationError,
@@ -557,6 +558,17 @@ function normalizeAddressValue(value: string): string {
   return value.replace(/^0x/i, '').toLowerCase();
 }
 
+/** R2-CH-1: the locked terms of an HTLC, independent of its status. */
+function htlcTermsChanged(a: HTLCRecord, b: HTLCRecord): boolean {
+  return a.amount !== b.amount
+    || a.hashlock.toLowerCase() !== b.hashlock.toLowerCase()
+    || a.timeoutBlock !== b.timeoutBlock
+    || a.direction !== b.direction
+    || a.senderPublicKeyDigest !== b.senderPublicKeyDigest
+    || a.recipientPublicKeyDigest !== b.recipientPublicKeyDigest
+    || normalizeAddressValue(a.htlcAddress) !== normalizeAddressValue(b.htlcAddress);
+}
+
 function partyIdForDigest(channel: OmniaChannel, digest: string): string | undefined {
   return channel.parties.find(
     (party) => normalizeAddressValue(party.publicKeyDigest) === normalizeAddressValue(digest),
@@ -620,31 +632,23 @@ function validateHtlcSet(
         errors.push(`HTLC ${h.htlcId} cannot be revived from '${prior.status}'`);
       }
       if (prior.status === 'pending' && h.status === 'pending') {
-        if (
-          prior.amount !== h.amount
-          || prior.hashlock.toLowerCase() !== h.hashlock.toLowerCase()
-          || prior.timeoutBlock !== h.timeoutBlock
-          || prior.direction !== h.direction
-          || prior.senderPublicKeyDigest !== h.senderPublicKeyDigest
-          || prior.recipientPublicKeyDigest !== h.recipientPublicKeyDigest
-          || normalizeAddressValue(prior.htlcAddress) !== normalizeAddressValue(h.htlcAddress)
-        ) {
+        if (htlcTermsChanged(prior, h)) {
           errors.push(`HTLC ${h.htlcId} terms changed while still pending`);
+        }
+      }
+      // R2-CH-1: the transition out of `pending` is where the money moves. The
+      // terms that were locked must be the terms that are released; without
+      // this, a payer can shrink `amount` (or swap the hashlock) at fulfilment
+      // and the recipient co-signs the smaller credit.
+      if (prior.status === 'pending' && h.status !== 'pending') {
+        if (htlcTermsChanged(prior, h)) {
+          errors.push(`HTLC ${h.htlcId} terms changed when it became '${h.status}'`);
         }
       }
       // OMN-164: a terminal record is historical fact; it cannot be relabelled
       // or edited by a later co-signed state.
       if (prior.status !== 'pending') {
-        if (
-          prior.status !== h.status
-          || prior.amount !== h.amount
-          || prior.hashlock.toLowerCase() !== h.hashlock.toLowerCase()
-          || prior.timeoutBlock !== h.timeoutBlock
-          || prior.direction !== h.direction
-          || prior.senderPublicKeyDigest !== h.senderPublicKeyDigest
-          || prior.recipientPublicKeyDigest !== h.recipientPublicKeyDigest
-          || normalizeAddressValue(prior.htlcAddress) !== normalizeAddressValue(h.htlcAddress)
-        ) {
+        if (prior.status !== h.status || htlcTermsChanged(prior, h)) {
           errors.push(`HTLC ${h.htlcId} terminal record was rewritten`);
         }
       }
@@ -655,14 +659,15 @@ function validateHtlcSet(
         const revealed = normalizePreimage(opts?.preimage);
         if (!revealed) {
           errors.push(`HTLC ${h.htlcId} cannot be fulfilled without a revealed preimage`);
-        } else if (sha3HexNormalized(revealed) !== normalizeHashlock(h.hashlock)) {
+        } else if (sha3HexNormalized(revealed) !== normalizeHashlock(prior.hashlock)) {
           errors.push(`HTLC ${h.htlcId} preimage does not match its hashlock`);
         }
         const recipientPartyId = partyIdForDigest(channel, h.recipientPublicKeyDigest);
         if (
           recipientPartyId !== undefined
           && (state.balances[recipientPartyId] ?? 0n)
-            !== (channel.balances[recipientPartyId] ?? 0n) + h.amount
+            // R2-CH-1: credit the amount that was locked, never the claimed one.
+            !== (channel.balances[recipientPartyId] ?? 0n) + prior.amount
         ) {
           errors.push(`HTLC ${h.htlcId} fulfilment does not credit its recipient`);
         }
@@ -670,14 +675,15 @@ function validateHtlcSet(
       if (prior.status === 'pending' && h.status === 'timed_out') {
         if (opts?.chainHeight === undefined) {
           errors.push(`HTLC ${h.htlcId} cannot time out without authoritative chain height`);
-        } else if (BigInt(opts.chainHeight) < h.timeoutBlock) {
-          errors.push(`HTLC ${h.htlcId} timed out before block ${h.timeoutBlock}`);
+        } else if (BigInt(opts.chainHeight) < prior.timeoutBlock) {
+          errors.push(`HTLC ${h.htlcId} timed out before block ${prior.timeoutBlock}`);
         }
         const senderPartyId = partyIdForDigest(channel, h.senderPublicKeyDigest);
         if (
           senderPartyId !== undefined
           && (state.balances[senderPartyId] ?? 0n)
-            !== (channel.balances[senderPartyId] ?? 0n) + h.amount
+            // R2-CH-1: refund the amount that was locked, never the claimed one.
+            !== (channel.balances[senderPartyId] ?? 0n) + prior.amount
         ) {
           errors.push(`HTLC ${h.htlcId} timeout does not refund its sender`);
         }

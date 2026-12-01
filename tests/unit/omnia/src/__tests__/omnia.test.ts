@@ -2061,6 +2061,71 @@ describe('@totemsdk/omnia — HTLC lifecycle', () => {
     expect(ch2.balances.alice).toBe(500n);
   });
 
+  // R2-CH-1: the transition out of `pending` is where the value moves. The
+  // terms that were locked must be the terms that are released, and the credit
+  // must be the locked amount — not whatever the terminal record claims.
+  it('rejects a fulfilment whose locked amount was shrunk (R2-CH-1)', async () => {
+    const { preimage, hash } = require('@totemsdk/core').HTLCHelper.generateSecret();
+    const { channel: ch1, htlcId } = await addHTLC(channel, {
+      amount: 100n,
+      hashlock: hash,
+      timeoutBlock: 1000n,
+      direction: 'offered',
+      counterpartPublicKeyDigest: BOB_PKD,
+    }, leaseProvider as any, aliceSigner);
+
+    // Payer claims fulfilment of 10 atoms and credits bob only 10, moving the
+    // other 90 back to itself. Conservation holds, so only the terms check
+    // stands between the recipient and a 90-atom loss.
+    const tampered = {
+      sequence: ch1.currentSequence + 1,
+      balances: { alice: 590n, bob: 410n },
+      pendingHTLCs: [{ ...ch1.pendingHTLCs[0], status: 'fulfilled' as const, amount: 10n }],
+      stateVariables: [],
+      transactionHex: '',
+      signatures: {},
+      signingIndices: {},
+    } as SignedChannelState;
+
+    const { verifyState } = await import('../sign');
+    const errors = (await verifyState(ch1, tampered, { preimage })).errors;
+
+    expect(errors).toEqual(expect.arrayContaining([
+      `HTLC ${htlcId} terms changed when it became 'fulfilled'`,
+      `HTLC ${htlcId} fulfilment does not credit its recipient`,
+    ]));
+  });
+
+  it('rejects a timeout whose locked amount was shrunk (R2-CH-1)', async () => {
+    const { hash } = require('@totemsdk/core').HTLCHelper.generateSecret();
+    const { channel: ch1, htlcId } = await addHTLC(channel, {
+      amount: 100n,
+      hashlock: hash,
+      timeoutBlock: 1000n,
+      direction: 'offered',
+      counterpartPublicKeyDigest: BOB_PKD,
+    }, leaseProvider as any, aliceSigner);
+
+    // Sender times out only 10 of the 100 it locked and keeps the rest.
+    const tampered = {
+      sequence: ch1.currentSequence + 1,
+      balances: { alice: 510n, bob: 490n },
+      pendingHTLCs: [{ ...ch1.pendingHTLCs[0], status: 'timed_out' as const, amount: 10n }],
+      stateVariables: [],
+      transactionHex: '',
+      signatures: {},
+      signingIndices: {},
+    } as SignedChannelState;
+
+    const { verifyState } = await import('../sign');
+    const errors = (await verifyState(ch1, tampered, { chainHeight: 1001 })).errors;
+
+    expect(errors).toEqual(expect.arrayContaining([
+      `HTLC ${htlcId} terms changed when it became 'timed_out'`,
+      `HTLC ${htlcId} timeout does not refund its sender`,
+    ]));
+  });
+
   it('fulfillHTLC: throws on wrong preimage', async () => {
     const { hash } = require('@totemsdk/core').HTLCHelper.generateSecret();
     const params: AddHTLCParams = {
