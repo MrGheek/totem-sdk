@@ -83,6 +83,11 @@ export interface FactoryCoordinationDeps {
   /** Initiator-only: mine + broadcast the settlement TxPoW. */
   chainProvider?: ChainStateProvider;
   ttlMs?: number;
+  /**
+   * R2-FAC-1: the settlement address this peer controls for its own factory
+   * payout. Omit to accept the address derived from the signing key.
+   */
+  settlementAddress?: string;
 }
 
 export interface FactoryCoordination {
@@ -224,7 +229,9 @@ export function createFactoryCoordination(deps: FactoryCoordinationDeps): Factor
       if (!approved) throw new Error('factory opening rejected: approval required');
     }
 
-    const opening = await signFactoryOpening(signingFactory, bundle);
+    const opening = await signFactoryOpening(signingFactory, bundle, {
+      settlementAddress: deps.settlementAddress,
+    });
     pendingOpenings.set(factory.factoryId, opening);
     scheduleBurn(factory.factoryId, opening.reservationId, 'factory-open-timeout');
 

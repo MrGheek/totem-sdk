@@ -6,6 +6,7 @@ import {
   proposeFactoryOpening,
   finalizeFactoryOpening,
   acceptFactory,
+  signFactoryOpening,
   reallocate,
   enforceConservation,
   openVirtualChannel,
@@ -154,7 +155,8 @@ async function makeActiveFactory(participants: FactoryParticipant[]): Promise<Ch
   const proposer = participants[0];
   let f = await createFactory(participants, TOKEN_A, bundles[proposer.partyId]);
   for (const p of participants.slice(1)) {
-    f = await acceptFactory(f, bundles[p.partyId]);
+    // R2-FAC-1: an acceptor must declare the payout address it controls.
+    f = await acceptFactory(f, bundles[p.partyId], { settlementAddress: p.settlementAddress });
   }
   return f;
 }
@@ -177,7 +179,7 @@ async function makeActiveFactoryColoured(participants: FactoryParticipant[], tok
   const proposer = participants[0];
   let f = await createFactory(participants, TOKEN_A, bundles[proposer.partyId], undefined, tokenScale);
   for (const p of participants.slice(1)) {
-    f = await acceptFactory(f, bundles[p.partyId]);
+    f = await acceptFactory(f, bundles[p.partyId], { settlementAddress: p.settlementAddress });
   }
   return f;
 }
@@ -359,14 +361,14 @@ describe('createFactory', () => {
 describe('acceptFactory', () => {
   test('partial accept does not change status', async () => {
     const f = await createFactory([ALICE, BOB, CAROL], TOKEN_A, ALICE_BUNDLE);
-    const f2 = await acceptFactory(f, BOB_BUNDLE);
+    const f2 = await acceptFactory(f, BOB_BUNDLE, { settlementAddress: BOB.settlementAddress });
     expect(f2.status).toBe('opening');
     expect(f2.pendingSignatures['bob']).toBeInstanceOf(Uint8Array);
   });
 
   test('all N parties → factory becomes active (2-party)', async () => {
     const f = await createFactory([ALICE, BOB], TOKEN_A, ALICE_BUNDLE);
-    const f2 = await acceptFactory(f, BOB_BUNDLE);
+    const f2 = await acceptFactory(f, BOB_BUNDLE, { settlementAddress: BOB.settlementAddress });
     expect(f2.status).toBe('active');
     expect(f2.currentSequence).toBe(1);
     expect(f2.pendingCommitment).toBeUndefined();
@@ -387,7 +389,7 @@ describe('acceptFactory', () => {
   test('leaseProvider called for each acceptFactory party', async () => {
     const f  = await createFactory([ALICE, BOB], TOKEN_A, ALICE_BUNDLE);
     const bobBundle = makeMockBundle(BOB.publicKeyDigest);
-    await acceptFactory(f, bobBundle);
+    await acceptFactory(f, bobBundle, { settlementAddress: BOB.settlementAddress });
     expect(bobBundle.leaseProvider.reserveKeyUse).toHaveBeenCalledTimes(1);
     expect(bobBundle.leaseProvider.commitKeyUse).toHaveBeenCalledTimes(1);
   });
@@ -411,12 +413,61 @@ describe('acceptFactory', () => {
   test('burnReservation called when verification fails', async () => {
     const f      = await createFactory([ALICE, BOB], TOKEN_A, ALICE_BUNDLE);
     const badBob = makeBadBundle(BOB.publicKeyDigest);
-    await expect(acceptFactory(f, badBob)).rejects.toThrow(/verification failed/);
+    await expect(acceptFactory(f, badBob, { settlementAddress: BOB.settlementAddress }))
+      .rejects.toThrow(/verification failed/);
     expect(badBob.leaseProvider.burnReservation).toHaveBeenCalled();
   });
 
   test('conservation holds after activation', async () => {
     checkConservation(await makeActiveFactory([ALICE, BOB, CAROL]));
+  });
+
+  // R2-FAC-1: the covenant pays each participant to the address in its own
+  // entry, and the proposer writes every entry. Membership of the party set is
+  // not authority over the payout.
+  test('refuses a proposal that points the local payout elsewhere (R2-FAC-1)', async () => {
+    const malicious: FactoryParticipant[] = [
+      ALICE,
+      { ...BOB, settlementAddress: ALICE.settlementAddress },
+      CAROL,
+    ];
+    const f = await createFactory(malicious, TOKEN_A, ALICE_BUNDLE);
+    const bundle = makeMockBundle(BOB.publicKeyDigest);
+
+    await expect(acceptFactory(f, bundle, { settlementAddress: BOB.settlementAddress }))
+      .rejects.toThrow(/payout the local key cannot spend/);
+    // Refused before any one-time key was reserved.
+    expect(bundle.leaseProvider.reserveKeyUse).not.toHaveBeenCalled();
+  });
+
+  test('refuses an undeclared custom payout for the local participant (R2-FAC-1)', async () => {
+    const f = await createFactory([ALICE, BOB], TOKEN_A, ALICE_BUNDLE);
+    // BOB's entry carries a custom address, but the caller declares none: the
+    // signer cannot tell it is controlled, so it fails closed.
+    await expect(acceptFactory(f, BOB_BUNDLE))
+      .rejects.toThrow(/payout the local key cannot spend/);
+  });
+
+  test('accepts a payout derived from the local key (R2-FAC-1)', async () => {
+    const derivedBob: FactoryParticipant = {
+      partyId: 'bob',
+      publicKeyDigest: BOB.publicKeyDigest,
+      addressIndex: 1,
+      contributionAmount: 500n,
+    };
+    const f = await createFactory([ALICE, derivedBob], TOKEN_A, ALICE_BUNDLE);
+    const accepted = await acceptFactory(f, BOB_BUNDLE);
+    expect(accepted.status).toBe('active');
+  });
+
+  test('signFactoryOpening applies the same payout rule (R2-FAC-1)', async () => {
+    const malicious: FactoryParticipant[] = [
+      ALICE,
+      { ...BOB, settlementAddress: ALICE.settlementAddress },
+    ];
+    const f = await createFactory(malicious, TOKEN_A, ALICE_BUNDLE);
+    await expect(signFactoryOpening(f, BOB_BUNDLE, { settlementAddress: BOB.settlementAddress }))
+      .rejects.toThrow(/payout the local key cannot spend/);
   });
 });
 

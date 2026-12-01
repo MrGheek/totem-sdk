@@ -861,7 +861,14 @@ export function createOmniaHost(
                 digest: proposal.pendingCommitment ?? '',
                 summary: `Open factory ${proposal.factoryId} with ${proposal.participants.length} participants`,
               });
-              const accepted = await acceptFactory(proposal, localBundle, { deferCommit: true });
+              // R2-FAC-1: only co-sign a payout this host can spend. The
+              // proposal names every participant's address, so the local entry
+              // is checked against the address configured here (or derived from
+              // the signing key when none is configured).
+              const accepted = await acceptFactory(proposal, localBundle, {
+                deferCommit: true,
+                settlementAddress: localParticipant?.settlementAddress,
+              });
               factories.set(accepted.factoryId, accepted);
               void observation?.emit({
                 domain: 'factory', kind: 'factory.accepted', phase: 'accepted',

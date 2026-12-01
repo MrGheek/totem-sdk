@@ -63,7 +63,7 @@ async function factoryMidSigningRound(): Promise<ChannelFactory> {
     bob:   makeMockBundle(BOB.publicKeyDigest),
   };
   let f = await createFactory([ALICE, BOB, CAROL], '0x00', bundles.alice);
-  f = await acceptFactory(f, bundles.bob);
+  f = await acceptFactory(f, bundles.bob, { settlementAddress: BOB.settlementAddress });
   // carol's signature is intentionally NOT collected — the crash hits here.
   expect(f.status).toBe('opening');
   expect(Object.keys(f.pendingSignatures)).toEqual(['alice', 'bob']);
@@ -177,7 +177,9 @@ describe('createDurableFactoryStore', () => {
 
       // ── Round 2: carol signs and the round completes on the resumed state. ──
       const carolBundle = makeMockBundle(CAROL.publicKeyDigest);
-      const completed = await acceptFactory(resumed!, carolBundle);
+      const completed = await acceptFactory(resumed!, carolBundle, {
+        settlementAddress: CAROL.settlementAddress,
+      });
       expect(completed.status).toBe('active');
       expect(Object.keys(completed.pendingSignatures)).toHaveLength(0);
       enforceConservation(completed);

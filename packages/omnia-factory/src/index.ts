@@ -1,4 +1,8 @@
-export type { FactoryOpeningPlan, FinalizeFactoryOpeningOptions } from './factory.js';
+export type {
+  FactoryOpeningPlan,
+  FinalizeFactoryOpeningOptions,
+  AcceptFactoryOptions,
+} from './factory.js';
 export type {
   FactoryStatus,
   FactoryParticipant,

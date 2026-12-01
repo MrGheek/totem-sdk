@@ -23,6 +23,7 @@ import {
   buildAndHashFactoryScript,
   computeFactoryBalanceRoot,
   computeFactoryPartyRoot,
+  factoryPayoutAddress,
   factoryBalanceRootStateVariable,
   factoryBalanceStateVariables,
   factoryEscapeStateVariable,
@@ -503,10 +504,57 @@ export async function finalizeFactoryOpening(
  * @param signer        - This counterparty's channel signer (`signer.publicKeyDigest`
  *                        must match a registered participant not yet signed).
  */
+export interface AcceptFactoryOptions {
+  deferCommit?: boolean;
+  /**
+   * The settlement address this signer controls for its own payout. Required
+   * when the proposal names one; omit to accept the address derived from the
+   * signing key.
+   */
+  settlementAddress?: string;
+}
+
+function normalizedPayout(
+  participant: Pick<FactoryParticipant, 'settlementAddress' | 'publicKeyDigest'>,
+): string {
+  return factoryPayoutAddress(participant).replace(/^0x/i, '').toLowerCase();
+}
+
+/**
+ * R2-FAC-1: the covenant pays each participant to the address recorded in its
+ * own participant entry (`VERIFYOUT(k payouts[k])`), and the proposer writes
+ * every entry. Membership of the party set is therefore not enough: a proposer
+ * can point the acceptor's share at itself, the acceptor co-signs, and the
+ * funds are unreachable — the exact condition `factoryPayoutAddress` was
+ * introduced to prevent for honest proposals.
+ *
+ * A co-signer refuses to sign unless its own payout is the address it controls:
+ * the one it declares, or the one derived from the key it signs with.
+ */
+function assertLocalPayoutControlled(
+  participant: FactoryParticipant,
+  declaredSettlementAddress?: string,
+): void {
+  const expected = normalizedPayout(
+    declaredSettlementAddress
+      ? {
+          publicKeyDigest: participant.publicKeyDigest,
+          settlementAddress: declaredSettlementAddress,
+        }
+      : { publicKeyDigest: participant.publicKeyDigest },
+  );
+  const actual = normalizedPayout(participant);
+  if (actual === expected) return;
+  throw new Error(
+    `Factory proposal sets participant '${participant.partyId}' payout to ${actual}, `
+    + `but this signer controls ${expected}. Refusing to co-sign a payout the local key cannot spend.`,
+  );
+}
+
 export async function acceptFactory(
   factory: ChannelFactory,
   bundle: WotsLeaseBundle,
-  opts?: { deferCommit?: boolean },
+  opts?: AcceptFactoryOptions,
 ): Promise<ChannelFactory> {
   if (factory.status !== 'opening') {
     throw new Error(`acceptFactory requires factory status 'opening', got '${factory.status}'`);
@@ -524,6 +572,7 @@ export async function acceptFactory(
   if (factory.pendingSignatures[participant.partyId]) {
     throw new Error(`Party '${participant.partyId}' has already co-signed this factory proposal`);
   }
+  assertLocalPayoutControlled(participant, opts?.settlementAddress);
 
   const commitment = Buffer.from(factory.pendingCommitment.replace(/^0x/i, ''), 'hex');
   const sig = await leaseSign(factory.factoryId, commitment, 'factory-open', participant, bundle);
@@ -559,6 +608,7 @@ export interface FactoryOpeningSignature {
 export async function signFactoryOpening(
   factory: ChannelFactory,
   bundle: WotsLeaseBundle,
+  opts?: { settlementAddress?: string },
 ): Promise<FactoryOpeningSignature> {
   if (factory.status !== 'opening' || !factory.pendingCommitment) {
     throw new Error(`signFactoryOpening requires an 'opening' factory, got '${factory.status}'`);
@@ -572,6 +622,7 @@ export async function signFactoryOpening(
   if (factory.pendingSignatures[participant.partyId]) {
     throw new Error(`Party '${participant.partyId}' has already co-signed this factory proposal`);
   }
+  assertLocalPayoutControlled(participant, opts?.settlementAddress);
 
   const commitment = Buffer.from(factory.pendingCommitment.replace(/^0x/i, ''), 'hex');
   const reservation = await bundle.leaseProvider.reserveKeyUse({
