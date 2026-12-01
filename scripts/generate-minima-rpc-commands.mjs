@@ -74,7 +74,7 @@ function parseParams(summary) {
     const open = section[i];
     if (open !== '[' && open !== '(') {
       // Bare `name:value` tokens are required (e.g. `address:0x..` on
-      // mashaddressinfo and `id:..` on mashtxnverify).
+      // `coincheck` and `id:..` on `txnaddamount`).
       let end = i;
       while (end < section.length && !/\s/.test(section[end])) end += 1;
       const token = section.slice(i, end);

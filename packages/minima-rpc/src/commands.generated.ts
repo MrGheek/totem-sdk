@@ -371,33 +371,6 @@ export const MINIMA_COMMAND_PARAMS = {
     { name: "filter", type: 'string', required: false },
   ],
   "whitepaper": [],
-  "mashaddresses": [],
-  "mashaddressinfo": [
-    { name: "address", type: 'string', required: true },
-  ],
-  "mashnewaddress": [
-    { name: "mode", type: 'string', required: false, enum: ["wallet", "committed-owner-v1"] },
-    { name: "state", type: 'string', required: false },
-    { name: "trackall", type: 'boolean', required: false, enum: ["false", "true"] },
-    { name: "recovery", type: 'array', required: false },
-  ],
-  "mashretire": [
-    { name: "pkroot", type: 'string', required: false },
-  ],
-  "mashrootstatus": [
-    { name: "pkroot", type: 'string', required: false },
-  ],
-  "mashtxnsign": [
-    { name: "id", type: 'string', required: true },
-    { name: "mode", type: 'string', required: false, enum: ["wallet", "committed-owner-v1"] },
-    { name: "recovery", type: 'array', required: false },
-  ],
-  "mashtxnverify": [
-    { name: "id", type: 'string', required: true },
-  ],
-  "mashuses": [
-    { name: "pkroot", type: 'string', required: false },
-  ],
   "connect": [
     { name: "host", type: 'string', required: true },
   ],

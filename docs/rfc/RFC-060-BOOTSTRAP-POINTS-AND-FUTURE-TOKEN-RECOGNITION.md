@@ -91,7 +91,7 @@ same capital from being counted twice.
 | Canonical hashing and bigint/hex utilities | `@totemsdk/core` |
 | Durable storage, snapshots, journals | `@totemsdk/storage` |
 | Receipt/evidence graphs | `@totemsdk/proofgraph` |
-| Statechain / Omnia / MASH anchoring seams | `statechain`, `omnia`, node MASH |
+| Statechain / Omnia anchoring seams | `statechain`, `omnia` |
 | Credit and liquidity semantics | RFC-059, `eefi-credit`, `liquidity-bond`, `omnia-pool` |
 | Host/Connect boundary | `omnia-host`, `connect` |
 | Wallet/extension boundary | RFC-058, `extensions/totem-extension` |
@@ -182,7 +182,7 @@ contingent on utility gates.
 | Points rules, events, balances, epoch roots | `@totemsdk/points` | token issuance, custody, KYC |
 | Beneficiary identity | `identity` / `root-identity` | points accounting |
 | Evidence / settlement proofs | `proofgraph`, product packages | points weights |
-| Anchoring | `statechain` / `omnia` / MASH (optional) | points ledger |
+| Anchoring | `statechain` / `omnia` (optional) | points ledger |
 | Durable indexer / RPC | `omnia-host` | protocol rules |
 | Wallet/approval boundary | `connect` + extension | points issuance |
 | Product UI | MOKA / partner apps | protocol logic |
@@ -408,7 +408,7 @@ interface PointsEpochRoot {
 ```
 
 - Epoch roots are canonical and domain-separated.
-- Optionally anchor the root to Minima via `statechain`/`omnia`/MASH for
+- Optionally anchor the root to Minima via `statechain`/`omnia` for
   tamper-evidence. Anchoring frequency is programme-defined (for example daily or
   weekly), not per action.
 - Anchoring is evidence, not custody. A missing anchor does not invalidate the
@@ -676,7 +676,7 @@ eligibility and claim window, and the legal/disclosure terms. Until then:
 4. Whether capital-based rules require identity/provider bond or can be pseudonymous.
 5. How to handle cross-app identity merge/split and privacy.
 6. Indexer operator: DAO, foundation, partner, or multiple independent indexers.
-7. Anchoring cadence and chain: statechain, Omnia channel, MASH, or proofgraph only.
+7. Anchoring cadence and chain: statechain, Omnia channel, or proofgraph only.
 8. Clawback process and appeal path.
 9. Whether to publish a conversion policy at token genesis only, or a non-binding
    intent earlier (recommendation: genesis only).

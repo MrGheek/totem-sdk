@@ -14,7 +14,7 @@ function agreement(): EefiCapitalAgreement {
   return {
     version: 'eefi-capital/v1',
     termsHash: H('a'),
-    funding: { mashPolicyRoot: H('b'), allowedProgramHash: H('c'), assetId: '0x00', maxAmountAtoms: '1000' },
+    funding: { policyRoot: H('b'), allowedProgramHash: H('c'), assetId: '0x00', maxAmountAtoms: '1000' },
     operation: { channelProgramId: 'eltoo-payment', maturityBlock: '1000', stateRulesHash: H('d') },
     settlement: { payoutPolicyHash: H('e'), recoveryPolicyHash: H('f') },
   };

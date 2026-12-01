@@ -22,7 +22,7 @@ are a product-layer concern and are out of scope here.
 
 ## Contracts
 
-- `EefiCapitalAgreement` — binds MASH authorisation to Omnia terms and
+- `EefiCapitalAgreement` — binds capital authorisation to Omnia terms and
   settlement rights. `termsHash` commits `{ funding, operation, settlement }`.
 - `EefiMarketAgreement` — a signed, finite, executable quote. `quoteId`
   commits the quote body excluding `quoteId` and `signatureRef`.
@@ -149,7 +149,7 @@ const agreement: EefiCapitalAgreement = {
   version: 'eefi-capital/v1',
   termsHash: '0x00',
   funding: {
-    mashPolicyRoot: '0x' + '11'.repeat(32),
+    policyRoot: '0x' + '11'.repeat(32),
     allowedProgramHash: '0x' + '22'.repeat(32),
     assetId: '0x00',
     maxAmountAtoms: '1000',

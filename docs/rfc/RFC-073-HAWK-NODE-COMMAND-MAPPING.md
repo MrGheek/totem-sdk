@@ -70,7 +70,7 @@ generated contract, any of the following silently drifts:
 - the extension sends a parameter the node ignores;
 - the SDK hardcodes a response shape that no longer matches.
 
-The command set is large (132 commands across backup/base/mash/network/send/txn)
+The command set is large (124 commands across backup/base/network/send/txn)
 and several commands are destructive or administrative. The mapping therefore
 needs to be explicit about *which* commands the wallet may use, not merely
 "whatever the node accepts".
@@ -184,19 +184,18 @@ documented syntax:
 | documented integer names (`height`, `max`, `offset`, …) | numeric | `number` |
 | everything else | text | `string` |
 
-Bare `name:value` tokens (e.g. `mashaddressinfo address:0x..`) are treated as
+Bare `name:value` tokens (e.g. `coinexport coinid:0x..`) are treated as
 required. The generator preserves schema order; the transport emits parameters
 in that order.
 
 ### 5.3 Command inventory
 
-The pinned surface is **132 commands**:
+The pinned surface is **124 commands**:
 
 | Category | Count | Commands |
 |---|---:|---|
 | `backup` | 12 | `archive`, `backup`, `coinexport`, `coinimport`, `duckdb`, `duckdbcoins`, `megammr`, `megammrsync`, `reset`, `restore`, `restoresync`, `vault` |
 | `base` | 75 | `automine`, `balance`, `block`, `burn`, `capabilities`, `checkaddress`, `checktransactions`, `coincheck`, `coinnotify`, `coins`, `cointrack`, `consolidate`, `consolidatefrom`, `constructfrom`, `convert`, `createfrom`, `debugflag`, `decryptbackup`, `getaddress`, `getaddressinfo`, `getblock`, `getblockchaininfo`, `getblockcount`, `getblockhash`, `getchaintip`, `getmmrproof`, `getmode`, `getnodeinfo`, `getrawtransaction`, `getsupply`, `hash`, `hashtest`, `healthcheck`, `help`, `history`, `incentivecash`, `keys`, `logs`, `maths`, `mempool`, `mmrcreate`, `mmrproof`, `multisig`, `multisigread`, `newaddress`, `newscript`, `p2pstate`, `postfrom`, `printmmr`, `printtree`, `quit`, `random`, `rawfrom`, `removescript`, `rpc`, `runscript`, `scanchain`, `scripts`, `seedrandom`, `sign`, `signfrom`, `slavenode`, `status`, `systemcheck`, `test`, `timemilli`, `tokencreate`, `tokens`, `tokenvalidate`, `trace`, `tutorial`, `txpow`, `verify`, `webhooks`, `whitepaper` |
-| `mash` | 8 | `mashaddresses`, `mashaddressinfo`, `mashnewaddress`, `mashretire`, `mashrootstatus`, `mashtxnsign`, `mashtxnverify`, `mashuses` |
 | `network` | 7 | `connect`, `disconnect`, `message`, `network`, `nodecount`, `peers`, `ping` |
 | `send` | 8 | `send`, `sendfrom`, `sendnosign`, `sendpoll`, `sendpost`, `sendsign`, `sendtransaction`, `sendview` |
 | `txn` | 22 | `txnaddamount`, `txnauto`, `txnbasics`, `txncheck`, `txnclear`, `txncoinlock`, `txncreate`, `txndelete`, `txnexport`, `txnimport`, `txninput`, `txnlist`, `txnlock`, `txnmine`, `txnminepost`, `txnmmr`, `txnoutput`, `txnpost`, `txnscript`, `txnsign`, `txnstate`, `txnview` |
@@ -484,8 +483,6 @@ newaddress newscript p2pstate postfrom printmmr printtree quit random rawfrom
 removescript rpc runscript scanchain scripts seedrandom sign signfrom slavenode
 status systemcheck test timemilli tokencreate tokens tokenvalidate trace
 tutorial txpow verify webhooks whitepaper
-mashaddresses mashaddressinfo mashnewaddress mashretire mashrootstatus
-mashtxnsign mashtxnverify mashuses
 connect disconnect message network nodecount peers ping
 send sendfrom sendnosign sendpoll sendpost sendsign sendtransaction sendview
 txnaddamount txnauto txnbasics txncheck txnclear txncoinlock txncreate txndelete

@@ -107,7 +107,7 @@ function validateFunding(issues: Issues, value: unknown): void {
     issues.push('funding must be an object');
     return;
   }
-  hex(issues, 'funding.mashPolicyRoot', value.mashPolicyRoot);
+  hex(issues, 'funding.policyRoot', value.policyRoot);
   hex(issues, 'funding.allowedProgramHash', value.allowedProgramHash);
   hex(issues, 'funding.assetId', value.assetId);
   atom(issues, 'funding.maxAmountAtoms', value.maxAmountAtoms);

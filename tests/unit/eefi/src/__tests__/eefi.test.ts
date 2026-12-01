@@ -24,7 +24,7 @@ function capital(): EefiCapitalAgreement {
     version: 'eefi-capital/v1',
     termsHash: h('00'),
     funding: {
-      mashPolicyRoot: h('11'),
+      policyRoot: h('11'),
       allowedProgramHash: h('22'),
       assetId: '0x00',
       maxAmountAtoms: '1000',
@@ -103,7 +103,7 @@ describe('@totemsdk/eefi — digests', () => {
   it('canonicalises key order', () => {
     const a = {
       funding: {
-        mashPolicyRoot: h('11'),
+        policyRoot: h('11'),
         allowedProgramHash: h('22'),
         assetId: '0x00',
         maxAmountAtoms: '1000',
@@ -132,7 +132,7 @@ describe('@totemsdk/eefi — digests', () => {
         maxAmountAtoms: '1000',
         assetId: '0x00',
         allowedProgramHash: h('22'),
-        mashPolicyRoot: h('11'),
+        policyRoot: h('11'),
       },
     };
     expect(eefiCapitalTermsHash(a)).toBe(eefiCapitalTermsHash(b));

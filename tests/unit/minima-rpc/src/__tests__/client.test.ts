@@ -316,8 +316,8 @@ describe('buildCommandString', () => {
     ).toThrow(MinimaRpcError);
   });
 
-  it('covers the full generated node command set (132 commands)', () => {
-    expect(MINIMA_COMMAND_NAMES).toHaveLength(132);
+  it('covers the full generated node command set (124 commands)', () => {
+    expect(MINIMA_COMMAND_NAMES).toHaveLength(124);
     for (const name of MINIMA_COMMAND_NAMES) {
       const specs = MINIMA_COMMAND_PARAMS[
         name as keyof typeof MINIMA_COMMAND_PARAMS
@@ -332,29 +332,29 @@ describe('buildCommandString', () => {
     }
   });
 
-  it('builds MASH and newer commands with schema order and coercion', () => {
+  it('builds newer commands with schema order and coercion', () => {
     expect(
-      buildCommandString('mashnewaddress', {
-        mode: 'wallet',
-        state: '0xabc',
-        trackall: true,
+      buildCommandString('webhooks', {
+        action: 'add',
+        hook: 'https://example.test/hook',
+        enable: true,
       }),
-    ).toBe('mashnewaddress mode:wallet state:0xabc trackall:true');
+    ).toBe('webhooks action:add hook:https://example.test/hook enable:true');
     expect(buildCommandString('txnaddamount', { id: 'tx1', amount: 1000 })).toBe(
       'txnaddamount id:tx1 amount:1000',
     );
-    expect(buildCommandString('mashaddressinfo', { address: 'Mx123' })).toBe(
-      'mashaddressinfo address:Mx123',
+    expect(buildCommandString('coinexport', { coinid: '0x123' })).toBe(
+      'coinexport coinid:0x123',
     );
   });
 
   it('rejects missing, unknown and invalid enum params for known commands', () => {
-    expect(() => buildCommandString('mashaddressinfo')).toThrow(/Missing required parameter address/);
-    expect(() => buildCommandString('mashnewaddress', { nope: 'x' })).toThrow(
+    expect(() => buildCommandString('coinexport')).toThrow(/Missing required parameter coinid/);
+    expect(() => buildCommandString('txnaddamount', { nope: 'x' })).toThrow(
       /Unknown parameter nope/,
     );
-    expect(() => buildCommandString('mashnewaddress', { mode: 'invalid' })).toThrow(
-      /must be one of wallet, committed-owner-v1/,
+    expect(() => buildCommandString('webhooks', { action: 'invalid' })).toThrow(
+      /must be one of list, add, remove, clear/,
     );
   });
 

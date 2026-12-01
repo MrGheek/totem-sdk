@@ -376,8 +376,8 @@ the Rust VM verifies via `totemsdk_core_wasm::treekey::verify_tree_signature`, t
 node and JS bridge use. A `custody-signature-parity` gate pins TS↔Rust verifier agreement for both
 flat WOTS and tree signatures over multiple vectors (incl. tamper). A full isolated Minima **node**
 run (real chain inclusion) remains the **L4** bar. Still open: dynamic transferred-owner
-exit (static on-chain holder keys vs `transferVtxo`); and the `200+k` share band's relationship to
-the MSHS port band (see **§12**).
+exit (static on-chain holder keys vs `transferVtxo`); and the share band's placement in the port
+space (see **§12**).
 
 ---
 
@@ -570,33 +570,33 @@ This amendment adds the state-port/party-count analysis and the committed-set cu
 ### 12.1 Ports are bytes; allocation is scarce
 
 State ports serialize as a MiniByte (**0–255**) — hence `MiniByte value must be 0-255, got 300`.
-There are only **256 ports**, and MSHS-2 (MASH) occupies **230–255** (`bundleBase = 256 − (4 + k) =
-230`: header `R/ROOTS_BLOB/SECRETS_BLOB/TREE_SIG` at 230–233, `PROOF` at 234–255). Omnia currently
-uses 100–102, 103 (factory escape), 110 (VTXO exit delay), 120–183 (channel programs), and `128+k`
-(factory/VTXO shares).
+There are only **256 ports**, and no band is reserved for a node-level scheme: authorization is
+native KISSVM (`SIGNEDBY`/`MULTISIG` over the terms digest). Omnia currently uses 100–102, 103
+(factory escape), 110 (VTXO exit delay), 120–183 (channel programs), and `128+k` (factory/VTXO
+shares).
 
 ### 12.2 Ports are per-coin namespaces
 
 A **channel coin**, a **factory coin** and a **VTXO pool coin** are different coins with different
 scripts; their ports do **not** collide with each other. A coin must only avoid the bands its *own*
-script (plus any MASH branch on that coin) uses. Factory and VTXO can each have a large band — they
+script uses. Factory and VTXO can each have a large band — they
 need not share one.
 
 ### 12.3 `200+k` is a small-N shortcut, not a constraint
 
-The 30-slot ceiling is purely because the share base is 200. On factory/VTXO coins, ports 104–199
-are unused (they carry no eltoo programs), so relocating the base (e.g. **128**) yields ~102 slots
-and keeps clear of the MSHS floor. **Party count is an encoding choice, not a MASH constraint.**
+The 30-slot ceiling is purely because the share base is 200. On factory/VTXO coins, ports 104–255
+carry no eltoo programs, so a base of **128** yields 128 slots. **Party count is an encoding
+choice, not a protocol constraint.**
 
-### 12.4 Encoding — not MAST/MASH — sets party capacity
+### 12.4 Encoding — not MAST — sets party capacity
 
-| Per party | Where it lives | MAST | MASH |
+| Per party | Where it lives | MAST | Committed set-root |
 |---|---|---|---|
-| Authorization / static terms | script (MAST branches) — scales | **yes** | authorization branch only |
-| Mutable balances / shares | state (ports), unless a committed set-root | no | no (and same-coin it consumes 230–255) |
+| Authorization / static terms | script (MAST branches) — scales | **yes** | not applicable |
+| Mutable balances / shares | state (ports) | no | **yes** (root at a fixed port) |
 
-MAST ⇒ the **authorization** side scales without port cost. MASH ⇒ authorization only (same-coin it
-*consumes* the top ports). **Balances require a committed set-root (Merkle/MMR) to scale** — the
+MAST ⇒ the **authorization** side scales without port cost. **Balances require a committed set-root
+(Merkle/MMR) to scale** — the
 VTXO batch root already does this (`STATE(100)=root`); the factory now commits its **party-set root**
 at `STATE(111)` (`factoryPartySetRoot` / `factoryPartyRootStateVariable`, pinned by `SAMESTATE`) — a
 Minima-native MMR root over the participant digests, padded to a power of two with the zero-digest
@@ -620,12 +620,12 @@ trigger with no counterparty liveness, no per-party balance ports, and no on-cha
 The balance set-root is the committed evidence; the distribution's correctness is enforced by the
 co-signatures, not by re-deriving the root.
 
-**Committed mode.** MSHS-2 also ships a **committed-owner-v1** deployment that commits the state root
-**into the locking script** (`LET stateroot=… MAST …`) and carries it in ports **0–1**
-(`mash-committed-state`, `STATE(0)`=current / `STATE(1)`=successor). It is **1-in/1-out, no recovery
-branches, preserve-amount** (RFC-049 §5.5) — so it is **not composable** with Omnia multi-party
-scripts and is excluded from the composite table (which uses wallet mode). It is a standalone
-single-owner state carrier (and a home for RFC-051 committed facts).
+**Committed mode.** A single-owner committed-state coin commits the state root **into the locking
+script** (`LET stateroot=… MAST …`) and carries it in ports **0–1** (`committed-state`,
+`STATE(0)`=current / `STATE(1)`=successor). It is **1-in/1-out, no recovery branches,
+preserve-amount** — so it is **not composable** with Omnia multi-party scripts and is excluded from
+the composite table. It is a standalone single-owner state carrier (and a home for RFC-051 committed
+facts).
 
 The **per-leaf inclusion primitive** now exists: `buildMmrMembershipCovenant` in `@totemsdk/kissvm`
 verifies `PROOF(leaf leafSum rootHash rootSum proof)` on-chain, binds `SIGNEDBY(leaf)` and pays the
@@ -657,34 +657,33 @@ state commitments and proofs — **not** a custodian holding funds.
 Machine-checked registry: [`docs/STATE-PORT-REGISTRY.md`](../STATE-PORT-REGISTRY.md) (human) +
 [`scripts/state-port-registry.json`](../../scripts/state-port-registry.json) (machine) +
 [`scripts/check-state-ports.mjs`](../../scripts/check-state-ports.mjs) (`npm run validate:ports`, in the
-spirit of `validate-custody`): per-coin-class bands; MSHS reserved **230–255**; **no `SAMESTATE` range may
-span the MSHS band**; fail on out-of-band or MSHS-spanning ports; declared share bases checked against
-package constants.
+spirit of `validate-custody`): per-coin-class bands; every port within **0–255**; fail on
+out-of-band ports; declared share bases checked against package constants.
 
 Finalized bands: `0–99` general/legacy (incl. `statechain`) · `100–119` Omnia channel/factory control ·
-`120–183` Omnia channel programs · `128–229` Omnia share band on factory/VTXO coins (**base 128**,
-max 102 parties) · `230–255` MSHS-2. (Ports are per-coin namespaces, so `omnia-programs` and
-`omnia-share` overlap across coin classes.)
+`120–183` Omnia channel programs · `128–255` Omnia share band on factory/VTXO coins (**base 128**,
+max 128 parties). (Ports are per-coin namespaces, so `omnia-programs` and `omnia-share` overlap
+across coin classes.)
 
 ### 12.7 Registry additions
 
 - **OMP-29** — State-port allocation / composite port registry (owner: shared settlement/state ports).
-- **INV-17** — Committed-set non-removal + timelocked unilateral exit; no `SAMESTATE` spans the MSHS band.
-- **CT-19** — Composite MASH+Omnia state-port test (registry respected; exit satisfiable against the committed root).
+- **INV-17** — Committed-set non-removal + timelocked unilateral exit; every `SAMESTATE` range stays in 0–255.
+- **CT-19** — Composite MAST+Omnia state-port test (registry respected; exit satisfiable against the committed root).
 
 ### 12.8 Code gap (FIXED)
 
 `omnia-vtxo`/`omnia-factory` originally enforced only **lower** bounds on party count (`holders.length < 1`,
 `participants.length < 2`) and could emit ports ≥230. **Fixed (2026-10-20):**
 `POOL_SHARE_PORT_BASE` / `FACTORY_BALANCE_PORT_BASE` are 128, the explicit upper
-bound is 102, and the `check-state-ports` gate plus boundary cases in
+bound is 128, and the `check-state-ports` gate plus boundary cases in
 `custody-exec` cover it.
 
 ### 12.9 Reuse-index addition
 
 | Group | Package / capability | Reuse decision |
 |---|---|---|
-| MASH / MSHS-2 (node) | `totem-node-new-crypto` MSHS-2 verifier | **Conditional direct** for capital authorization at the OPEN/CLOSE boundary; node-side, consumed via `kissvm`/`identity`/`authority`/`agent-policy`; not a package (see RFC-049) |
+| Capital policy (MAST) | `kissvm` MAST branch set committed as `policyRoot` | **Direct** for capital authorization at the OPEN/CLOSE boundary; native `SIGNEDBY` + state conditions, no node-level scheme (see RFC-049) |
 
 ### 12.10 Signature-model fidelity (implemented)
 

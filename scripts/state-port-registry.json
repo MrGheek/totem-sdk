@@ -1,20 +1,11 @@
 {
-  "version": 1,
-  "description": "State-port registry (RFC-048 §12.6, RFC-049 §5). Ports are bytes 0–255. MSHS-2 (MASH) reserves the top band; no SAMESTATE range may span it. Bands may overlap across coin classes (ports are per-coin namespaces), never across the MSHS boundary.",
-  "mshsFloor": 230,
-  "mshsBand": {
-    "from": 230,
-    "to": 255,
-    "owner": "node (MASH / MSHS-2)",
-    "notes": "bundleBase = 256 - (4 + k) = 230 (k=22). Header R/ROOTS_BLOB/SECRETS_BLOB/TREE_SIG at 230-233; PROOF at 234-255. The node refuses any tx with state in 230..255.",
-    "samestateRule": "MUST NOT span this band (R-MASH-3)"
-  },
+  "version": 2,
+  "description": "State-port registry (RFC-048 §12.6). Ports are bytes 0–255. Bands may overlap across coin classes (ports are per-coin namespaces). No band is reserved for a node-level signature scheme: authorization is native KISSVM (SIGNEDBY/MULTISIG over the terms digest).",
   "bands": [
     { "id": "legacy", "from": 0, "to": 99, "owner": "legacy scripts, statechain", "notes": "general/legacy state ports" },
-    { "id": "mash-committed-state", "from": 0, "to": 1, "owner": "node (MASH committed-state carrier)", "notes": "MSHS-2 committed-owner-v1: STATE(0)=current state preimage, STATE(1)=signed successor. Only used in committed mode (the state root is also committed into the locking script)." },
     { "id": "omnia-control", "from": 100, "to": 119, "owner": "omnia*", "notes": "channel/factory control (100 SETTLEMENT, 101 SEQUENCE, 102 COMMITMENT, 103 escape)" },
     { "id": "omnia-programs", "from": 120, "to": 183, "owner": "omnia (program.ts)", "notes": "channel program ports (COUNTER 120-122, METER 130-133, HTLC 140-144, VAULT 150-152, TREASURY 160-164, MEMBERSHIP 170-172, ASSET 180-183)" },
-    { "id": "omnia-share", "from": 128, "to": 229, "owner": "omnia-factory, vtxo", "notes": "per-party share band, base 128 (POOL_SHARE_PORT_BASE / FACTORY_BALANCE_PORT_BASE); capped below the MSHS floor 230 → max 102 parties" }
+    { "id": "omnia-share", "from": 128, "to": 255, "owner": "omnia-factory, vtxo", "notes": "per-party share band, base 128 (POOL_SHARE_PORT_BASE / FACTORY_BALANCE_PORT_BASE); the cap is the 256-port space itself → max 128 parties" }
   ],
   "packages": {
     "statechain": { "coinClass": "statechain", "bands": ["legacy"] },
@@ -22,62 +13,18 @@
     "omnia-factory": { "coinClass": "factory", "bands": ["omnia-control", "omnia-share"] },
     "vtxo": { "coinClass": "vtxo", "bands": ["omnia-control", "omnia-share"] }
   },
-  "mashModes": {
-    "_note": "Per-coin (per-address) deployment policies over one PK_ROOT and a SHARED lifetime counter (Q_MAX = 2^28). Both modes are available at once across a system — wallet for Omnia/capital coins, committed for state coins; they are mutually exclusive only on the SAME coin.",
-    "wallet": {
-      "outer": "MAST 0x<policyRoot>",
-      "statePorts": ["mshs"],
-      "txShape": "multi-input/output; recovery branches allowed",
-      "notes": "Default. MASH bundle in STATE 230-255; app state free. Used by the composite table."
-    },
-    "committed-owner-v1": {
-      "outer": "LET stateroot=0x<sha3(state)> MAST 0x<policyRoot>",
-      "statePorts": ["mash-committed-state", "mshs"],
-      "txShape": "exactly 1 input, 1 output, no recovery branches; successor commits STATE(1) and preserves the amount; current+next <= 24 KiB",
-      "notes": "State root committed into the locking script. Owner-authoritative single-owner state carrier (identity/credential coin, state-root anchor, RFC-051 committed facts). Not composable with multi-party Omnia scripts and not compatible with P-EXIT on the SAME coin (recovery branch forbidden); still used alongside wallet-mode coins in the same system. Excluded from same-coin composites."
-    }
-  },
   "shareBases": {
     "omnia-factory": { "export": "FACTORY_BALANCE_PORT_BASE", "expected": 128 },
     "vtxo": { "export": "POOL_SHARE_PORT_BASE", "expected": 128 }
   },
   "instructionBudget": {
     "kissvmMaxInstructions": 1024,
-    "mashWalletEnvelope": { "base": 795, "perExtraInput": 12, "perExtraOutput": 37 },
-    "notes": "MASH wallet-mode envelope = 795 + 12*(inputs-1) + 37*(outputs-1) (mshs2_modes.hpp, depth-15). A composite's MASH envelope + Omnia script ops MUST stay <= kissvmMaxInstructions; that is why the verifier is a MAST dispatch (R-MASH-5), not inlined."
-  },
-  "composites": {
-    "mash+omnia-channel": {
-      "coinClass": "channel",
-      "instructionBudget": "ok",
-      "participants": [
-        { "id": "mash", "bands": ["mshs"] },
-        { "id": "omnia", "bands": ["omnia-control", "omnia-programs"] }
-      ]
-    },
-    "mash+omnia-factory": {
-      "coinClass": "factory",
-      "instructionBudget": "ok",
-      "instructionBudgetNote": "Model B is feasible with the O(1) pre-signed distribution escape (`buildFactoryDistributionScript`): MASH envelope 795 + ~60-76 op bound <= 1024. The per-party-escape `buildFactoryScript` is O(N) and exceeds the budget (N=2 -> 247, N=10 -> 2015), so MASH-aware factory coins MUST use the distribution escape.",
-      "participants": [
-        { "id": "mash", "bands": ["mshs"] },
-        { "id": "omnia-factory", "bands": ["omnia-control", "omnia-share"] }
-      ]
-    },
-    "mash+vtxo": {
-      "coinClass": "vtxo",
-      "instructionBudget": "ok",
-      "participants": [
-        { "id": "mash", "bands": ["mshs"] },
-        { "id": "vtxo", "bands": ["omnia-control", "omnia-share"] }
-      ]
-    }
+    "notes": "Every value-bearing script must stay within the KISSVM instruction budget. Authorization is a native SIGNEDBY/MULTISIG check (single-digit ops), so the budget is spent on state and payment conditions rather than on a signature verifier."
   },
   "rules": [
-    "R-MASH-1: MASH state lives only in the MSHS band (>= 230); no other package may allocate there.",
-    "R-MASH-2: Omnia variable-length bands (party shares) MUST be allocated below the MSHS floor (base 128).",
-    "R-MASH-3: No SAMESTATE range may span the MSHS band.",
-    "R-MASH-4: A composite (MASH + Omnia + MAST) transaction MUST publish a port-allocation table and pass an instruction-budget check.",
-    "R-MASH-5: Omnia scripts MUST NOT embed the full MASH verifier in the update path."
+    "R-PORT-1: No band is reserved for a node-level scheme; every port 0–255 may be claimed by a package band.",
+    "R-PORT-2: Variable-length bands (party shares) MUST be allocated contiguously from their declared base.",
+    "R-PORT-3: No STATE/PREVSTATE port may exceed 255, and no SAMESTATE range may address ports outside the declared bands.",
+    "R-PORT-4: A composite transaction MUST publish a port-allocation table and pass the instruction-budget check."
   ]
 }

@@ -3,12 +3,12 @@
 Status: Draft for architectural review — boundary/interface spec; P-EXIT first shape implemented (2026-10-20)
 Created: 2026-10-18
 Authors: Totem SDK Contributors
-Depends on: RFC-007 (Storage), RFC-017 (Decision Receipt Graph), RFC-019 (Governed Commerce), RFC-021–023 (Industrial/Physical), RFC-035 (Peer Coordination), RFC-036 (Settlement Verification), RFC-039 (Custody Conformance), RFC-047 (Experience), RFC-048 (Omnia Primitive Completeness), RFC-049 (MASH × Omnia × Eefi), RFC-051 (AI-Proposed Committed Facts)
+Depends on: RFC-007 (Storage), RFC-017 (Decision Receipt Graph), RFC-019 (Governed Commerce), RFC-021–023 (Industrial/Physical), RFC-035 (Peer Coordination), RFC-036 (Settlement Verification), RFC-039 (Custody Conformance), RFC-047 (Experience), RFC-048 (Omnia Primitive Completeness), RFC-049 (Native Capital Authorization), RFC-051 (AI-Proposed Committed Facts)
 Touches (proposed): generic contracts in `kissvm`/`recursive-mast`, `omnia`/`omnia-pool`, `authority`/`agent-policy`, `proof`/`proofgraph`, `identity`/`manifest`, `lookup-*`, `storage`; the Eefi product layer above them
 
 > **Positioning.** RFC-047/048/049 are **preconditions**, not the Eefi product specification.
 > This RFC is the Eefi **boundary and interface** spec: it defines the product/market/risk layer
-> that composes MASH capital authorization, Omnia execution, and Totem evidence/governance — and
+> that composes native capital authorization, Omnia execution, and Totem evidence/governance — and
 > it names the primitives that MUST exist before each Eefi product can be claimed.
 >
 > **Scope.** Architecture and interfaces only. No implementation is authorised by this RFC.
@@ -27,7 +27,7 @@ it provides **reusable contracts** beneath a thin Eefi product layer.
 | System | Owns | Does NOT own |
 |---|---|---|
 | Totem substrate (`identity`, `proof`, `proofgraph`, `authority`, `agent-policy`, `storage`, `lookup-*`) | identity, evidence, policy, durability, discovery | money movement |
-| MASH (node, MSHS-2) | **capital authorization** at OPEN/CLOSE boundaries | channel operation, product logic |
+| MAST policy (native KISSVM) | **capital authorization** at OPEN/CLOSE boundaries | channel operation, product logic |
 | Omnia (`omnia*`) | financial execution: funding, updates, routing, factories, splice, settlement, recovery | pricing, risk, product terms |
 | **Eefi** (this RFC) | **product/market/risk economics** and product governance | identity, proofs, custody, execution |
 
@@ -39,21 +39,21 @@ Financial conditions are enforced in three distinct places; conflating them is t
 
 | Stage | Enforcer | Boundary |
 |---|---|---|
-| **OPEN — Capital authorization** | MASH + MAST + KISSVM | which capital may enter, permitted assets/counterparties, collateral, maturity, caps |
+| **OPEN — Capital authorization** | MAST + KISSVM | which capital may enter, permitted assets/counterparties, collateral, maturity, caps |
 | **UPDATE — Financial state machine** | Omnia programs + co-signed state + agent-policy | interest, repayments, meter readings, margin, credit drawdown, HTLCs |
-| **CLOSE — Settlement rights** | Omnia dispute/settlement + MASH-controlled recipients | principal return, fee sharing, waterfall, escrow release, recovery |
-| **After close** | MASH destination wallet | rollover / reinvestment / withdrawal policy (cannot retroactively change the close payout) |
+| **CLOSE — Settlement rights** | Omnia dispute/settlement + policy-committed recipients | principal return, fee sharing, waterfall, escrow release, recovery |
+| **After close** | committed destination wallet | rollover / reinvestment / withdrawal policy (cannot retroactively change the close payout) |
 
-**Critical:** MASH funding does **not** authorize Omnia's off-chain updates. Omnia updates and
+**Critical:** a capital policy does **not** authorize Omnia's off-chain updates. Omnia updates and
 settlement require **both** participants' signatures; a unilateral close broadcasts a
-**previously co-signed** close package (RFC-039). An OPEN-stage MASH policy governs entry of
+**previously co-signed** close package (RFC-039). An OPEN-stage policy governs entry of
 capital, not the channel's internal state machine.
 
 ### 2.1 Integration models
 
-- **Model A — MASH-governed channel boundaries (first).** MASH controls funding and settlement
+- **Model A — policy-governed channel boundaries (first).** The policy controls funding and settlement
   destination wallets; existing Omnia scripts unchanged.
-- **Model B — MASH-aware Omnia contracts.** Funding/update/settlement scripts embed MAST policy
+- **Model B — policy-aware Omnia contracts.** Funding/update/settlement scripts embed MAST policy
   commitments and enforce additional invariants. More powerful; new protocol work + consensus
   tests + financial review.
 
@@ -104,10 +104,10 @@ quorum, freshness and an objective value comparison — the **cooperative/attest
 `buildOracleExerciseCovenant` (commit the observation at funding; the beneficiary exercises alone).
 Still open: the product economics around the bond and the oracle policy/quorum runtime.
 
-**Committed-state MASH is incompatible with P-EXIT.** A committed-owner-v1 MSHS-2 coin (RFC-049 §5.5)
-is **1-in/1-out with no recovery branches**, and commits its state root into the locking script.
-P-EXIT *is* a recovery/exercise branch. So a Gen-2/3 product's coin MUST use **wallet**-mode MASH (or
-none), never committed mode — the two are mutually exclusive on the same coin.
+**Single-owner committed-state coins are incompatible with P-EXIT.** A coin that commits its state
+root into the locking script is **1-in/1-out with no recovery branches**. P-EXIT *is* a
+recovery/exercise branch. A product coin therefore either carries committed state or a P-EXIT
+recovery branch — never both on the same coin.
 
 ---
 
@@ -128,8 +128,8 @@ Mapping Eefi needs → the RFC-048 primitives that must land first:
 Two RFC-048 details remain load-bearing: (a) Omnia program injection is update-path logic — a
 credit/derivative program **must not assume** its predicates constrain the **final settlement
 payout** (verify separately); (b) composite scripts need state-port + instruction-budget checks
-(RFC-048 §12, RFC-049 §5) — MASH uses ports **230–255** and a large KISSVM budget, so the verifier
-must be a canonical MAST dispatch (it MAY authorize updates, per R-MASH-5, but never inlined).
+(RFC-048 §12, RFC-049 §7) — authorization is native (`SIGNEDBY`/`MULTISIG`), so the 1,024-op budget
+belongs to the product conditions, not to a signature verifier.
 
 ---
 
@@ -139,12 +139,12 @@ Generic contracts live in the SDK (kissvm templates + thin types); **products** 
 layer. Proposed:
 
 ```ts
-// 1) Capital: binds MASH authorization to Omnia terms + settlement rights.
+// 1) Capital: binds the capital policy to Omnia terms + settlement rights.
 interface EefiCapitalAgreement {
   version: 'eefi-capital/v1';
   termsHash: string;                 // MUST be bound wherever enforcement occurs, never stored-only
   funding: {
-    mashPolicyRoot: string;
+    policyRoot: string;
     allowedProgramHash: string;
     assetId: string;
     maxAmountAtoms: string;
@@ -212,14 +212,14 @@ market agreement and the capital agreement are **layered**, not merged.
 
 ## 6. Normative invariants
 
-- **Funding invariant.** A MASH funding authorization can only deploy the approved amount and
+- **Funding invariant.** A capital authorization can only deploy the approved amount and
   asset into the **exact** committed channel or escrow terms.
 - **Operation invariant.** Every valid Omnia state transition preserves the applicable financial
   obligations, balances, collateral and sequence rules.
 - **Settlement invariant.** Every reachable close, timeout, dispute, liquidation or recovery path
   pays only the rightful beneficiaries and **never depends on an unavailable counterparty** for a
   promised unilateral exit (P-EXIT).
-- **Permissionless (RFC-049 §2).** No global MASH requirement; no protocol-wide whitelist; no
+- **Permissionless (RFC-049 §2).** No global capital-policy requirement; no protocol-wide whitelist; no
   mandatory central policy issuer; no mandatory oracle for ordinary channels; no privileged
   operator. *Policy-constrained ≠ permissioned.*
 - **Non-removal (RFC-048 §12.5).** Any committed-set entitlement encoding preserves per-holder
@@ -247,7 +247,7 @@ fixed return is a separate counterparty/collateral obligation).
 
 **Generation 3 — Derivatives & structured products:** Collateralized Forwards · Options ·
 Parametric Coverage · Senior/Junior LP Tranches · Interest-Rate Swaps · Cash-Settled Futures.
-MASH supplies multiple committed authorization/recovery branches; derivative math, margin, price
+The policy supplies multiple committed authorization/recovery branches; derivative math, margin, price
 discovery, collateralization and liquidation remain **Eefi**, and all depend on P-EXIT + oracle +
 collateral covenants. Earliest viable: a **fully collateralized, fixed-expiry option** (bounded
 obligation) — but only with a non-cooperative exercise right.
@@ -255,7 +255,7 @@ obligation) — but only with a non-cooperative exercise right.
 ### 7.1 Pooled-capital gate (normative)
 
 “Pooled capital” means any shared fund-bearing output or ledger with third-party
-deposits or entitlements: LP deposits, shared VTXO/factory outputs, MASH
+deposits or entitlements: LP deposits, shared VTXO/factory outputs, policy-governed
 treasuries, or pooled liquidity used for Eefi products.
 
 Pooled capital MUST NOT be enabled, advertised, or deployed with third-party
@@ -288,7 +288,7 @@ uses no pooled VTXO/factory output; pooled liquidity remains blocked.
 
 | # | Product | Rationale |
 |---|---|---|
-| 1 | MASH Conditional Liquidity Corridors | Best reuse (channels, routing, funding, agent-policy) |
+| 1 | Conditional Liquidity Corridors | Best reuse (channels, routing, funding, agent-policy) |
 | 2 | Autonomous Treasury & Liquidity Manager | Governed machine capital deployment/rebalancing |
 | 3 | Private RFQ Exchange | Extends signed negotiation + HTLC execution |
 | 4 | Fixed-Term Liquidity Leases | First true entitlement needing a return-of-capital covenant |
@@ -301,7 +301,7 @@ uses no pooled VTXO/factory output; pooled liquidity remains blocked.
 > **Sequencing update (RFC-054).** The private spot exchange (item 3) is moved
 > ahead of items 1–2 as the **first** Gen-1 milestone: it is the simplest real
 > obligation, and it proves quotes, reservations, atomic settlement and
-> settlement evidence without MASH, pooled VTXO or credit. Items 1, 2 and 4 and
+> settlement evidence without a capital policy, pooled VTXO or credit. Items 1, 2 and 4 and
 > Machine Prepaid Accounts follow it. See RFC-054 §12.
 
 Generic reservation, proof verification, recovery and settlement contracts stay **beneath** the
@@ -312,9 +312,9 @@ product layer and are shared across products.
 ## 9. The decisive integration test (gates Gen-1)
 
 ```
-MASH treasury → conditional Omnia funding → repeated channel updates →
+policy-governed treasury → conditional Omnia funding → repeated channel updates →
 counterparty disappears → unilateral close using the agreed recoverable state →
-proceeds returned to a MASH vault → independent balance reconciliation
+proceeds returned to the policy-governed vault → independent balance reconciliation
 ```
 
 Adversarial variants: funding rejected outside the agreed terms; splice preserves the recovery
@@ -382,7 +382,7 @@ identity/authorization, or is an inter-package message the two sides must agree 
 | Multi-branch policy | `recursive-mast` | drawdown / recovery / liquidation / emergency branches | no operator-discretion path | P-EXIT shape |
 | Product governance | `governance` | `governanceRef` in the settlement policy | governs the **product**, not the network | structured LP tranches |
 | Consent surface | `connect`, `wallet-adapter` | financial approval request | human/agent consent with terms context | user-facing protocol |
-| Key / root lifecycle | `wots-lease`, MASH (node) | key-use budget + rotation; MASH-root lifecycle | no key exhaustion; roots bound per stage | liveness failure risk (RFC-049 Q5) |
+| Key lifecycle | `wots-lease` | key-use budget + rotation at capacity | bounded exhaustion, rotation is an operating step | liveness failure risk (RFC-049 §10) |
 | Evidence home | `proof`, `proofgraph`, `proof-integritas` | financial facts / lineage / anchoring | **single** home, no parallel evidence | avoid duplication (RFC-048 OMP-17/18/26) |
 | Discovery / eligibility | `lookup-*`, `manifest`, `identity` | counterparty/device discovery + manifest eligibility | permissionless; eligibility is a **product choice** | Eefi doc §2 |
 
@@ -392,7 +392,7 @@ Mandate chain) are **RFC-051** and MUST be applied to every committed Eefi outco
 ---
 
 **Bottom line.** Eefi is not "more Omnia packages". It is a thin product layer over a substrate
-that already provides identity, proofs, policy, storage and (with MASH) capital authorization and
+that already provides identity, proofs, policy, storage and capital authorization and
 (with Omnia) execution. The breakthrough is making the **economic rights around an Omnia channel
 precise, conditional, independently enforceable and recoverable** — which reduces to **P-EXIT +
 objective conditions + non-removal custody**. Build those first; the products follow.

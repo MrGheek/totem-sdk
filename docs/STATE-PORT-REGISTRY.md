@@ -1,69 +1,60 @@
-# State-Port Registry
+# State-port registry
 
-Status: **normative for the MSHS boundary; declarative for Omnia bands.** Machine-checked by
-[`scripts/check-state-ports.mjs`](../scripts/check-state-ports.mjs) against
-[`scripts/state-port-registry.json`](../scripts/state-port-registry.json) (`npm run validate:ports`).
+Ports are bytes (`0–255`) and are **per-coin namespaces**: two packages may use the same port
+number on different coins, but a single coin's scripts must not overlap unless the package declares
+it.
 
-Sources: RFC-048 §12, RFC-049 §5, node RFC-0001 (MSHS-2 port reservation).
+No band is reserved for a node-level signature scheme. Authorization is native KISSVM
+(`SIGNEDBY`/`MULTISIG` over the terms digest), so the whole port space is available to package
+bands.
 
----
+Machine-readable source: [`scripts/state-port-registry.json`](../scripts/state-port-registry.json),
+enforced by `npm run validate:ports` (`scripts/check-state-ports.mjs`).
 
-## 1. Why this exists
+## Bands
 
-Minima state variables are addressed by **ports**, and ports are **bytes (0–255)** — a scarce,
-fixed namespace. MSHS-2 (MASH) authorization reserves the **top band**, and a Direct-Mode script
-MUST NOT put that band inside any `SAMESTATE` range. Omnia's variable-length bands (per-party
-shares) grow with the number of participants, so where they start decides how many parties fit
-before colliding with MSHS. This registry makes the allocation explicit and gated so a composite
-(MASH + Omnia + MAST) transaction can be checked, not guessed.
-
-## 2. Ports are per-coin namespaces
-
-Two scripts on **different coins** may reuse the same port numbers — a port is a slot on *that*
-coin. Bands therefore may overlap **across coin classes** (e.g. `omnia-programs` and `omnia-share`
-overlap), and this is not a collision. What is never allowed is a band crossing the MSHS boundary,
-or a `SAMESTATE` range spanning it.
-
-## 3. Bands
-
-| Band | Range | Owner | Notes |
+| Id | Range | Owner | Notes |
 |---|---|---|---|
-| `legacy` | 0–99 | legacy scripts, `statechain` | general/legacy state ports |
-| `omnia-control` | 100–119 | `omnia*` | channel/factory control — `100` SETTLEMENT, `101` SEQUENCE, `102` COMMITMENT, `103` escape |
-| `omnia-programs` | 120–183 | `omnia` (`program.ts`) | COUNTER 120–122, METER 130–133, HTLC 140–144, VAULT 150–152, TREASURY 160–164, MEMBERSHIP 170–172, ASSET 180–183 |
-| `omnia-share` | 128–229 | `omnia-factory`, `vtxo` | per-party share band, **base 128** (max 102 parties) |
-| **MSHS-2** | **230–255** | **node (MASH / MSHS-2)** | reserved — header `R/ROOTS_BLOB/SECRETS_BLOB/TREE_SIG` at 230–233, `PROOF` at 234–255; **no `SAMESTATE` range may span this band** |
+| `legacy` | 0–99 | legacy scripts, statechain | general/legacy state ports |
+| `omnia-control` | 100–119 | `omnia*` | 100 settlement, 101 sequence, 102 commitment, 103 escape |
+| `omnia-programs` | 120–183 | `omnia` (`program.ts`) | counter 120–122, meter 130–133, HTLC 140–144, vault 150–152, treasury 160–164, membership 170–172, asset 180–183 |
+| `omnia-share` | 128–255 | `omnia-factory`, `vtxo` | per-party shares, base 128 → **max 128 parties** |
 
-## 4. Rules
+## Package assignment
 
-- **R-MASH-1** — MASH state lives only in the MSHS band (≥ 230); no other package may allocate there.
-- **R-MASH-2** — Omnia variable-length bands (party shares) MUST be allocated below the MSHS floor (base 128).
-- **R-MASH-3** — no `SAMESTATE` range may span the MSHS band.
-- **R-MASH-4** — a composite (MASH + Omnia + MAST) transaction MUST publish a port-allocation table and pass an instruction-budget check.
-- **R-MASH-5** — Omnia scripts MUST NOT embed the full MASH verifier in the update path.
+| Package | Coin class | Bands |
+|---|---|---|
+| `statechain` | statechain | `legacy` |
+| `omnia` | channel | `omnia-control`, `omnia-programs` |
+| `omnia-factory` | factory | `omnia-control`, `omnia-share` |
+| `vtxo` | vtxo | `omnia-control`, `omnia-share` |
 
-## 5. Package → bands
+## Share bases
 
-| Package | Coin class | Declared bands | Share base |
-|---|---|---|---|
-| `statechain` | statechain | `legacy` | — |
-| `omnia` | channel | `omnia-control`, `omnia-programs` | — |
-| `omnia-factory` | factory | `omnia-control`, `omnia-share` | `FACTORY_BALANCE_PORT_BASE = 128` |
-| `vtxo` | vtxo | `omnia-control`, `omnia-share` | `POOL_SHARE_PORT_BASE = 128` |
+| Package | Export | Value |
+|---|---|---|
+| `omnia-factory` | `FACTORY_BALANCE_PORT_BASE` | 128 |
+| `vtxo` | `POOL_SHARE_PORT_BASE` | 128 |
 
-## 6. What the gate enforces
+The participant/holder cap is the port space itself:
 
-1. **Registry integrity** — bands within 0–255, none crossing the MSHS floor, MSHS band exactly `[230, 255]`, unique ids, package references valid.
-2. **In-band scripts** — every `STATE(...)`/`PREVSTATE(...)` port emitted by a gated package falls inside the bands declared for that package (and ≤ 255).
-3. **No MSHS-spanning `SAMESTATE`** (R-MASH-3).
-4. **Declared share bases** match the package constants.
-5. **Builders refuse out-of-band ports** (party count capped so share ports stay below the floor).
+```ts
+STATE_PORT_COUNT = 256;
+FACTORY_MAX_PARTICIPANTS = STATE_PORT_COUNT - FACTORY_BALANCE_PORT_BASE; // 128
+POOL_MAX_HOLDERS        = STATE_PORT_COUNT - POOL_SHARE_PORT_BASE;       // 128
+```
 
-## 7. Adding a band
+## Rules
 
-1. Add the band to `scripts/state-port-registry.json` (range, owner, notes) — below the MSHS floor.
-2. Register the owning package (or coin class) under `packages`/`shareBases`.
-3. Run `npm run validate:ports`; the gate fails if any emitted port is outside the declared bands.
+- **R-PORT-1** — No band is reserved for a node-level scheme; every port `0–255` may be claimed.
+- **R-PORT-2** — Variable-length bands (party shares) are allocated contiguously from their base.
+- **R-PORT-3** — No `STATE`/`PREVSTATE` port may exceed 255, and no `SAMESTATE` range may address
+  ports outside the declared bands.
+- **R-PORT-4** — A composite transaction must publish a port-allocation table and pass the
+  instruction-budget check.
 
-Phase 0 open item: confirm the **exact** MSHS-2 range endpoints from the node and, if a composite
-script is added, publish its port-allocation table (R-MASH-4).
+## Instruction budget
+
+Every value-bearing script must stay within the KISSVM limit (`1024` instructions). Native
+authorization costs a handful of them, so the budget is spent on state and payment conditions
+rather than on a signature verifier.

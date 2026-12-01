@@ -3,7 +3,7 @@
 Status: Draft for architectural review — proposed, not merged for implementation
 Created: 2026-10-18
 Authors: Totem SDK Contributors
-Depends on: RFC-012 (Decision Runtime), RFC-014 (Wallet/Connect), RFC-017 (Decision Receipt Graph), RFC-019 (Governed Commerce), RFC-021 (Industrial Catalogue Decision Binding), RFC-023 (Physical Effect ), RFC-047 (Experience), RFC-048 (Omnia Primitive Completeness), RFC-049 (MASH × Omnia × Eefi), RFC-050 (Eefi Product Architecture)
+Depends on: RFC-012 (Decision Runtime), RFC-014 (Wallet/Connect), RFC-017 (Decision Receipt Graph), RFC-019 (Governed Commerce), RFC-021 (Industrial Catalogue Decision Binding), RFC-023 (Physical Effect ), RFC-047 (Experience), RFC-048 (Omnia Primitive Completeness), RFC-049 (Native Capital Authorization), RFC-050 (Eefi Product Architecture)
 Touches (proposed): `decision`, `intelligence`, `qvac`, `authority`, `agent-policy`, `manifest`/`identity`, `proof`/`proofgraph`, `edge`/`act-core`; consumed by `omnia*`, Eefi, and Experience
 
 > **Positioning.** RFC-051 is the SDK-wide contract for **how non-deterministic AI output binds
@@ -38,7 +38,7 @@ inference treated as truth, metadata masquerading as committed input, and no uni
 | Intelligence / QVAC | compute or infer (non-deterministic) |
 | Memory (RFC-047 §30) | retrieve derived context |
 | Authority / agent-policy | determine what is permitted and reserve its effects |
-| Covenants / MASH | enforce the authorization condition on-chain |
+| Covenants | enforce the authorization condition on-chain |
 | **This RFC** | the **contract** by which Decision/Inference/Memory become **committed facts** (never authority, never truth) |
 
 ---
@@ -54,11 +54,11 @@ inference treated as truth, metadata masquerading as committed input, and no uni
 > **CFR-2.** A committed fact references its **producer receipt** and its **digest-bound inputs**.
 > A signed receipt or a digest proves **integrity and provenance**, not truth or correctness.
 
-> **CFR-3.** No AI artifact grants spend authority. Authorization is **mandate + covenant/MASH**,
+> **CFR-3.** No AI artifact grants spend authority. Authorization is **mandate + covenant**,
 > cryptographic and non-discretionary.
 
-**A concrete on-chain carrier for committed facts.** The MSHS-2 **committed-owner-v1** mode
-(RFC-049 §5.5) is a ready-made home for digest-bound facts: the locking script commits
+**A concrete on-chain carrier for committed facts.** A **single-owner committed-state** coin
+(RFC-048 §12.5) is a ready-made home for digest-bound facts: the locking script commits
 `stateroot = SHA3(state)`, `STATE(0)` reveals the preimage, and the successor re-embeds the next root
 (1-in/1-out, no recovery branches). A committed fact that must influence a committed outcome can ride
 in that state preimage — the `stateroot` *is* the digest binding. (Note: because committed mode
@@ -138,11 +138,11 @@ interface CommittedMandateRef {
   identityRef: string;              // manifest/identity (who)
   mandateRef: string;               // authority mandate (what is permitted)
   grantRef?: string;                // agent-policy grant (bounded autonomy)
-  covenantRef?: string;             // MASH / KISSVM covenant that enforces the condition
+  covenantRef?: string;             // KISSVM covenant that enforces the condition
 }
 ```
 
-The authorization chain is **identity → authority mandate → agent-policy grant → covenant/MASH**.
+The authorization chain is **identity → authority mandate → agent-policy grant → covenant**.
 The committed object (Omnia program / Eefi capital agreement) carries the `mandateRef`/`grantRef`
 so authorization is reproducible and **never discretionary**. Wallet consent (RFC-014 approvals)
 is the human/agent-facing end of this chain.

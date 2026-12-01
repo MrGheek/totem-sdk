@@ -316,18 +316,14 @@ export function factoryPartyRootStateVariable(root: string): { port: number; val
   return { port: FACTORY_PARTY_ROOT_PORT, value: '0x' + raw, type: 'hex' };
 }
 
-/** State port base for per-party allocations: party k ⇒ `base + k` (below the MSHS floor). */
+/** State port base for per-party allocations: party k ⇒ `base + k`. */
 export const FACTORY_BALANCE_PORT_BASE = 128;
 
-/** Lowest port reserved for MSHS-2 (MASH); Omnia ports MUST stay below this.
- *  The node installs the MASH authorization bundle at ports **230–255**
- *  (`bundleBase = 256 − (4 + k) = 230`): the header R / ROOTS_BLOB /
- *  SECRETS_BLOB / TREE_SIG at 230–233 and PROOF at 234–255. A composite
- *  MASH + Omnia coin must therefore keep Omnia ports ≤ 229. */
-export const MSHS_PORT_FLOOR = 230;
+/** State ports are bytes: 0–255. */
+export const STATE_PORT_COUNT = 256;
 
-/** Maximum participants whose balance ports remain below the MSHS floor. */
-export const FACTORY_MAX_PARTICIPANTS = MSHS_PORT_FLOOR - FACTORY_BALANCE_PORT_BASE;
+/** Maximum participants whose balance ports fit the state-port space. */
+export const FACTORY_MAX_PARTICIPANTS = STATE_PORT_COUNT - FACTORY_BALANCE_PORT_BASE;
 
 export interface FactoryScriptOptions {
   /** Reserved for callers; the escape block is carried in STATE(103) at funding. */
@@ -422,7 +418,7 @@ export function buildFactoryScript(
   }
   if (participants.length > FACTORY_MAX_PARTICIPANTS) {
     throw new Error(
-      `Factory supports at most ${FACTORY_MAX_PARTICIPANTS} participants (got ${participants.length}) — balance ports would reach the MSHS-2 band (≥${MSHS_PORT_FLOOR})`,
+      `Factory supports at most ${FACTORY_MAX_PARTICIPANTS} participants (got ${participants.length}) — balance ports would exceed the ${STATE_PORT_COUNT}-port state space`,
     );
   }
   const count = participants.length;

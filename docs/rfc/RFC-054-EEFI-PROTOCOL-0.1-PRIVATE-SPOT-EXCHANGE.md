@@ -4,7 +4,7 @@ Status: Draft — v1 **protocol core implemented** in `@totemsdk/eefi` (quote ac
 Created: 2026-10-20
 Authors: Totem SDK Contributors
 Depends on: RFC-036 (Settlement Verification), RFC-048 (Omnia Primitive Completeness), RFC-050 (Eefi Product Architecture), RFC-053 (Eefi Generic Contracts)
-References: RFC-035 (Peer Coordination), RFC-039 (Custody Conformance), RFC-038 (VTXO Operator — deferred), RFC-049 (MASH — **not required** for v1)
+References: RFC-035 (Peer Coordination), RFC-039 (Custody Conformance), RFC-038 (VTXO Operator — deferred), RFC-049 (capital policy — **not required** for v1)
 
 > **Positioning.** This RFC defines **Eefi Protocol 0.1**: a private, bilateral,
 > atomic **spot exchange**. It **comes before** the RFC-050 §8 Gen-1 product order
@@ -30,11 +30,11 @@ A spot swap is the simplest *real* financial obligation the substrate can expres
   funding (OMP-06) and settlement evidence (OMP-16 / RFC-036);
 - it produces a genuine financial application rather than a machine-payment
   demo;
-- it avoids MASH, P-EXIT, pooled VTXO and LP accounting entirely.
+- it avoids a capital policy, P-EXIT, pooled VTXO and LP accounting entirely.
 
-RFC-050 §8 is ordered around **capital authorisation** (MASH corridors, treasury,
+RFC-050 §8 is ordered around **capital authorisation** (MAST corridors, treasury,
 leases). That ordering is sound for capital *deployment*, but it makes the first
-milestone depend on the two least-proven layers: pooled custody and MASH. This
+milestone depend on the two least-proven layers: pooled custody and a capital policy. This
 RFC adopts the exchange-first lens: **prove settlement truth and atomic exchange
 first; capital allocation follows.**
 
@@ -61,7 +61,7 @@ first; capital allocation follows.**
 - AMMs, order books, pooled liquidity, LP fee accounting;
 - VTXO transfers, factories, virtual channels, splicing;
 - multi-hop routing (reserved for v1.1 behind Gate 3);
-- MASH/MSHS-2 capital authorisation (v1 uses ordinary wallet custody);
+- MAST capital authorisation (v1 uses ordinary wallet custody);
 - credit, interest, maturity, collateral, liquidation;
 - oracle/price feeds, derivatives, structured products;
 - anonymity/confidential amounts; route confidentiality.
@@ -259,5 +259,5 @@ pooled-capital gate in RFC-050 §7.1.
 This RFC authorises implementation of the **v1 bilateral spot-exchange profile**:
 signed quote/acceptance, exclusive reservation, atomic HTLC swap, settlement
 evidence, recovery, and the conformance tests above. It authorises no pooled
-liquidity, VTXO/factory use, MASH, credit, maturity, oracle or derivative
+liquidity, VTXO/factory use, a capital policy, credit, maturity, oracle or derivative
 product. Those remain governed by RFC-050 and later RFCs.

@@ -7,7 +7,7 @@ Scope: RFC-038, Eefi Voucher V1, M8–M18 claim policies.
 
 `transferVtxo()` changes the VTXO `owner` field off-chain. The funded pool script
 does not name that new owner: it commits a fixed holder list and fixed share
-ports (`STATE(128+k)`), capped below the MSHS floor.
+ports (`STATE(128+k)`), capped by the 256-port space.
 
 Therefore, for an arbitrary recipient:
 

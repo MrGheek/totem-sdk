@@ -22,8 +22,13 @@ export type EefiHex = string;
 export type EefiAtomAmount = string;
 
 export interface EefiFundingTerms {
-  /** MSHS-2 policy root authorising capital entry. */
-  mashPolicyRoot: EefiHex;
+  /**
+   * Root of the native MAST policy branch set that authorises capital entry.
+   * Each branch is ordinary KISSVM (`SIGNEDBY` over the terms digest, state-port
+   * conditions, counterparty checks); there is no node-level signature scheme
+   * and no reserved state-port band.
+   */
+  policyRoot: EefiHex;
   /** Hash of the exact Omnia program the capital may fund. */
   allowedProgramHash: EefiHex;
   /** Asset ID (native Minima is `0x00`). */
@@ -55,7 +60,7 @@ export interface EefiSettlementTerms {
 }
 
 /**
- * Binds MASH authorisation to Omnia terms and settlement rights.
+ * Binds capital authorisation to Omnia terms and settlement rights.
  *
  * `termsHash` is the canonical digest of `{ funding, operation, settlement }`
  * (see `eefiCapitalTermsHash`) and MUST be recomputed/verified wherever the

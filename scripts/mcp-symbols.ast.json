@@ -7596,7 +7596,7 @@
         "EefiCapitalAgreement": {
           "kind": "interface",
           "signature": "export interface EefiCapitalAgreement",
-          "doc": "Binds MASH authorisation to Omnia terms and settlement rights.\n\n`termsHash` is the canonical digest of `{ funding, operation, settlement }`\n(see `eefiCapitalTermsHash`) and MUST be recomputed/verified wherever the\nagreement is enforced — never trusted from storage alone."
+          "doc": "Binds capital authorisation to Omnia terms and settlement rights.\n\n`termsHash` is the canonical digest of `{ funding, operation, settlement }`\n(see `eefiCapitalTermsHash`) and MUST be recomputed/verified wherever the\nagreement is enforced — never trusted from storage alone."
         },
         "EefiContract": {
           "kind": "type",
@@ -12467,6 +12467,11 @@
           "signature": "canonicalSettlementAddress(party: Pick<ChannelParticipant, \"publicKeyDigest\" | \"settlementAddress\">): string",
           "doc": "Canonical settlement output address for a channel party.\n\n`settlementAddress` is the agreed address recorded in the channel's\nparticipant set (part of the channel the counterparty verified at open).\nWhen it is absent, the address is derived from the party's channel key, so it\nis always bound to that key and can never be chosen by a peer message.\n\nThe raw `publicKeyDigest` is a `SIGNEDBY` identity, not a spendable address;\npaying it directly burns the funds."
         },
+        "canonicalSettlementAddresses": {
+          "kind": "function",
+          "signature": "canonicalSettlementAddresses(parties: Pick<ChannelParticipant, \"partyId\" | \"publicKeyDigest\" | \"settlementAddress\">[]): Record<string, string>",
+          "doc": "Per-party settlement address map derived only from the channel's own parties.\n\nSettlement builders take an optional map; every caller must therefore derive\nit with this helper rather than inventing a fallback. A map built from the raw\n`publicKeyDigest` is rejected by `resolveSettlementAddresses` (a digest is not\na spendable address), which silently disabled cooperative close for every\nchannel whose parties carry no explicit `settlementAddress`."
+        },
         "resolveSettlementAddresses": {
           "kind": "function",
           "signature": "resolveSettlementAddresses(parties: ChannelParticipant[], supplied?: Record<string, string>): Record<string, string>",
@@ -12474,8 +12479,7 @@
         },
         "coinCreatedBlock": {
           "kind": "function",
-          "signature": "coinCreatedBlock(coin: ChainCoinView | null | undefined): number | null",
-          "doc": "Block height at which a coin was created, or `null` when the provider does not\nreport a usable height.\n\n`mmrentry` is an MMR leaf index, not a block height — using it as a\nconfirmation height silently treats an unconfirmed coin as deeply confirmed.\nCalling code must treat `null` as unconfirmed (fail closed)."
+          "signature": "coinCreatedBlock(coin: ChainCoinView | null | undefined): number | null"
         },
         "confirmationsAt": {
           "kind": "function",
@@ -12596,6 +12600,16 @@
           "kind": "function",
           "signature": "acceptChannel(proposal: ChannelProposal, provider?: ChainStateProvider, minConfirmations?: number, options?: AcceptChannelOptions): Promise<OmniaChannel>"
         },
+        "signChannelProposal": {
+          "kind": "function",
+          "signature": "signChannelProposal(proposal: ChannelProposal, signer: ChannelSigner, leaseProvider: WotsLeaseProvider): Promise<ChannelProposal>",
+          "doc": "OMN-162: sign a proposal with the local channel key and return a copy that\ncarries the signature. The leaf is leased/committed like any other signature."
+        },
+        "channelProposalDigest": {
+          "kind": "function",
+          "signature": "channelProposalDigest(proposal: ChannelProposal): Uint8Array",
+          "doc": "OMN-162: canonical digest of a channel proposal (signature fields excluded)."
+        },
         "updateState": {
           "kind": "function",
           "signature": "updateState(channel: OmniaChannel, delta: UpdateDelta, leaseProvider: WotsLeaseProvider, signer?: ChannelSigner, signerPort?: import(\"./custody.js\").SignerPort): Promise<UpdateStateResult>",
@@ -12713,12 +12727,26 @@
         },
         "verifyRegistryRootInState": {
           "kind": "function",
-          "signature": "verifyRegistryRootInState(state: SignedChannelState, expectedRoot: string): { valid: boolean; error?: string; }",
+          "signature": "verifyRegistryRootInState(state: SignedChannelState, expectedRoot: string, expectedPoolId?: string): { valid: boolean; error?: string; }",
           "doc": "Verify that a signed channel state announces the expected registry root.\nReturns the failure reason when the root is missing or mismatched."
         },
         "REGISTRY_ROOT_ACTION": {
           "kind": "const",
           "signature": "REGISTRY_ROOT_ACTION = 'registry_root'"
+        },
+        "REGISTRY_ROOT_STATE_PORT": {
+          "kind": "const",
+          "signature": "REGISTRY_ROOT_STATE_PORT = 140",
+          "doc": "OMN-135: state port carrying the registry root. The root must live in the\nsigned state variables, not in the free-form transition field."
+        },
+        "registryRootStateValue": {
+          "kind": "function",
+          "signature": "registryRootStateValue(root: string, poolId: string): string"
+        },
+        "registryRootStateVariables": {
+          "kind": "function",
+          "signature": "registryRootStateVariables(transition: ProgramTransition | undefined, variables: StateValue[]): StateValue[]",
+          "doc": "OMN-135: append the root/pool state variable for a registry_root transition so\nit is covered by the signed update digest."
         },
         "RegistryRootTransitionInputs": {
           "kind": "interface",
@@ -12790,10 +12818,28 @@
           "signature": "recordUnilateralUpdateCoin(channel: OmniaChannel, coinId: string, chainProvider?: ChainStateProvider, minConfirmations?: number): Promise<OmniaChannel>",
           "doc": "Record the on-chain output of the broadcast unilateral update.\n\nThe update transaction is built with the eltoo placeholder coin id, so its\noutput coin id cannot be derived locally — only the chain knows it. Until this\nis recorded, `finalizeUnilateralClose` refuses to run: finalising on an\nunfunded assumption is exactly how a premature settlement would happen.\n\nRecording also restarts the contest clock from the coin's actual inclusion\nheight, rather than from the pre-broadcast tip."
         },
+        "advanceUnilateralClose": {
+          "kind": "function",
+          "signature": "advanceUnilateralClose(channel: OmniaChannel, chainProvider: ChainStateProvider, options?: AdvanceUnilateralCloseOptions): Promise<AdvanceUnilateralCloseResult>",
+          "doc": "OMN-166 (exit path 3/5): advance a unilateral close one step.\n\n`closing_unilateral` was terminal: `recordUnilateralUpdateCoin`,\n`finalizeUnilateralClose` and `confirmUnilateralSettlement` had no caller\noutside this module, so a close could broadcast and then stop, leaving funds\nlocked in the channel coin until an operator intervened.\n\nEach call performs at most one step and is idempotent — it reads the recorded\nstate, decides which single transition is now legal, and returns the new\nchannel. Callers loop until `step` is `'none'`, inside their per-channel lock."
+        },
         "SettlementSigningRequest": {
           "kind": "interface",
           "signature": "export interface SettlementSigningRequest",
           "doc": "A settlement draft + digest offered to the counterparty for co-signing."
+        },
+        "AdvanceUnilateralCloseOptions": {
+          "kind": "interface",
+          "signature": "export interface AdvanceUnilateralCloseOptions"
+        },
+        "AdvanceUnilateralCloseResult": {
+          "kind": "interface",
+          "signature": "export interface AdvanceUnilateralCloseResult"
+        },
+        "UnilateralCloseStep": {
+          "kind": "type",
+          "signature": "export type UnilateralCloseStep = 'record' | 'finalize' | 'confirm' | 'none'",
+          "doc": "The step that advanced a unilateral close, or `'none'` when it is not time."
         },
         "executeIntent": {
           "kind": "function",
@@ -13115,6 +13161,11 @@
           "kind": "interface",
           "signature": "export interface FinalizeFactoryOpeningOptions"
         },
+        "AcceptFactoryOptions": {
+          "kind": "interface",
+          "signature": "export interface AcceptFactoryOptions",
+          "doc": "Counterparty co-signs the factory proposal.\n\nEach non-proposing participant calls this once. When ALL N parties have\nsigned (proposer via `createFactory` + N-1 counterparties via `acceptFactory`),\nthe factory transitions from `'opening'` to `'active'`.\n\nUses the full WOTS lease cycle: reserve → sign → verify → commit."
+        },
         "FactoryStatus": {
           "kind": "type",
           "signature": "export type FactoryStatus = 'opening' | 'active' | 'closing' | 'closed'"
@@ -13164,7 +13215,7 @@
         "buildFactoryScript": {
           "kind": "function",
           "signature": "buildFactoryScript(participants: FactoryParticipant[], options?: FactoryScriptOptions): string",
-          "doc": "Build the factory funding script.\n\nSpend paths:\n  - **Cooperative / checkpoint** (any time, all parties): `MULTISIG(N …)`.\n    With `enforceCheckpoints`, the successor must stay at this script, keep the\n    value and advance `STATE(104)` by exactly one.\n  - **Unilateral escape** (after the absolute block in `STATE(103)`): any single\n    party may withdraw its committed share `PREVSTATE(base+k)` to its own\n    settlement address. With a remainder, the successor keeps the script, the\n    other shares are untouched and the withdrawing port is zeroed.\n  - **Full distribution** (`settlement: 'full-distribution'`, after the same\n    block): one transaction pays **every** committed share. The covenant pins\n    the output count, each destination and each amount read from `PREVSTATE`,\n    so a broadcaster cannot redirect or resize a payout. One participant\n    signature is enough to trigger it.\n\nThe escape branches are terminal (no successor state), so the state-continuity\nassertions live in the cooperative path only.\n\nMinimum 2 participants required."
+          "doc": "Build the factory funding script.\n\nSpend paths:\n  - **Cooperative / checkpoint** (any time, all parties): `MULTISIG(N …)`.\n    With `enforceCheckpoints`, the successor must stay at this script, keep the\n    value and advance `STATE(104)` by exactly one.\n  - **Unilateral escape** (after the absolute block in `STATE(103)`): any single\n    party may withdraw its committed share `PREVSTATE(base+k)` to its own\n    settlement address. With a remainder, the successor keeps the script, the\n    other shares are untouched, the withdrawing port is zeroed, and the\n    escape clock, party root and sequence are pinned (`SAMESTATE`), so the\n    exiting party cannot rewrite the state the remaining parties rely on.\n  - **Full distribution** (`settlement: 'full-distribution'`, after the same\n    block): one transaction pays **every** committed share. The covenant pins\n    the output count, each destination and each amount read from `PREVSTATE`,\n    so a broadcaster cannot redirect or resize a payout. One participant\n    signature is enough to trigger it.\n\nA whole-share escape is terminal (one output, no successor state); a\npartial escape leaves a remainder coin whose state continuity is asserted\nin the per-party branch. The cooperative branch pins the same fields.\n\nMinimum 2 participants required."
         },
         "buildAndHashFactoryScript": {
           "kind": "function",
@@ -13211,6 +13262,11 @@
           "signature": "factoryDistributionOutputs(participants: FactoryParticipant[], tokenId?: string): FactoryDistributionOutput[]",
           "doc": "The exact payout set the pre-signed all-party distribution must contain — one\noutput per participant, paying its committed balance (RFC-048 §12.4). Its sum\nequals `factoryBalanceSetRoot(...).rootSum`."
         },
+        "factoryPayoutAddress": {
+          "kind": "function",
+          "signature": "factoryPayoutAddress(participant: Pick<FactoryParticipant, \"settlementAddress\" | \"publicKeyDigest\">): string",
+          "doc": "Canonical payout address for a factory participant (OMN-130).\n\n`settlementAddress` is an address, not a public-key digest. An Mx address is\ndecoded to its 32-byte address data; a 64-hex value is accepted as address\ndata; when absent the address is derived from the participant key. Re-hashing\na supplied address (the previous behaviour) pays an output no key controls."
+        },
         "buildFactoryDistributionScript": {
           "kind": "function",
           "signature": "buildFactoryDistributionScript(config: FactoryDistributionScriptConfig): string",
@@ -13224,7 +13280,7 @@
         "FACTORY_BALANCE_PORT_BASE": {
           "kind": "const",
           "signature": "FACTORY_BALANCE_PORT_BASE = 128",
-          "doc": "State port base for per-party allocations: party k ⇒ `base + k` (below the MSHS floor)."
+          "doc": "State port base for per-party allocations: party k ⇒ `base + k`."
         },
         "FACTORY_ESCAPE_PORT": {
           "kind": "const",
@@ -13243,8 +13299,8 @@
         },
         "FACTORY_MAX_PARTICIPANTS": {
           "kind": "const",
-          "signature": "FACTORY_MAX_PARTICIPANTS = MSHS_PORT_FLOOR - FACTORY_BALANCE_PORT_BASE",
-          "doc": "Maximum participants whose balance ports remain below the MSHS floor."
+          "signature": "FACTORY_MAX_PARTICIPANTS = STATE_PORT_COUNT - FACTORY_BALANCE_PORT_BASE",
+          "doc": "Maximum participants whose balance ports fit the state-port space."
         },
         "FACTORY_PARTY_ROOT_PORT": {
           "kind": "const",
@@ -13256,10 +13312,10 @@
           "signature": "FACTORY_BALANCE_ROOT_PORT = 112",
           "doc": "State port carrying the committed balance set-root (STATE(112)) — the MMR root\nover `(pubkey, balance)` leaves (RFC-048 §12.4). Pinned on every spend."
         },
-        "MSHS_PORT_FLOOR": {
+        "STATE_PORT_COUNT": {
           "kind": "const",
-          "signature": "MSHS_PORT_FLOOR = 230",
-          "doc": "Lowest port reserved for MSHS-2 (MASH); Omnia ports MUST stay below this.\nThe node installs the MASH authorization bundle at ports **230–255**\n(`bundleBase = 256 − (4 + k) = 230`): the header R / ROOTS_BLOB /\nSECRETS_BLOB / TREE_SIG at 230–233 and PROOF at 234–255. A composite\nMASH + Omnia coin must therefore keep Omnia ports ≤ 229."
+          "signature": "STATE_PORT_COUNT = 256",
+          "doc": "State ports are bytes: 0–255."
         },
         "scriptAddress": {
           "kind": "function",
@@ -13341,7 +13397,7 @@
         },
         "factoryCheckpointStateVariables": {
           "kind": "function",
-          "signature": "factoryCheckpointStateVariables(params: { participants: FactoryParticipant[]; allocations: Record<string, bigint>; tokenId: string; totalValue: bigint; escapeBlock: bigint | number; sequence: bigint | number; }): StateValue[]",
+          "signature": "factoryCheckpointStateVariables(params: { participants: FactoryParticipant[]; allocations: Record<string, bigint>; tokenId: string; tokenScale?: number; totalValue: bigint; escapeBlock: bigint | number; sequence: bigint | number; }): StateValue[]",
           "doc": "Build the state variables the successor factory coin must carry. Exported so\na verifier can recompute the commitment from a candidate transition."
         },
         "assertFactoryCheckpointTransition": {
@@ -13401,8 +13457,7 @@
         },
         "acceptFactory": {
           "kind": "function",
-          "signature": "acceptFactory(factory: ChannelFactory, bundle: WotsLeaseBundle, opts?: { deferCommit?: boolean; }): Promise<ChannelFactory>",
-          "doc": "Counterparty co-signs the factory proposal.\n\nEach non-proposing participant calls this once. When ALL N parties have\nsigned (proposer via `createFactory` + N-1 counterparties via `acceptFactory`),\nthe factory transitions from `'opening'` to `'active'`.\n\nUses the full WOTS lease cycle: reserve → sign → verify → commit."
+          "signature": "acceptFactory(factory: ChannelFactory, bundle: WotsLeaseBundle, opts?: AcceptFactoryOptions): Promise<ChannelFactory>"
         },
         "reallocate": {
           "kind": "function",
@@ -13416,7 +13471,7 @@
         },
         "signFactoryOpening": {
           "kind": "function",
-          "signature": "signFactoryOpening(factory: ChannelFactory, bundle: WotsLeaseBundle): Promise<FactoryOpeningSignature>",
+          "signature": "signFactoryOpening(factory: ChannelFactory, bundle: WotsLeaseBundle, opts?: { settlementAddress?: string; }): Promise<FactoryOpeningSignature>",
           "doc": "Produce this party's opening signature WITHOUT committing the lease\n(RFC-035 B2). The caller commits on `FACTORY_FINALIZED` or burns on expiry —\nmirroring the splice accept round so a peer can gather N-of-N signatures\nwithout stranding or prematurely committing one-time keys."
         },
         "verifyFactorySignature": {
@@ -13431,13 +13486,32 @@
         },
         "assertFactoryFinalized": {
           "kind": "function",
-          "signature": "assertFactoryFinalized(known: ChannelFactory, incoming: ChannelFactory, senderPublicKeyDigest?: string): ChannelFactory",
-          "doc": "Validate a peer-supplied `FACTORY_FINALIZED` transition against the locally\naccepted factory. The peer may only fill in the funding references and add\nvalid opening signatures; every term, commitment and existing signature must\nbe identical. Returns the validated factory to store."
+          "signature": "assertFactoryFinalized(known: ChannelFactory, incoming: ChannelFactory, senderPublicKeyDigest?: string, options?: FactoryFinalizedOptions): ChannelFactory",
+          "doc": "Validate a peer-supplied `FACTORY_FINALIZED` transition against the locally\naccepted factory. The peer may only fill in the funding references and add\nvalid opening signatures; every term, commitment and existing signature must\nbe identical. Returns the validated factory to store.\n\nOMN-169: pass `options.fundingEvidence` (or use\n`assertFactoryFinalizedWithChain`) so an opening cannot activate without a\nfunding coin observed at the right address, amount, token and depth."
+        },
+        "assertFactoryFinalizedWithChain": {
+          "kind": "function",
+          "signature": "assertFactoryFinalizedWithChain(known: ChannelFactory, incoming: ChannelFactory, senderPublicKeyDigest: string | undefined, chainProvider: ChainStateProvider, options?: Omit<FactoryFinalizedOptions, \"fundingEvidence\" | \"requireFundingEvidence\">): Promise<ChannelFactory>",
+          "doc": "OMN-169: the host-facing FACTORY_FINALIZED path. Reads the funding coin from\n`chainProvider`, then validates the transition with funding evidence\n**required** — an activation whose coin is missing, already spent, at the\nwrong address/value/token or below `minConfirmations` is refused.\n\nWire this where the host currently calls `assertFactoryFinalized` whenever a\nchain adapter is available:\n\n```ts\nconst validated = chainAdapter\n  ? await assertFactoryFinalizedWithChain(known, finalized, peer?.pubkey, chainAdapter)\n  : assertFactoryFinalized(known, finalized, peer?.pubkey, { allowInMemory: true });\n```\n\n`allowInMemory: true` remains the explicit opt-out for a deliberately\noff-chain factory."
+        },
+        "readFactoryFundingEvidence": {
+          "kind": "function",
+          "signature": "readFactoryFundingEvidence(chainProvider: ChainStateProvider, factory: ChannelFactory, coinId?: string | undefined): Promise<FactoryFundingEvidence | null>",
+          "doc": "Read the funding coin of `factory` as chain evidence. Returns `null` when the\ncoin is not visible (an unfunded activation), so callers fail closed."
         },
         "FactoryOpeningSignature": {
           "kind": "interface",
           "signature": "export interface FactoryOpeningSignature",
           "doc": "A co-signer's opening signature, held until the opening is confirmed."
+        },
+        "FactoryFundingEvidence": {
+          "kind": "interface",
+          "signature": "export interface FactoryFundingEvidence",
+          "doc": "OMN-169: a factory funding coin as observed on chain.\n\n`amount` is in raw atoms (the value the funding output carries); read it with\n`readFactoryFundingEvidence` rather than from a peer payload."
+        },
+        "FactoryFinalizedOptions": {
+          "kind": "interface",
+          "signature": "export interface FactoryFinalizedOptions"
         },
         "createFactoryCoordination": {
           "kind": "function",
@@ -13544,7 +13618,7 @@
         "assembleFactorySettlement": {
           "kind": "function",
           "signature": "assembleFactorySettlement(factory: ChannelFactory, draft: FactorySettlementDraft, signatures: Record<string, FactorySettlementSignature>, chainProvider?: ChainStateProvider, options?: { verify?: (sig: Uint8Array, digest: Uint8Array, pkd: string) => boolean; coinProof?: Uint8Array; }): Promise<FactorySettlementPayload>",
-          "doc": "Assemble N-of-N settlement signatures into the MULTISIG witness + payload, and\n(when a `chainProvider` is given) mine + broadcast the settlement TxPoW."
+          "doc": "Assemble N-of-N settlement signatures into the MULTISIG witness + payload, and\n(when a `chainProvider` is given) mine + broadcast the settlement TxPoW.\n\nOMN-206: the digest and broadcast hex are re-derived from\n`draft.settlementDraft`; a draft whose claimed `txDigest`/`settlementTxHex`\ndiffer from its own transaction is rejected before any signature is checked."
         },
         "FactorySettlementDraft": {
           "kind": "interface",
@@ -14301,7 +14375,7 @@
         },
         "QuoteReservationState": {
           "kind": "type",
-          "signature": "export type QuoteReservationState = 'reserved' | 'consumed' | 'released'",
+          "signature": "export type QuoteReservationState = 'reserved' | 'committed' | 'released'",
           "doc": "Quote reservations (OMN-068).\n\nAdmission validates a request against the manifest's advertised capacity, but\nthe manifest is static: without a ledger, N concurrent quotes each fit inside\ncapacity while their sum does not. The facade now reserves the provider-side\namount when it issues a quote, releases it on expiry or a failed open, and\nconsumes it atomically when a quote is redeemed.\n\nThe in-memory ledger is the default. A production provider injects an\nimplementation backed by durable storage; the interface is intentionally\nsmall so that the durable version can make `consume` a single transaction."
         },
         "createOmniaHostProviderHost": {
@@ -14389,8 +14463,12 @@
         },
         "releaseAllocation": {
           "kind": "function",
-          "signature": "releaseAllocation(params: ReleaseAllocationParams, registry: LiquidityBondRegistryState): { allocation: LiquidityAllocation; position: LiquidityPosition; registry: LiquidityBondRegistryState; recovered: boolean; }",
-          "doc": "Release an allocation and restore its position's available liquidity.\n\nOMN-114: releasing is an accounting claim that the capital came back. Without\nverified recovery evidence the allocation is parked as `settling` and the\nposition keeps its committed capital — availability only increases after\n`confirmAllocationRecovery` verifies the recovery."
+          "signature": "releaseAllocation(params: ReleaseAllocationParams, registry: LiquidityBondRegistryState): { allocation: LiquidityAllocation; position: LiquidityPosition; registry: LiquidityBondRegistryState; recovered: boolean; }"
+        },
+        "verifyAllocationRecovery": {
+          "kind": "function",
+          "signature": "verifyAllocationRecovery(verifier: AllocationRecoveryVerifier, input: { allocation: LiquidityAllocation; position: LiquidityPosition; evidenceRef: string; recoveredAmount: bigint; }): Promise<VerifiedAllocationRecovery>",
+          "doc": "OMN-150: run recovery evidence through a live verifier and return a branded\nobject. Only this helper can produce evidence that `releaseAllocation`\ntreats as recovered; a caller-supplied `verified` flag cannot."
         },
         "confirmAllocationRecovery": {
           "kind": "function",
@@ -14438,7 +14516,7 @@
         "recordPoolFee": {
           "kind": "function",
           "signature": "recordPoolFee(params: RecordPoolFeeParams, registry: LiquidityBondRegistryState): Promise<{ feeRecord: LiquidityFeeRecord; registry: LiquidityBondRegistryState; }>",
-          "doc": "Record a fee against a pool position, splitting between LP and operator.\n\n`verified` is never accepted from the caller: for an earnable source the\nearn-proof is run through the supplied `feeProofVerifier` (the same verifier\n`verifyLiquidityFeeRecord` uses) and the record is marked earnable only when\nthat verification passes. Without a verifier the record is stored unverified\n— visible for audit but never counted toward LP entitlement."
+          "doc": "Record a fee against a pool position, splitting between LP and operator.\n\nThe split comes from the pool manifest registered in `registry.pools`, never\nfrom the caller's copy (OMN-188). `verified` is never accepted from the\ncaller: for an earnable source the earn-proof is run through the supplied\n`feeProofVerifier` (the same verifier `verifyLiquidityFeeRecord` uses), and a\nmanual adjustment only becomes verified through `adjustmentVerifier`. Records\nthat fail (or skip) verification are stored for audit but never counted\ntoward LP entitlement or NAV."
         },
         "computeUnclaimedFees": {
           "kind": "function",
@@ -14467,8 +14545,8 @@
         },
         "computePoolNAV": {
           "kind": "function",
-          "signature": "computePoolNAV(pool: LiquidityPoolManifest, registry: LiquidityBondRegistryState, filter?: (position: LiquidityPosition) => boolean): PoolNAV",
-          "doc": "Compute the net asset value of a pool from its registry state.\n\nNAV is the number PIPE broadcasts as POOL_NAV, so it must be spoof-proof:\nonly positions whose funding is chain-confirmed contribute, and only fee\nrecords whose earnings are verified (or non-earnable adjustments) accrue.\nAn optional `filter` narrows which positions contribute further."
+          "signature": "computePoolNAV(pool: LiquidityPoolManifest, registry: LiquidityBondRegistryState, filter?: (position: LiquidityPosition) => boolean, now?: number): PoolNAV",
+          "doc": "Compute the net asset value of a pool from its registry state.\n\nNAV is the number PIPE broadcasts as POOL_NAV, so it must be spoof-proof:\nonly positions whose funding is chain-confirmed and whose status still\nrepresents live capital contribute, and only fee records that a verifier\nconfirmed accrue. An optional `filter` narrows which positions contribute\nfurther."
         },
         "computePoolRiskScore": {
           "kind": "function",
@@ -14488,7 +14566,7 @@
         "saveChannelSnapshot": {
           "kind": "function",
           "signature": "saveChannelSnapshot(store: ChannelSnapshotStore, channel: OmniaChannel): Promise<void>",
-          "doc": "Persist a channel's snapshot so it can be recovered later by id."
+          "doc": "Persist a channel's snapshot so it can be recovered later by id.\n\nOMN-213: persistence is a request, not a best-effort hint. A read-only store\n(no `set`) is rejected loudly instead of reporting a save that never happened\n— otherwise a newly funded channel exists only in memory and cannot be\nrecovered, contested or settled after a restart."
         },
         "ChannelSnapshotStore": {
           "kind": "interface",
@@ -15079,6 +15157,16 @@
           "signature": "parseRateToScaled(rate: string): bigint",
           "doc": "Parse a decimal rate string to a scaled bigint (SCALE = 10^8).\n\"0.95\" → 95_000_000n, \"1.5\" → 150_000_000n, \"2\" → 200_000_000n."
         },
+        "MAX_PROTOCOL_HOPS": {
+          "kind": "const",
+          "signature": "MAX_PROTOCOL_HOPS = 16",
+          "doc": "Protocol maximum hop budget (OMN-215).\n\n`maxHops` reaches the router from RPC parameters, and the layered search\nallocates `maxHops + 1` maps up front. Without a ceiling a caller-supplied\nnumber exhausts memory before any routing happens. The ceiling is enforced at\nevery boundary (pathfinding options, the engine and the layer allocation)."
+        },
+        "MaxHopsExceededError": {
+          "kind": "class",
+          "signature": "export class MaxHopsExceededError extends Error",
+          "doc": "Raised when a request asks for more hops than the protocol allows."
+        },
         "buildPaymentRequest": {
           "kind": "function",
           "signature": "buildPaymentRequest(amount: bigint, tokenId: string, expiryBlock: bigint, description?: string): PaymentRequest",
@@ -15091,13 +15179,13 @@
         },
         "executeMultiHopPayment": {
           "kind": "function",
-          "signature": "executeMultiHopPayment(ops: ChannelOps, channels: Map<string, RouterChannel>, route: Route, paymentRequest: PaymentRequest, leaseProviders: Map<string, LeaseProvider>, binding?: RouteBinding, expiry?: ExpiryPolicy): Promise<PaymentResult>",
+          "signature": "executeMultiHopPayment(ops: ChannelOps, channels: Map<string, RouterChannel>, route: Route, paymentRequest: PaymentRequest, leaseProviders: Map<string, LeaseProvider>, binding?: RouteBinding, expiry?: ExpiryPolicy, settledSegments?: SettledSegmentSink): Promise<PaymentResult>",
           "doc": "Execute a single-token multi-hop payment atomically:\n\n1. Forward phase — lock HTLCs across each hop in route.hops.\n2. Reveal phase — reveal preimage via fulfillHTLC in reverse order.\n\nRollback (best-effort timeoutHTLC on all still-pending locks) fires on ANY\nfailure, including failures that occur during the reveal phase — so stranded\nHTLCs are never left behind silently.\n\n`paymentRequest.preimage` MUST be set (buildPaymentRequest sets it).\n\nThe `channels` map is updated in-place after each HTLC operation."
         },
         "executeCrossTokenPayment": {
           "kind": "function",
-          "signature": "executeCrossTokenPayment(ops: ChannelOps, channels: Map<string, RouterChannel>, route: CrossTokenRoute, paymentRequest: PaymentRequest, leaseProviders: Map<string, LeaseProvider>, expiry?: ExpiryPolicy): Promise<PaymentResult>",
-          "doc": "Execute a cross-token payment atomically.\n\nFor each SwapHop:\n  1. Lock the inbound HTLC (tokenIn side).\n  2. Lock the outbound HTLC (tokenOut side).\n  Both use the same hashlock — the intermediary can only claim by revealing\n  the preimage on both sides simultaneously.\n\nThen forward-locks all remaining non-swap hops, and reveals the preimage\nbackwards across all locked channels.\n\nRollback fires on ANY failure (forward OR backward phase) by timing out\nall still-pending locked HTLCs."
+          "signature": "executeCrossTokenPayment(ops: ChannelOps, channels: Map<string, RouterChannel>, route: CrossTokenRoute, paymentRequest: PaymentRequest, leaseProviders: Map<string, LeaseProvider>, expiry?: ExpiryPolicy, binding?: RouteBinding, settledSegments?: SettledSegmentSink): Promise<PaymentResult>",
+          "doc": "Execute a cross-token payment atomically.\n\nFor each SwapHop:\n  1. Lock the inbound HTLC (tokenIn side).\n  2. Lock the outbound HTLC (tokenOut side).\n  Both use the same hashlock — the intermediary can only claim by revealing\n  the preimage on both sides simultaneously.\n\nThen forward-locks all remaining non-swap hops, and reveals the preimage\nbackwards across all locked channels.\n\nRollback fires on ANY failure (forward OR backward phase) by timing out\nall still-pending locked HTLCs.\n\n`binding` (OMN-197) ties the route to the payment request: when omitted it is\nderived from the route and the request (output-denominated requests bind the\ndelivered amount and asset; input-denominated requests bind the spent\namount and asset).\n`settledSegments` (OMN-199) durably records each settled segment before the\nnext reveal and lets a re-run skip a segment that already settled."
         },
         "cancelPayment": {
           "kind": "function",
@@ -15185,6 +15273,11 @@
           "kind": "interface",
           "signature": "export interface VerifyRouterFeeProofOptions"
         },
+        "SettledSegmentSink": {
+          "kind": "interface",
+          "signature": "export interface SettledSegmentSink",
+          "doc": "Durable settled-segment sink (OMN-199).\n\nThe host passes the router's durable ledger (`createDurableRouterLedger`), or\nany store with the same shape. Executors write each segment **after** the\npreimage reveal that settled it and **before** the next reveal, so a crash\nmid-route never loses which segments already settled. When `isSettled` is\npresent, a re-run skips a segment that is already recorded instead of\nlocking it a second time."
+        },
         "createCleartextRoutingCodec": {
           "kind": "function",
           "signature": "createCleartextRoutingCodec(): RoutingEnvelopeCodec",
@@ -15253,6 +15346,11 @@
           "signature": "computeSpliceTxDigest(draft: SpliceTxDraft): Uint8Array",
           "doc": "Compute a 32-byte digest over the splice TX draft for WOTS signing.\nThis is the canonical message both parties sign to authorize the splice."
         },
+        "spliceAmountToRaw": {
+          "kind": "function",
+          "signature": "spliceAmountToRaw(channel: Pick<OmniaChannel, \"tokenScale\">, scaledAmount: bigint): bigint",
+          "doc": "Convert a channel (scaled token) amount into the raw atoms a splice draft\ncarries on chain (OMN-202).\n\n`tokenAmount = rawAtoms × 10^tokenScale`, so the on-chain amount is\n`amount / 10^tokenScale`. Native Minima channels (`tokenScale = 0`) are\nunchanged. Throws when the amount is not a whole number of raw units —\ntruncating would declare an amount the real coin cannot satisfy."
+        },
         "proposeSpliceIn": {
           "kind": "function",
           "signature": "proposeSpliceIn(channel: OmniaChannel | QuiescedChannel, additionalCoinId: string, additionalAmount: bigint, leaseProvider: SpliceLeaseProvider, newBalances?: Record<string, bigint>, additionalCoinAddress?: string): Promise<SpliceProposal>",
@@ -15266,6 +15364,16 @@
         "acceptSplice": {
           "kind": "function",
           "signature": "acceptSplice(channel: OmniaChannel | QuiescedChannel, proposal: SpliceProposal, leaseProvider: SpliceLeaseProvider, options?: AcceptSpliceOptions): Promise<SpliceAcceptance>"
+        },
+        "validateSpliceProposal": {
+          "kind": "function",
+          "signature": "validateSpliceProposal(channel: OmniaChannel | QuiescedChannel, proposal: SpliceProposal, localPublicKeyDigest: string, verifySignature?: (signature: Uint8Array, digest: Uint8Array, publicKeyDigest: string) => boolean): { localPartyId: string; proposerPartyId: string; }",
+          "doc": "OMN-131: validate a splice proposal without mutating or signing anything.\n\nThe acceptor must authenticate the proposer and bind the draft to its own\nchannel before quiescing the channel; otherwise a hostile proposal freezes\nthe acceptor with no rollback."
+        },
+        "previewQuiescedChannel": {
+          "kind": "function",
+          "signature": "previewQuiescedChannel(channel: OmniaChannel | QuiescedChannel): OmniaChannel | QuiescedChannel",
+          "doc": "OMN-131: the state a channel will have after quiescing, for pre-validation.\n\nA proposal is built from the post-quiesce channel (sequence + 1), so the\nacceptor must validate against that shape before it signs the quiesce. The\npreview changes no balance and is never persisted."
         },
         "buildSpliceProposal": {
           "kind": "function",
@@ -15349,7 +15457,8 @@
         },
         "SpliceTxDraft": {
           "kind": "interface",
-          "signature": "export interface SpliceTxDraft"
+          "signature": "export interface SpliceTxDraft",
+          "doc": "The unspent draft both parties sign.\n\n`inputs[].amount` and `outputs[].amount` are **raw atoms** (the on-chain\namount), while `params` keeps the channel-scale values it was built from\n(OMN-202)."
         },
         "SpliceTxInput": {
           "kind": "interface",
@@ -15419,6 +15528,16 @@
           "kind": "class",
           "signature": "export class SpliceInsufficientFundsError extends SpliceError"
         },
+        "SpliceValueConservationError": {
+          "kind": "class",
+          "signature": "export class SpliceValueConservationError extends SpliceError",
+          "doc": "OMN-200: the built draft pays out more than it spends. Balances may be\nconserved on paper while the transaction is unconfirmable, so the builder\ncompares the actual input and output totals and fails before anyone signs."
+        },
+        "SpliceProposalReplayError": {
+          "kind": "class",
+          "signature": "export class SpliceProposalReplayError extends SpliceError",
+          "doc": "OMN-201: a splice proposal was replayed with a different transaction digest\nfor the same `spliceId`. The first acceptance is already bound to the earlier\ndigest, so a second, different one can never be honoured."
+        },
         "createDurableSpliceStore": {
           "kind": "function",
           "signature": "createDurableSpliceStore(adapter: StorageAdapterWithCapabilities & CasStore, options?: DurableSpliceStoreOptions): DurableSpliceStore"
@@ -15467,6 +15586,21 @@
         "SpliceApprovalRequest": {
           "kind": "interface",
           "signature": "export interface SpliceApprovalRequest"
+        },
+        "SpliceFinalizeContext": {
+          "kind": "interface",
+          "signature": "export interface SpliceFinalizeContext",
+          "doc": "Per-splice material handed to the finalize step."
+        },
+        "SpliceFinalizeOptionsSource": {
+          "kind": "type",
+          "signature": "export type SpliceFinalizeOptionsSource = | FinalizeSpliceOptions | ((context: SpliceFinalizeContext) => FinalizeSpliceOptions | Promise<FinalizeSpliceOptions>)",
+          "doc": "Finalize options may be static or a per-splice factory. The factory form is\nhow a coordinator supplies data that only exists for a specific splice\n(spending proofs, a per-channel broadcaster) — OMN-203."
+        },
+        "SpliceSpendingProofs": {
+          "kind": "interface",
+          "signature": "export interface SpliceSpendingProofs",
+          "doc": "Serialized spending proof material for one splice (OMN-053/OMN-203)."
         },
         "VerifySignature": {
           "kind": "type",
@@ -22701,17 +22835,17 @@
         "POOL_SHARE_PORT_BASE": {
           "kind": "const",
           "signature": "POOL_SHARE_PORT_BASE = 128",
-          "doc": "State port base for per-holder shares: holder k ⇒ `base + k`. Kept below the\nMSHS-2 floor so Omnia ports never collide with MASH (ports are bytes, 0–255).\nSee RFC-048 §12 / RFC-049 §5."
+          "doc": "State port base for per-holder shares: holder k ⇒ `base + k`.\nSee RFC-048 §12."
         },
-        "MSHS_PORT_FLOOR": {
+        "STATE_PORT_COUNT": {
           "kind": "const",
-          "signature": "MSHS_PORT_FLOOR = 230",
-          "doc": "Lowest port reserved for MSHS-2 (MASH); Omnia ports MUST stay below this.\nThe node installs the MASH authorization bundle at ports **230–255**\n(`bundleBase = 256 − (4 + k) = 230`): the header R / ROOTS_BLOB /\nSECRETS_BLOB / TREE_SIG at 230–233 and PROOF at 234–255. A composite\nMASH + Omnia coin must therefore keep Omnia ports ≤ 229."
+          "signature": "STATE_PORT_COUNT = 256",
+          "doc": "State ports are bytes: 0–255."
         },
         "POOL_MAX_HOLDERS": {
           "kind": "const",
-          "signature": "POOL_MAX_HOLDERS = MSHS_PORT_FLOOR - POOL_SHARE_PORT_BASE",
-          "doc": "Maximum holders whose share ports remain below the MSHS floor."
+          "signature": "POOL_MAX_HOLDERS = STATE_PORT_COUNT - POOL_SHARE_PORT_BASE",
+          "doc": "Maximum holders whose share ports fit the state-port space."
         },
         "PoolScriptParams": {
           "kind": "interface",

@@ -3,7 +3,7 @@
 Status: **Draft — proposed.** Implementation is authorised for the **data-only credit domain, the deterministic credit program, the credit-bond covenant, and the opportunity-discovery model** (Phase 1). Host/Connect mutation surfaces and live value-bearing deployments are gated by RFC-058 P0/P1/P2.
 Created: 2026-10-20
 Authors: Totem SDK Contributors
-Depends on: RFC-039 (Custody Conformance), RFC-048 (Omnia Primitive Completeness), RFC-049 (MASH × Omnia × Eefi), RFC-050 (Eefi Product Architecture), RFC-053 (Eefi Generic Contracts), RFC-054 (Eefi Protocol 0.1), RFC-058 (Custody Modes and Disclosure Gate)
+Depends on: RFC-039 (Custody Conformance), RFC-048 (Omnia Primitive Completeness), RFC-049 (Native Capital Authorization), RFC-050 (Eefi Product Architecture), RFC-053 (Eefi Generic Contracts), RFC-054 (Eefi Protocol 0.1), RFC-058 (Custody Modes and Disclosure Gate)
 References: RFC-002 (Rust/WASM parity), RFC-003 (built-in programs), RFC-035 (peer coordination), RFC-037 (unified WOTS), RFC-038 (VTXO operator), RFC-055 (routing), RFC-057 (distributed storage), RFC-060 (Bootstrap Points and Future Token Recognition), RFC-071 (Announcement Envelope and Discovery Consolidation)
 Touches: `eefi-credit` (new), `eefi`, `omnia`, `omnia-host`, `omnia-pool`, `liquidity-bond`, `provider-bond`, `kissvm`, `connect`, `manifest`, `identity`, `stream-transport`, `pubsub-transport`, `extensions/totem-extension`, MOKA (external consumer)
 
@@ -502,7 +502,7 @@ This requires:
 - extending the `omnia-programs` band to `199` in the registry;
 - updating `STATE-PORT-REGISTRY.md` and the port gate;
 - proving the composite channel script remains within the KISSVM instruction budget
-  (current `mash+omnia-channel` headroom is approximately 154 AST ops over eltoo);
+  (the `omnia-channel` script has approximately 154 AST ops of headroom over the eltoo base);
 - adding `LAST_ACCRUAL_HEIGHT` (the original proposal omitted it, which makes
   double-accrual prevention impossible on-channel).
 
@@ -1167,7 +1167,7 @@ anything that only increases TVL without use.
   `PointsEvent`, `PointsEpochRoot`, `PointsBalance`, `ConversionPolicy`.
 - Points events are canonical, signed by the app/host and content-addressed;
   balances are derived, not mutable rows.
-- Per-epoch Merkle roots MAY be anchored to Minima (statechain/Omnia/MASH) for
+- Per-epoch Merkle roots MAY be anchored to Minima (statechain/Omnia) for
   tamper-evidence; do not put every action on L1.
 - App-scoped namespaces plus an ecosystem-wide aggregate keyed by root identity.
   One identity per beneficiary; no double counting across apps.
@@ -1446,7 +1446,7 @@ Discovery:
 - `docs/CUSTODY-POLICY.md` — non-custodial test and package classifications.
 - RFC-039 — custody conformance and the eltoo both-signed correction.
 - RFC-048 — Omnia primitive completeness, bond semantics, privacy.
-- RFC-049 — MASH × Omnia × Eefi, credit is Eefi.
+- RFC-049 — Native Capital Authorization, credit is Eefi.
 - RFC-050 — Eefi product architecture, pooled-capital gate, credit sequence.
 - RFC-053 — Eefi generic contracts.
 - RFC-054 — Eefi Protocol 0.1 private spot exchange (bilateral scope precedent).

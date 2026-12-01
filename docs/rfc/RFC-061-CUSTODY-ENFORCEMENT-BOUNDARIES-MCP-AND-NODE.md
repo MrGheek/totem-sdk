@@ -4,7 +4,7 @@
 **Priority:** P0
 **Created:** 2026-10-20
 **Authors:** Totem SDK Contributors
-**Depends on:** RFC-058 (Custody Modes and Disclosure Gate), RFC-039 (Custody Conformance), RFC-038 (VTXO Operator), RFC-037 (Unified WOTS Signatures), RFC-013 (Wallet Self-Hosted Mode), RFC-014 (Wallet Connect Parity), RFC-010 (MASH Policy Wallets), node RFC-0011 (Capability Manifest and MCP), node RFC-0013 (MCP Profile Surface)
+**Depends on:** RFC-058 (Custody Modes and Disclosure Gate), RFC-039 (Custody Conformance), RFC-038 (VTXO Operator), RFC-037 (Unified WOTS Signatures), RFC-013 (Wallet Self-Hosted Mode), RFC-014 (Wallet Connect Parity), RFC-010 (Policy Policy Wallets), node RFC-0011 (Capability Manifest and MCP), node RFC-0013 (MCP Profile Surface)
 **Touches:** `omnia`, `omnia-host`, `omnia-factory`, `omnia-vtxo`, `omnia-pool`, `omnia-splice`, `omnia-relay`, `extensions/totem-extension`, `edge-email`, `hawk-node` command dispatch and MCP server
 
 > **Positioning.** RFC-058 defined custody modes and the browser-extension
@@ -563,7 +563,7 @@ exposed over MCP; D can initially ship as “deny raw signing in hosted mode.”
 - RFC-058 — Custody Modes, Non-Custodial Defaults, and the Liquidity Commitment
   Disclosure Gate
 - RFC-039 — Custody Conformance
-- RFC-010 — MASH Policy Wallets
+- RFC-010 — Policy Wallets
 - node RFC-0011 — Node Capability Manifest and MCP (Amendment A, Omnia provider)
 - node RFC-0013 — MCP Profile Surface
 - `@totemsdk/edge-email` — IMAP/SMTP gateway and transport port

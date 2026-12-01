@@ -248,11 +248,11 @@ The combined funding covenant (cooperative + per-party + distribution) measures
 55 / 67 / 91 / 151 instructions for 2 / 3 / 5 / 10 participants — about 8 more
 than the distribution branch alone.
 
-That is roughly 12 instructions per participant. Against the RFC-048 MASH
-composite reservation (≈855–871) the arithmetic still fits at 10 participants
-(≈1014), but with under 10 instructions of headroom. Until a node run measures
-the composite, treat **≤5 participants as comfortable and 10 as requiring
-measurement**, and do not weaken the checks to preserve an O(1) claim.
+That is roughly 12 instructions per participant. The KISSVM budget is 1,024, so
+even 10 participants (≈151 instructions) leaves ample room: there is no
+signature-verifier reservation competing for it. Treat the per-party escape as
+comfortable well beyond 10 participants, and do not weaken the checks to
+preserve an O(1) claim.
 
 `buildFactoryPresignedDistributionScript` keeps the old signature-authorized
 compact mode for a dedicated distribution coin. It is documented as such and is

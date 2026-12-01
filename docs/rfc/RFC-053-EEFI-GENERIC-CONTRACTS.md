@@ -3,7 +3,7 @@
 Status: Landed — `@totemsdk/eefi@0.1.0` generic contracts implemented and published
 Created: 2026-10-19
 Authors: Totem SDK Contributors
-Depends on: RFC-048 (Omnia Primitive Completeness), RFC-049 (MASH × Omnia × Eefi), RFC-050 (Eefi Product Architecture)
+Depends on: RFC-048 (Omnia Primitive Completeness), RFC-049 (Native Capital Authorization), RFC-050 (Eefi Product Architecture)
 Touches: **new** `@totemsdk/eefi`; references (does not modify) `kissvm`, `proof`, `edge`, `omnia`
 
 > **Scope.** RFC-050 defines the Eefi boundary and explicitly authorises no implementation
@@ -59,7 +59,7 @@ atoms (never floats). Basis points are integers in `[0, 10000]`.
 |---|---|---|
 | `version` | `'eefi-capital/v1'` | schema tag |
 | `termsHash` | hex | digest of `{ funding, operation, settlement }` |
-| `funding.mashPolicyRoot` | hex | MSHS-2 policy root authorising entry |
+| `funding.policyRoot` | hex | MAST policy root authorising entry |
 | `funding.allowedProgramHash` | hex | exact Omnia program the capital may fund |
 | `funding.assetId` | hex | asset (`0x00` = native Minima) |
 | `funding.maxAmountAtoms` | atoms | maximum deployable |
@@ -154,7 +154,7 @@ enforcement; those belong to the owning lower layers.
   exclusions, and rejection of malformed units/hex/ids.
 - The package is registered in `SDK_MANIFEST.json` under the `programmable-capital` domain and
   in the MCP symbol index.
-- End-to-end Eefi conformance (MASH treasury → conditional funding → unilateral close →
+- End-to-end Eefi conformance (policy-governed treasury → conditional funding → unilateral close →
   vault reconciliation) is RFC-054, not this RFC.
 
 ## 8. Non-goals

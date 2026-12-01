@@ -123,7 +123,7 @@
       ]
     },
     "programmable-capital": {
-      "description": "Eefi generic contracts — capital, market, risk and exercise agreements over MASH-authorized Omnia execution",
+      "description": "Eefi generic contracts — capital, market, risk and exercise agreements over policy-authorized Omnia execution",
       "packages": [
         "@totemsdk/eefi"
       ]

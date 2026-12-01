@@ -1,16 +1,16 @@
 #!/usr/bin/env node
 /**
- * State-port gate (RFC-048 §12.6 / RFC-049 §5) — registry-driven.
+ * State-port gate (RFC-048 §12.6) — registry-driven.
  *
- * Ports are bytes (0–255) and MSHS-2 (MASH) reserves the top band (floor 234).
- * This gate is the machine check for `scripts/state-port-registry.json`:
+ * Ports are bytes (0–255) and no band is reserved for a node-level signature
+ * scheme: authorization is native KISSVM. This gate is the machine check for
+ * `scripts/state-port-registry.json`:
  *
- *   1. registry integrity — bands in range, none crossing the MSHS floor, the
- *      MSHS band is exactly [floor, 255];
+ *   1. registry integrity — bands in range and in ascending order;
  *   2. every value-bearing script's STATE/PREVSTATE ports fall inside the bands
  *      declared for its package (ports are per-coin namespaces, so bands may
- *      overlap across packages — never across the MSHS boundary);
- *   3. no `SAMESTATE` range spans the MSHS band (R-MASH-3);
+ *      overlap across packages);
+ *   3. no `SAMESTATE` range addresses ports outside 0–255;
  *   4. declared share bases match the package constants; and
  *   5. builders refuse to emit out-of-band ports.
  *
@@ -34,12 +34,6 @@ function throws(fn) { try { fn(); return false; } catch { return true; } }
 
 // ── registry integrity ───────────────────────────────────────────────────────
 const REGISTRY = JSON.parse(readFileSync(join(ROOT, 'scripts/state-port-registry.json'), 'utf8'));
-const FLOOR = REGISTRY.mshsFloor;
-const MSHS = REGISTRY.mshsBand;
-
-check(`registry: MSHS floor is ${FLOOR} (node: MASH bundle 230–255; proof ports from 234)`, FLOOR === 230);
-check(`registry: MSHS band is exactly [${FLOOR}, 255]`, MSHS.from === FLOOR && MSHS.to === 255);
-
 const bandById = new Map();
 for (const b of REGISTRY.bands) {
   bandById.set(b.id, b);
@@ -47,7 +41,7 @@ for (const b of REGISTRY.bands) {
 check('registry: band ids are unique', bandById.size === REGISTRY.bands.length);
 
 for (const b of REGISTRY.bands) {
-  check(`registry: band "${b.id}" is within 0–255 and below the MSHS floor`, b.from >= 0 && b.from <= b.to && b.to <= 255 && b.to < FLOOR, `[${b.from},${b.to}]`);
+  check(`registry: band "${b.id}" is within 0–255`, b.from >= 0 && b.from <= b.to && b.to <= 255, `[${b.from},${b.to}]`);
 }
 for (const [pkg, spec] of Object.entries(REGISTRY.packages)) {
   check(`registry: package "${pkg}" references only declared bands`, spec.bands.every((id) => bandById.has(id)), spec.bands.join(','));
@@ -93,11 +87,11 @@ for (const [pkg, src] of Object.entries(scripts)) {
   check(`${pkg}: all ports in declared bands [${declared.join(', ')}]`, outOfBand.length === 0, `out-of-band: ${outOfBand.join(',')}`);
   check(`${pkg}: all ports ≤ 255`, over255.length === 0);
 
-  // SAMESTATE(from to): the range [from,to] must not span the MSHS band.
-  const spans = [...src.matchAll(/SAMESTATE\((\d+)\s+(\d+)\)/g)]
+  // SAMESTATE(from to): the range must address real ports.
+  const badRanges = [...src.matchAll(/SAMESTATE\((\d+)\s+(\d+)\)/g)]
     .map((m) => [Number(m[1]), Number(m[2])])
-    .filter(([from, to]) => !(to < FLOOR || from >= FLOOR));
-  check(`${pkg}: no SAMESTATE range spans the MSHS band`, spans.length === 0, JSON.stringify(spans));
+    .filter(([from, to]) => from < 0 || to > 255 || from > to);
+  check(`${pkg}: every SAMESTATE range is within 0–255`, badRanges.length === 0, JSON.stringify(badRanges));
 }
 
 // ── declared share bases match the package constants ─────────────────────────
@@ -126,4 +120,4 @@ if (failures > 0) {
   console.error(`\nState-port gate: ${failures} check(s) failed.`);
   process.exit(1);
 }
-console.log('\nState-port gate: registry intact; every script stays in its declared bands; no range spans the MSHS band.');
+console.log('\nState-port gate: registry intact; every script stays in its declared bands and the 256-port space.');

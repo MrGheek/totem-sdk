@@ -108,9 +108,9 @@ machine-readable (see `scripts/verify-sdk-manifest.mjs`).
   cannot be **reduced or removed without that holder's signature**, and MUST
   retain a timelocked, operator-independent on-chain exit. A single root the
   operator can rewrite unilaterally is custodial/trust-minimised and fails the
-  gate. (MAST branches scale *authorization* without port cost; MASH is an
-  authorization branch only; *balances* need a committed set-root with per-leaf
-  authorization to scale.) See RFC-048 §12, RFC-049 §5.
+  gate. (MAST branches scale *authorization* without port cost; *balances* need a
+  committed set-root with per-leaf authorization to scale.) See RFC-048 §12,
+  RFC-049 §7.
 
 ## 6. Verification is part of "done"
 

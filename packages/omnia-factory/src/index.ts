@@ -38,7 +38,7 @@ export {
   FACTORY_MAX_PARTICIPANTS,
   FACTORY_PARTY_ROOT_PORT,
   FACTORY_BALANCE_ROOT_PORT,
-  MSHS_PORT_FLOOR,
+  STATE_PORT_COUNT,
   scriptAddress,
   normalizeScript,
 } from './script.js';

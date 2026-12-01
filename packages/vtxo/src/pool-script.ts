@@ -26,21 +26,16 @@
 import { computeScriptAddress, toNodeScript, wotsAddressData } from '@totemsdk/core';
 
 /**
- * State port base for per-holder shares: holder k ⇒ `base + k`. Kept below the
- * MSHS-2 floor so Omnia ports never collide with MASH (ports are bytes, 0–255).
- * See RFC-048 §12 / RFC-049 §5.
+ * State port base for per-holder shares: holder k ⇒ `base + k`.
+ * See RFC-048 §12.
  */
 export const POOL_SHARE_PORT_BASE = 128;
 
-/** Lowest port reserved for MSHS-2 (MASH); Omnia ports MUST stay below this.
- *  The node installs the MASH authorization bundle at ports **230–255**
- *  (`bundleBase = 256 − (4 + k) = 230`): the header R / ROOTS_BLOB /
- *  SECRETS_BLOB / TREE_SIG at 230–233 and PROOF at 234–255. A composite
- *  MASH + Omnia coin must therefore keep Omnia ports ≤ 229. */
-export const MSHS_PORT_FLOOR = 230;
+/** State ports are bytes: 0–255. */
+export const STATE_PORT_COUNT = 256;
 
-/** Maximum holders whose share ports remain below the MSHS floor. */
-export const POOL_MAX_HOLDERS = MSHS_PORT_FLOOR - POOL_SHARE_PORT_BASE;
+/** Maximum holders whose share ports fit the state-port space. */
+export const POOL_MAX_HOLDERS = STATE_PORT_COUNT - POOL_SHARE_PORT_BASE;
 
 export interface PoolScriptParams {
   /** Operator WOTS public-key digest (64 hex). */
@@ -67,7 +62,7 @@ export function buildPoolScript(params: PoolScriptParams): string {
   }
   if (params.holders.length > POOL_MAX_HOLDERS) {
     throw new Error(
-      `pool supports at most ${POOL_MAX_HOLDERS} holders (got ${params.holders.length}) — share ports would reach the MSHS-2 band (≥${MSHS_PORT_FLOOR})`,
+      `pool supports at most ${POOL_MAX_HOLDERS} holders (got ${params.holders.length}) — share ports would exceed the ${STATE_PORT_COUNT}-port state space`,
     );
   }
   const holders = params.holders.map((h, i) => pkHex(h, `holder[${i}]`));

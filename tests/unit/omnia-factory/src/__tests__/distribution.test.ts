@@ -308,8 +308,8 @@ describe('OMN-058 distribution instruction budget', () => {
   it('stays within the KISSVM budget for 2, 3, 5 and 10 participants', () => {
     const measurements = [2, 3, 5, 10].map((count) => ({ count, instructions: cost(count) }));
     for (const { count, instructions } of measurements) {
-      // 1024 is the evaluator limit; the MASH composite reservation leaves less,
-      // so record the real numbers rather than asserting a guess.
+      // 1024 is the evaluator limit; authorization is native, so the whole
+      // budget is available to the distribution logic.
       expect({ count, withinBudget: instructions < 1024 }).toEqual({ count, withinBudget: true });
     }
     // Growth is linear in participants and small relative to the budget.
