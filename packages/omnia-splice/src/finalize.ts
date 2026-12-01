@@ -391,6 +391,7 @@ export async function finalizeSplice(
   // with no observer we cannot know, so it stays funding_pending (CAN-011).
   let spliceFundingCoinId = `${spliceFundingTxId}-0`;
   let successorStatus: 'active' | 'funding_pending' = 'funding_pending';
+  let successorObserved = false;
   let observationError: string | undefined;
   if (options?.chainProvider) {
     const predecessorCoinId =
@@ -415,6 +416,7 @@ export async function finalizeSplice(
       });
       if (observed) {
         spliceFundingCoinId = observed.coinId;
+        successorObserved = true;
         successorStatus = observed.confirmed ? 'active' : 'funding_pending';
       } else {
         successorStatus = 'funding_pending';
@@ -444,6 +446,16 @@ export async function finalizeSplice(
     spliceFundingCoinId,
     fundingTxId: spliceFundingTxId,
     fundingCoinId: spliceFundingCoinId,
+    // R2-SPL-3: the successor is the channel's live coin from now on. Leaving
+    // the predecessor's `latestCoinId`/`onChainSequence` in place made the next
+    // splice anchor lineage to a coin the previous splice had already spent, so
+    // a second splice could never activate.
+    ...(published || successorObserved
+      ? {
+          latestCoinId: spliceFundingCoinId,
+          onChainSequence: proposal.spliceTxDraft.nextSequence,
+        }
+      : {}),
     // OMN-203: the mined TxPoW is always part of the result, so a caller that
     // only mined (or whose broadcast failed later) can still publish it.
     spliceTxHex: txHex,

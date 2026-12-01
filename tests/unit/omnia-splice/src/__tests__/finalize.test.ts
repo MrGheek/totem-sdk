@@ -190,6 +190,23 @@ describe('finalizeSplice publication and lineage (OMN-203 / OMN-216)', () => {
     expect(q.status).toBe('spliced');
   });
 
+  // R2-SPL-3: the successor must become the channel's live coin, or the next
+  // splice anchors lineage to the coin this one already spent.
+  it('R2-SPL-3: advances latestCoinId and onChainSequence to the successor', async () => {
+    const ch = makeChannel({ latestCoinId: LIVE_COIN_ID, onChainSequence: 3 });
+    const { q, proposal, acceptance, mineOptions } = await prepare(ch);
+
+    const spliced = await finalizeSplice(q, proposal, acceptance, {
+      ...mineOptions,
+      broadcast: async () => ({ txpowid: SPLICE_TX_ID }),
+      chainProvider: observer(LIVE_COIN_ID),
+    });
+
+    expect(spliced.latestCoinId).toBe(SUCCESSOR_COIN_ID);
+    expect(spliced.onChainSequence).toBe(proposal.spliceTxDraft.nextSequence);
+    expect(spliced.latestCoinId).not.toBe(LIVE_COIN_ID);
+  });
+
   it('OMN-216: a post-broadcast lineage failure leaves a recoverable record', async () => {
     const ch = makeChannel();
     const { q, proposal, acceptance, mineOptions } = await prepare(ch);

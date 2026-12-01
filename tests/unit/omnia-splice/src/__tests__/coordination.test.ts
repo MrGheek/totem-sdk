@@ -9,6 +9,7 @@ import { MAX_HASH } from '@totemsdk/txpow';
 import {
   _resetChannelWatermarks,
   createOmniaCoordination,
+  updateState,
   DefaultEltooPaymentProgram,
 } from '@totemsdk/omnia';
 import type {
@@ -484,5 +485,109 @@ describe('splice coordination replay and publish gating', () => {
 
     expect(ch.status).toBe('active');
     expect(bob.wotsLease.reserveKeyUse).not.toHaveBeenCalled();
+  });
+});
+
+describe('R2-SPL-1 quiesce rollback', () => {
+  beforeEach(() => {
+    _resetChannelWatermarks();
+  });
+
+  it('re-opens on the signed quiesce state instead of bricking the channel', async () => {
+    const ch = makeChannel();
+    const alice = makeLeaseProvider(PKD_ALICE);
+    // The proposer signs a quiesced copy; the acceptor still holds `active`.
+    const q = await quiesceChannel(ch, alice.lp);
+    const proposal = await proposeSpliceIn(q, NEW_COIN_ID, 500n, alice.lp, undefined, SPLICE_COIN_ADDRESS);
+
+    const bob = makeLeaseProvider(PKD_BOB);
+    // Quiescing reserves two leaves (update + pre-signed settlement); the
+    // acceptance's reservation is the third and fails.
+    let reservations = 0;
+    const flaky: SpliceLeaseProvider = {
+      signer: bob.lp.signer,
+      wotsLease: {
+        ...bob.wotsLease,
+        reserveKeyUse: jest.fn(async (params: unknown) => {
+          reservations += 1;
+          if (reservations === 3) throw new Error('lease unavailable');
+          return (bob.wotsLease.reserveKeyUse as jest.Mock)(params);
+        }),
+      } as unknown as WotsLeaseProvider,
+    };
+
+    const channels = new Map<string, OmniaChannel | QuiescedChannel>([[ch.channelId, ch]]);
+    const splice = createSpliceCoordination({
+      channels,
+      leaseProvider: flaky,
+      verifySignature: mockVerify,
+      requireBroadcast: false,
+    });
+
+    await expect(
+      splice.handlers.SPLICE_PROPOSAL!(directContext(proposal, createOmniaCoordination({}).store, [])),
+    ).rejects.toThrow(/lease unavailable/);
+
+    // The quiesce had already signed state sequence+1; restoring the old object
+    // would leave that sequence signed-but-unusable.
+    const reopened = channels.get(ch.channelId) as OmniaChannel;
+    expect(reopened.status).toBe('active');
+    expect(reopened.currentSequence).toBe(ch.currentSequence + 1);
+
+    // The channel still works: the next update signs a *new* sequence.
+    const { signedState } = await updateState(
+      reopened,
+      { newBalances: { alice: 550n, bob: 450n } },
+      bob.wotsLease,
+      bob.lp.signer,
+    );
+    expect(signedState.sequence).toBe(ch.currentSequence + 2);
+  });
+});
+
+describe('R2-SPL-7 per-channel splice lock', () => {
+  beforeEach(() => {
+    _resetChannelWatermarks();
+  });
+
+  it('serialises two different splices on the same channel', async () => {
+    const ch = makeChannel();
+    const alice = makeLeaseProvider(PKD_ALICE);
+    const q = await quiesceChannel(ch, alice.lp);
+    const proposalA = await proposeSpliceIn(q, NEW_COIN_ID, 500n, alice.lp, undefined, SPLICE_COIN_ADDRESS);
+    const proposalB = await proposeSpliceIn(q, NEW_COIN_ID, 400n, alice.lp, undefined, SPLICE_COIN_ADDRESS);
+    expect(proposalA.spliceId).not.toBe(proposalB.spliceId);
+
+    const bob = makeLeaseProvider(PKD_BOB);
+    let approvals = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const splice = createSpliceCoordination({
+      channels: new Map<string, OmniaChannel | QuiescedChannel>([[ch.channelId, ch]]),
+      leaseProvider: bob.lp,
+      verifySignature: mockVerify,
+      requireBroadcast: false,
+      approval: async () => {
+        approvals += 1;
+        await gate;
+        return true;
+      },
+    });
+    const store = createOmniaCoordination({}).store;
+
+    // Manual approval so we can see which handler reaches it first.
+    const context = (proposal: SpliceProposal) => ({
+      ...directContext(proposal, store, []),
+      policy: { autoAccept: false, ttlMs: 60_000 },
+    });
+    const a = splice.handlers.SPLICE_PROPOSAL!(context(proposalA));
+    const b = splice.handlers.SPLICE_PROPOSAL!(context(proposalB));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    // A holds the channel lock; B must not reach its approval until A is done.
+    expect(approvals).toBe(1);
+
+    release();
+    await Promise.allSettled([a, b]);
   });
 });

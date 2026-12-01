@@ -210,18 +210,19 @@ export function createSpliceCoordination(deps: SpliceCoordinationDeps): SpliceCo
     return undefined;
   };
 
-  // OMN-201: serialise handling per spliceId so two concurrent deliveries of
-  // the same proposal cannot both reserve a leaf.
+  // OMN-201/R2-SPL-7: serialise handling per *channel*, not per spliceId. Two
+  // different proposals for one channel could otherwise quiesce/un-quiesce it
+  // concurrently, each believing it was the only splice in flight.
   const spliceLocks = new Map<string, Promise<unknown>>();
-  const withSpliceLock = async <T>(spliceId: string, fn: () => Promise<T>): Promise<T> => {
-    const previous = spliceLocks.get(spliceId) ?? Promise.resolve();
+  const withChannelSpliceLock = async <T>(lockKey: string, fn: () => Promise<T>): Promise<T> => {
+    const previous = spliceLocks.get(lockKey) ?? Promise.resolve();
     const run = previous.then(fn, fn);
     const tail = run.then(() => undefined, () => undefined);
-    spliceLocks.set(spliceId, tail);
+    spliceLocks.set(lockKey, tail);
     try {
       return await run;
     } finally {
-      if (spliceLocks.get(spliceId) === tail) spliceLocks.delete(spliceId);
+      if (spliceLocks.get(lockKey) === tail) spliceLocks.delete(lockKey);
     }
   };
 
@@ -305,17 +306,34 @@ export function createSpliceCoordination(deps: SpliceCoordinationDeps): SpliceCo
     const authorize = localAfter < localBefore ? async () => undefined : undefined;
 
     const previous = channel;
+    const wasQuiesced = channel.status === 'quiesced';
     let acceptance;
+    let local: QuiescedChannel | undefined;
     try {
-      const local = await ensureQuiesced(channel, leaseProvider);
+      local = await ensureQuiesced(channel, leaseProvider);
       channels.set(local.channelId, local);
       acceptance = await acceptSplice(local, proposal, leaseProvider, {
         verifySignature: verify,
         ...(authorize ? { authorize } : {}),
       });
     } catch (error) {
-      // Roll back the quiesce if signing did not complete.
-      channels.set(previous.channelId, previous);
+      // R2-SPL-1: quiescing already signed a state, so its watermark is sealed
+      // and the pre-quiesce sequence can never be signed again. Restoring the
+      // old object stranded the channel permanently. Re-open on the signed
+      // quiesce state instead — same balances, sequence advanced, and quiesce
+      // refuses to run while an HTLC is pending, so no HTLC is lost.
+      if (local && !wasQuiesced) {
+        const { quiesceSignedState, ...rest } = local;
+        const reopened = {
+          ...rest,
+          status: 'active',
+          latestState: (quiesceSignedState as OmniaChannel['latestState']) ?? rest.latestState,
+          updatedAt: Date.now(),
+        } as OmniaChannel;
+        channels.set(reopened.channelId, reopened);
+      } else {
+        channels.set(previous.channelId, previous);
+      }
       throw error;
     }
 
@@ -349,7 +367,7 @@ export function createSpliceCoordination(deps: SpliceCoordinationDeps): SpliceCo
     if (!proposal || typeof proposal.spliceId !== 'string') {
       throw new Error('splice proposal is missing a spliceId');
     }
-    await withSpliceLock(proposal.spliceId, () => handleProposalOnce(ctx, proposal));
+    await withChannelSpliceLock(`channel:${proposal.channelId}`, () => handleProposalOnce(ctx, proposal));
   };
 
   const handleAccept = async (ctx: CoordinationContext): Promise<void> => {
