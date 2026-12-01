@@ -134,6 +134,13 @@ export interface OmniaPoolAllocationContext {
    * supplied `settlement` is rejected and no accounting is mutated.
    */
   settlementVerifier?: PayoutSettlementVerifier;
+  /**
+   * R2-POOL-4: verifier for allocation-recovery evidence before parked capital
+   * is redeployed. Part of the host-supplied execution context, never of the
+   * plan that asks for the rebalance — a plan must not vouch for its own
+   * recovery.
+   */
+  recoveryVerifier?: AllocationRecoveryVerifier;
 }
 
 /**
@@ -421,8 +428,6 @@ export type RebalanceAllocationParams = {
   from: LiquidityAllocation;
   /** OMN-114: verified recovery evidence for the source allocation. */
   recovery?: AllocationRecoveryEvidence;
-  /** OMN-150: verifier that must confirm the recovery before redeploying. */
-  recoveryVerifier?: AllocationRecoveryVerifier;
   toTarget: AllocationTarget;
   amount: string;
   ctx?: OmniaPoolAllocationContext;

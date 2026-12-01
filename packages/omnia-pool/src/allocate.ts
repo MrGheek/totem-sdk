@@ -11,7 +11,6 @@ import {
   markAllocationSettling,
   registerLiquidityPosition,
   releaseLiquidityAllocation,
-  sumActiveAllocations,
   verifyLiquidityAllocation,
   type AllocationType,
   type LiquidityAllocation,
@@ -177,7 +176,10 @@ export async function allocatePositionCapital(
   // is the authority for what is already committed, so a stale position object
   // cannot understate it.
   const capacity = position.effectiveAmount ?? position.amount;
-  const registryCommitted = sumActiveAllocations(registry.allocations[position.positionId] ?? []);
+  // R2-POOL-1: `settling` allocations are still committed capital.
+  const registryCommitted = (registry.allocations[position.positionId] ?? [])
+    .filter((a) => a.status === 'active' || a.status === 'settling')
+    .reduce((sum, a) => sum + a.amount, 0n);
   const recordedCommitted = (position.allocatedAmount ?? 0n) + (position.reservedAmount ?? 0n);
   const committed = registryCommitted > recordedCommitted ? registryCommitted : recordedCommitted;
   const headroom = capacity > committed ? capacity - committed : 0n;
@@ -250,10 +252,12 @@ export async function allocatePositionCapital(
   }
 
   // Update position accounting.
-  const activeAllocations = (registry.allocations[position.positionId] ?? []).filter(
-    (a) => a.status === 'active',
+  // R2-POOL-1: include parked (`settling`) allocations — they still consume the
+  // position's committed capital until recovery is confirmed.
+  const committedAllocations = (registry.allocations[position.positionId] ?? []).filter(
+    (a) => a.status === 'active' || a.status === 'settling',
   );
-  const newAllocated = sumActiveAllocations(activeAllocations) + amount;
+  const newAllocated = committedAllocations.reduce((sum, a) => sum + a.amount, 0n) + amount;
   const available = position.effectiveAmount ?? position.amount;
   const reservedAmount = newAllocated > available ? newAllocated - available : 0n;
   const allocatedAmount = reservedAmount > 0n ? available : newAllocated;
@@ -366,7 +370,10 @@ export function releaseAllocation(
     (a) => a.allocationId !== released.allocationId
       && (a.status === 'active' || a.status === 'settling'),
   );
-  const newAllocated = sumActiveAllocations(remaining);
+  // R2-POOL-1: `sumActiveAllocations` counts only `active`, so passing it the
+  // active+settling list dropped parked capital from `allocatedAmount` and made
+  // it withdrawable while it was still settling. Sum the list we built.
+  const newAllocated = remaining.reduce((sum, allocation) => sum + allocation.amount, 0n);
   const total = params.position.effectiveAmount ?? params.position.amount;
   const reserved = params.position.reservedAmount ?? 0n;
   const allocatedAmount = newAllocated > total ? total : newAllocated;
@@ -431,8 +438,12 @@ export async function rebalancePoolCapital(
   position: LiquidityPosition;
   registry: LiquidityBondRegistryState;
 }> {
-  const recovery = params.recovery && params.recoveryVerifier
-    ? await verifyAllocationRecovery(params.recoveryVerifier, {
+  // R2-POOL-4: the verifier comes from the host-supplied execution context. It
+  // cannot be taken from `params`, which the caller (an autonomous rebalance
+  // plan) builds — that would let a plan vouch for its own recovery.
+  const recoveryVerifier = params.ctx?.recoveryVerifier;
+  const recovery = params.recovery && recoveryVerifier
+    ? await verifyAllocationRecovery(recoveryVerifier, {
         allocation: params.from,
         position,
         evidenceRef: params.recovery.evidenceRef,

@@ -408,7 +408,59 @@ describe('omnia-pool payout finality (OMN-004)', () => {
       ctx.registry,
     );
     expect(result.intent.status).toBe('settled-externally');
-    expect(result.registry.payoutEvidence?.['idx-1']).toBe(ctx.approved.withdrawalId);
+    // R2-POOL-2: evidence is keyed by the on-chain transaction, not the
+    // caller-chosen evidenceRef.
+    expect(result.registry.payoutEvidence?.['txpow:tx-1']).toBe(ctx.approved.withdrawalId);
+  });
+
+  // R2-POOL-2: one payment must not settle two withdrawals. The evidenceRef is
+  // caller-chosen, so consuming on it let the same txpowId be presented twice.
+  it('R2-POOL-2: refuses to settle the same transaction under a second evidenceRef', async () => {
+    const first = await approvedWithdrawal();
+    const settled = await executePoolPayout(
+      {
+        pool: first.manifest,
+        position: first.position,
+        intent: first.approved,
+        recipientAddress: lp,
+        settlement: evidence(first, { evidenceRef: 'idx-A' }),
+        settlementVerifier: passVerifier(),
+      },
+      first.registry,
+    );
+    expect(settled.registry.payoutEvidence?.['txpow:tx-1']).toBe(first.approved.withdrawalId);
+
+    // A second withdrawal on the same position, backed by the same payment.
+    const secondPosition = settled.position;
+    const secondRequest = withdrawLiquidity(
+      first.manifest,
+      secondPosition,
+      { positionId: secondPosition.positionId, amount: '100', recipientAddress: lp },
+      settled.registry,
+    );
+    const secondApproved = approveWithdrawal(
+      secondRequest.intent,
+      secondPosition,
+      secondRequest.state,
+    );
+    const secondCtx = {
+      ...first,
+      position: secondPosition,
+      approved: secondApproved.intent,
+      registry: secondApproved.registry,
+    };
+
+    await expect(executePoolPayout(
+      {
+        pool: secondCtx.manifest,
+        position: secondCtx.position,
+        intent: secondCtx.approved,
+        recipientAddress: lp,
+        settlement: evidence(secondCtx, { evidenceRef: 'idx-B' }),
+        settlementVerifier: passVerifier(),
+      },
+      secondCtx.registry,
+    )).rejects.toThrow(/already settled withdrawal/);
   });
 
   // ───────────────────────────────────────────────────────────────────────────

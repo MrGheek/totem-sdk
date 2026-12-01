@@ -530,6 +530,84 @@ describe('omnia-pool', () => {
     expect(result.allocation.status).toBe('released');
   });
 
+  // R2-POOL-1: a parked (`settling`) allocation is still committed capital.
+  // Dropping it from the sum made parked capital look withdrawable, and let a
+  // second allocation ignore the parked amount.
+  it('R2-POOL-1: settling capital stays allocated across allocate and release', async () => {
+    const { manifest, registry: reg } = createOmniaPool(basePoolParams(), registry);
+    const { position, state } = await makeDeposit(
+      { pool: manifest, lpAddress: lp, amount: '100000', purpose: 'omnia-channel-capital' },
+      reg,
+    );
+
+    const first = await allocatePositionCapital(
+      {
+        position,
+        amount: '60000',
+        allocationType: 'channel-capital',
+        purpose: 'omnia-channel-capital',
+        target: { type: 'reserve', purpose: 'hold' },
+      },
+      state,
+    );
+    // No recovery evidence: the allocation parks as `settling`.
+    const parked = releaseAllocation({ allocation: first.allocation, position: first.position }, first.registry);
+    expect(parked.allocation.status).toBe('settling');
+    expect(parked.position.allocatedAmount).toBe(60000n);
+
+    // A second allocation must still see the parked 60000 as committed.
+    const second = await allocatePositionCapital(
+      {
+        position: parked.position,
+        amount: '20000',
+        allocationType: 'channel-capital',
+        purpose: 'omnia-channel-capital',
+        target: { type: 'reserve', purpose: 'hold' },
+      },
+      parked.registry,
+    );
+    expect(second.position.allocatedAmount).toBe(80000n);
+    expect(second.position.availableAmount).toBe(20000n);
+
+    // Releasing the active 20000 leaves the parked 60000 committed.
+    const recovery = await verifyAllocationRecovery(
+      { verifyRecovery: () => ({ valid: true }) },
+      { allocation: second.allocation, position: second.position, evidenceRef: 'close-tx', recoveredAmount: 20000n },
+    );
+    const released = releaseAllocation(
+      { allocation: second.allocation, position: second.position, recovery },
+      second.registry,
+    );
+    expect(released.position.allocatedAmount).toBe(60000n);
+    expect(released.position.availableAmount).toBe(40000n);
+  });
+
+  it('R2-POOL-3: binds a label-denominated intent to the asset token id', async () => {
+    const { manifest, registry: reg } = createOmniaPool(basePoolParams(), registry);
+    const { position, state } = await makeDeposit(
+      { pool: manifest, lpAddress: lp, amount: '100000', purpose: 'omnia-channel-capital' },
+      reg,
+    );
+    // A pool that names its asset by label rather than by token id.
+    const labelPool = { ...manifest, asset: 'MINIMA' };
+    const labelPosition = { ...position, asset: 'MINIMA' };
+    const labelRegistry = {
+      ...state,
+      positions: { ...state.positions, [labelPosition.positionId]: labelPosition },
+    };
+
+    const { intent } = withdrawLiquidity(
+      labelPool,
+      labelPosition,
+      { positionId: labelPosition.positionId, amount: '1000', recipientAddress: lp },
+      labelRegistry,
+    );
+
+    // Storing the label here made `tokenMatchesAsset` compare 'MINIMA' with
+    // '0x00' and every payout on the pool was rejected.
+    expect(intent.tokenId).toBe('0x00');
+  });
+
   it('OMN-112: refuses an allocation beyond risk-adjusted headroom before executing', async () => {
     const { manifest, registry: reg } = createOmniaPool(basePoolParams(), registry);
     const { position, state } = await makeDeposit(
@@ -667,9 +745,10 @@ describe('omnia-pool', () => {
       {
         from: allocation,
         recovery: { evidenceRef: 'recovered', recoveredAmount: 50000n, verified: true },
-        recoveryVerifier: { verifyRecovery: () => ({ valid: true }) },
         toTarget: { type: 'reserve', purpose: 'new' },
         amount: '30000',
+        // R2-POOL-4: the verifier is host-supplied context, not plan input.
+        ctx: { recoveryVerifier: { verifyRecovery: () => ({ valid: true }) } },
       },
       position,
       state,
@@ -679,6 +758,41 @@ describe('omnia-pool', () => {
     expect(result.newAllocation.amount).toBe(30000n);
     expect(result.newAllocation.purpose).toBe('community-liquidity');
     expect(result.position.availableAmount).toBe(70000n);
+  });
+
+  it('R2-POOL-4: a plan-supplied recovery verifier cannot approve its own rebalance', async () => {
+    const { manifest, registry: reg } = createOmniaPool(basePoolParams(), registry);
+    const { position, state } = await makeDeposit(
+      { pool: manifest, lpAddress: lp, amount: '100000', purpose: 'community-liquidity' },
+      reg,
+    );
+    const { allocation } = await allocatePositionCapital(
+      {
+        position,
+        amount: '50000',
+        allocationType: 'manual-reserve',
+        purpose: 'community-liquidity',
+        target: { type: 'reserve', purpose: 'old' },
+      },
+      state,
+    );
+
+    // An autonomous rebalance plan tries to vouch for its own recovery.
+    const result = await rebalancePoolCapital(
+      {
+        from: allocation,
+        recovery: { evidenceRef: 'self-attested', recoveredAmount: 50000n },
+        recoveryVerifier: { verifyRecovery: () => ({ valid: true }) },
+        toTarget: { type: 'reserve', purpose: 'new' },
+        amount: '30000',
+      } as never,
+      position,
+      state,
+    );
+
+    // Without a host verifier the capital stays parked, so nothing is redeployed.
+    expect(result.released.status).toBe('settling');
+    expect(result.newAllocation.amount).toBe(50000n);
   });
 
   it('rebalances capital to a vtxo target as vtxo-backing', async () => {
@@ -711,10 +825,9 @@ describe('omnia-pool', () => {
       {
         from: allocation,
         recovery: { evidenceRef: 'recovered', recoveredAmount: 50000n, verified: true },
-        recoveryVerifier: { verifyRecovery: () => ({ valid: true }) },
         toTarget: { type: 'vtxo', pool: vtxoPool, params: { owner: lp, amount: 30000n, nonce: 'n2' } },
         amount: '30000',
-        ctx: { vtxo: port },
+        ctx: { vtxo: port, recoveryVerifier: { verifyRecovery: () => ({ valid: true }) } },
       },
       position,
       allocReg,

@@ -51,8 +51,10 @@ export function withdrawLiquidity(
     poolId: pool.poolId,
     ownerAddress: opts.recipientAddress,
     amount: BigInt(opts.amount),
-    // OMN-192: bind the intent to the authoritative position's asset.
-    tokenId: authoritative.asset,
+    // OMN-192/R2-POOL-3: bind the intent to the asset's *token id*. Storing the
+    // label made `tokenMatchesAsset` compare 'MINIMA' against '0x00', so a
+    // label-denominated pool could never pay out.
+    tokenId: assetToTokenId(authoritative.asset),
   });
 
   const allowed = verifyWithdrawalAllowed({
@@ -70,7 +72,7 @@ export function withdrawLiquidity(
     poolId: pool.poolId,
     ownerAddress: opts.recipientAddress,
     amount: BigInt(opts.amount),
-    tokenId: authoritative.asset,
+    tokenId: assetToTokenId(authoritative.asset),
     metadata: opts.reason ? { reason: opts.reason } : undefined,
   });
 
@@ -209,6 +211,24 @@ function settlementAmount(settlement: import('./types.js').PayoutFinality): bigi
   } catch {
     throw new Error(`payout settlement amount ${String(settlement.amount)} is not a valid atom amount`);
   }
+}
+
+/**
+ * R2-POOL-2: settlement evidence is single-use, and its identity is the chain
+ * transaction when the evidence has one. Keying the consumed-evidence table on
+ * the caller-chosen `evidenceRef` let one payment settle two withdrawals under
+ * two references; `txpowId` was never read at all.
+ */
+function settlementEvidenceKey(settlement: import('./types.js').PayoutFinality): string {
+  const txpowId = settlement.txpowId?.trim();
+  if (txpowId) return `txpow:${txpowId.replace(/^0x/i, '').toLowerCase()}`;
+  if (settlement.status === 'confirmed') {
+    throw new Error('confirmed payout evidence must carry the on-chain txpowId that identifies it');
+  }
+  if (!settlement.evidenceRef) {
+    throw new Error('payout settlement evidenceRef is required');
+  }
+  return `ref:${settlement.evidenceRef.trim().toLowerCase()}`;
 }
 
 /**
@@ -367,7 +387,7 @@ export async function executePoolPayout(
   // any channel/VTXO side effect, let alone the accounting mutation below.
   if (paid.settlement) {
     await verifyPayoutFinality(paid);
-    const evidenceKey = paid.settlement.evidenceRef.trim();
+    const evidenceKey = settlementEvidenceKey(paid.settlement);
     const prior = registry.payoutEvidence?.[evidenceKey];
     if (prior !== undefined) {
       throw new Error(`settlement evidence '${evidenceKey}' already settled withdrawal ${prior}`);
@@ -473,7 +493,7 @@ export async function executePoolPayout(
       ...nextRegistry,
       payoutEvidence: {
         ...(nextRegistry.payoutEvidence ?? {}),
-        [paid.settlement.evidenceRef.trim()]: intent.withdrawalId,
+        [settlementEvidenceKey(paid.settlement)]: intent.withdrawalId,
       },
     };
   }

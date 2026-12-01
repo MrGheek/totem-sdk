@@ -231,8 +231,9 @@ export async function executeAutonomousRebalanceStep(
 
     let allocation: AutonomousRebalanceResult['allocation'];
     if (step.allocation) {
+      // R2-POOL-4: bind the execution context from the host, not from the plan.
       const result = await rebalancePoolCapital(
-        step.allocation.params,
+        { ...step.allocation.params, ctx: options.ctx },
         step.allocation.position,
         step.allocation.registry,
       );
