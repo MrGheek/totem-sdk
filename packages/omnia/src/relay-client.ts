@@ -90,6 +90,23 @@ export interface RelayOmniaOperationsOptions {
   fundingWitnessBuilder?: FundingWitnessBuilder;
 }
 
+/**
+ * R2-SIGN-2: a failed co-sign round has already signed sequence N+1 and sealed
+ * its watermark. Restoring the pre-update object leaves the sequence
+ * signed-but-unusable, so a retry with different balances is a different
+ * payload at a sealed sequence and is refused forever. Keep the signed
+ * sequence so the next attempt advances past it, but keep the old balances:
+ * nothing was co-signed.
+ */
+function advancePastFailedUpdate(channel: OmniaChannel, signedSequence: number): OmniaChannel {
+  return {
+    ...channel,
+    currentSequence: Math.max(channel.currentSequence, signedSequence),
+    pendingProposal: undefined,
+    updatedAt: Date.now(),
+  };
+}
+
 function reqString(params: Record<string, unknown>, key: string): string {
   const value = params[key];
   if (typeof value !== 'string' || value.length === 0) {
@@ -253,8 +270,9 @@ export function createRelayOmniaOperations(
       const remoteSignature = partial?.signatures?.[remote.partyId];
       const remoteIndices = partial?.signingIndices?.[remote.partyId];
       if (!ack.ok || !partial || !remoteSignature || !remoteIndices) {
-        // Roll back the optimistic local write: nothing was co-signed.
-        channels.set(channelId, channel);
+        // Roll back the optimistic local write — but not the sequence: nothing
+        // was co-signed, and the signed sequence can never be re-signed.
+        channels.set(channelId, advancePastFailedUpdate(channel, result.channel.currentSequence));
         return {
           success: false,
           channelId,
@@ -274,7 +292,7 @@ export function createRelayOmniaOperations(
           partial.closePackage,
         ).channel;
       } catch (error) {
-        channels.set(channelId, channel);
+        channels.set(channelId, advancePastFailedUpdate(channel, result.channel.currentSequence));
         return {
           success: false,
           channelId,
