@@ -20,7 +20,7 @@ import { MemoryStore } from '@totemsdk/storage';
 import { FileStore } from '@totemsdk/storage/fs';
 import { StorageError } from '@totemsdk/storage/errors';
 import { createDurableFactoryStore } from '../durable-factory-store.js';
-import { createFactory, acceptFactory, enforceConservation } from '../factory.js';
+import { createFactory, acceptFactory, reallocate, enforceConservation } from '../factory.js';
 import type { ChannelFactory, FactoryParticipant, WotsLeaseBundle } from '../types.js';
 
 const VOLATILE = { requireAckMode: 'volatile' as const };
@@ -68,6 +68,28 @@ async function factoryMidSigningRound(): Promise<ChannelFactory> {
   expect(f.status).toBe('opening');
   expect(Object.keys(f.pendingSignatures)).toEqual(['alice', 'bob']);
   return f;
+}
+
+/**
+ * An active 2-party factory in non-checkpoint mode, so `reallocate` (an
+ * off-chain allocation change) is permitted. R2-FAC-4 uses it to exercise the
+ * guarded write path for allocation changes.
+ */
+async function nonCheckpointActiveFactory(): Promise<ChannelFactory> {
+  const aliceBundle = makeMockBundle(ALICE.publicKeyDigest);
+  const bobBundle = makeMockBundle(BOB.publicKeyDigest);
+  let factory = await createFactory(
+    [ALICE, BOB],
+    '0x00',
+    aliceBundle,
+    undefined,
+    0,
+    undefined,
+    { settlement: 'per-party', enforceCheckpoints: false, allowUnenforceableAllocations: true },
+  );
+  factory = await acceptFactory(factory, bobBundle, { settlementAddress: BOB.settlementAddress });
+  expect(factory.status).toBe('active');
+  return factory;
 }
 
 describe('createDurableFactoryStore', () => {
@@ -220,6 +242,139 @@ describe('createDurableFactoryStore', () => {
       expect(() => createDurableFactoryStore(new MemoryStore())).toThrow(
         /acknowledges "volatile" but consumer requires "durably-acknowledged"/,
       );
+    });
+  });
+
+  /**
+   * R2-FAC-4: the OMN-142 guard was only reachable from `saveFactory`, and
+   * nothing in this package ever constructed a store — so the factory write path
+   * (`acceptFactory`, `reallocate`) could not benefit from it. These tests go
+   * through the *state-machine* path with a store attached, which is the path a
+   * host actually uses; a conflict must be refused there, not only in the store.
+   */
+  describe('R2-FAC-4: the guard is wired into the factory write path', () => {
+    it('persists a completed accept through the guarded path', async () => {
+      const store = createDurableFactoryStore(new MemoryStore(), VOLATILE);
+      const factory = await factoryMidSigningRound();
+      const carolBundle = makeMockBundle(CAROL.publicKeyDigest);
+
+      const completed = await acceptFactory(factory, carolBundle, {
+        settlementAddress: CAROL.settlementAddress,
+        store,
+      });
+      expect(completed.status).toBe('active');
+
+      const persisted = await store.getFactory(factory.factoryId);
+      expect(persisted?.status).toBe('active');
+      expect(persisted?.currentSequence).toBe(1);
+      expect(persisted?.allocations.alice).toBe(1000n);
+    });
+
+    it('refuses acceptFactory when the store holds a conflicting record at the same sequence', async () => {
+      const store = createDurableFactoryStore(new MemoryStore(), VOLATILE);
+      const factory = await factoryMidSigningRound();
+      // Another writer (or a racing host) already claimed the sequence this
+      // accept is about to write, with different content. Two payloads at one
+      // sequence are two different views of the same signed state.
+      await store.saveFactory({ ...factory, currentSequence: 1, status: 'closed' });
+
+      const carolBundle = makeMockBundle(CAROL.publicKeyDigest);
+      await expect(acceptFactory(factory, carolBundle, {
+        settlementAddress: CAROL.settlementAddress,
+        store,
+      })).rejects.toMatchObject({ code: 'write-failed' });
+
+      // The conflicting record was not replaced by the losing writer.
+      expect((await store.getFactory(factory.factoryId))?.status).toBe('closed');
+    });
+
+    it('refuses reallocate when the store holds a conflicting record at the same sequence', async () => {
+      const store = createDurableFactoryStore(new MemoryStore(), VOLATILE);
+      const factory = await nonCheckpointActiveFactory();
+
+      // The reallocation will land at sequence 2; the store already holds a
+      // different split at that sequence.
+      await store.saveFactory({
+        ...factory,
+        currentSequence: 2,
+        allocations: { alice: 0n, bob: 1500n },
+      });
+
+      await expect(reallocate(
+        factory,
+        'alice',
+        'bob',
+        100n,
+        {
+          alice: makeMockBundle(ALICE.publicKeyDigest),
+          bob:   makeMockBundle(BOB.publicKeyDigest),
+        },
+        { store },
+      )).rejects.toMatchObject({ code: 'write-failed' });
+
+      expect((await store.getFactory(factory.factoryId))?.allocations.alice).toBe(0n);
+    });
+
+    it('persists a clean reallocation through the guarded path', async () => {
+      const store = createDurableFactoryStore(new MemoryStore(), VOLATILE);
+      const factory = await nonCheckpointActiveFactory();
+
+      const reallocated = await reallocate(
+        factory,
+        'alice',
+        'bob',
+        100n,
+        {
+          alice: makeMockBundle(ALICE.publicKeyDigest),
+          bob:   makeMockBundle(BOB.publicKeyDigest),
+        },
+        { store },
+      );
+      expect(reallocated.allocations).toEqual({ alice: 900n, bob: 600n });
+      expect((await store.getFactory(factory.factoryId))?.allocations).toEqual({ alice: 900n, bob: 600n });
+    });
+
+    it('lets an opening gain a signature at the same sequence (not a fork)', async () => {
+      const store = createDurableFactoryStore(new MemoryStore(), VOLATILE);
+      const factory = await createFactory(
+        [ALICE, BOB, CAROL],
+        '0x00',
+        makeMockBundle(ALICE.publicKeyDigest),
+      );
+      await store.saveFactory(factory); // sequence 0, alice signed
+
+      const withBob = await acceptFactory(factory, makeMockBundle(BOB.publicKeyDigest), {
+        deferCommit: true,
+        settlementAddress: BOB.settlementAddress,
+        store,
+      });
+      expect(withBob.status).toBe('opening');
+      // The signing round is durable: the store now holds both signatures.
+      expect(Object.keys((await store.getFactory(factory.factoryId))!.pendingSignatures).sort())
+        .toEqual(['alice', 'bob']);
+    });
+
+    it('still refuses a same-sequence write that alters a collected signature or the terms', async () => {
+      const store = createDurableFactoryStore(new MemoryStore(), VOLATILE);
+      const factory = await factoryMidSigningRound();
+      await store.saveFactory(factory);
+
+      // Accumulation is append-only: rewriting an existing signature is a fork.
+      await expect(store.saveFactory({
+        ...factory,
+        pendingSignatures: {
+          ...factory.pendingSignatures,
+          alice: new Uint8Array(64).fill(0x43),
+        },
+      })).rejects.toMatchObject({ code: 'write-failed' });
+
+      // So is changing the terms at the opening sequence.
+      await expect(store.saveFactory({
+        ...factory,
+        allocations: { alice: 0n, bob: 1000n, carol: 1000n },
+      })).rejects.toMatchObject({ code: 'write-failed' });
+
+      expect((await store.getFactory(factory.factoryId))?.allocations.alice).toBe(1000n);
     });
   });
 });

@@ -869,6 +869,10 @@ export function createOmniaHost(
               const accepted = await acceptFactory(proposal, localBundle, {
                 deferCommit: true,
                 settlementAddress: localParticipant?.settlementAddress,
+                // R2-FAC-3: activation is evidence-gated. With `deferCommit`
+                // this only records our signature; the funding coin still has
+                // to prove out before the factory can become active.
+                ...(chainAdapter ? { chainProvider: chainAdapter } : {}),
               });
               factories.set(accepted.factoryId, accepted);
               void observation?.emit({

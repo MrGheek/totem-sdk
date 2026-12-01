@@ -1,6 +1,6 @@
 import { sha3_256 } from '@totemsdk/core/wasm';
 import { concatBytes } from '@totemsdk/core/wasm';
-import { buildScriptProof, computeScriptAddress, coinAmountAtoms } from '@totemsdk/core';
+import { amountToAtoms, buildScriptProof, computeScriptAddress, coinAmountAtoms } from '@totemsdk/core';
 import {
   buildFundingTx,
   omniaDraftToMinimaBytes,
@@ -11,7 +11,7 @@ import {
   verifyChannelSignature,
 } from '@totemsdk/omnia';
 import { mineTxPoW, resolveTxPowTarget, serializeTxBody } from '@totemsdk/txpow';
-import type { ChainStateProvider } from '@totemsdk/chain-provider';
+import type { ChainStateProvider, ChainTransaction } from '@totemsdk/chain-provider';
 import type {
   ChannelFactory,
   FactoryParticipant,
@@ -28,9 +28,16 @@ import {
   factoryBalanceStateVariables,
   factoryEscapeStateVariable,
   factoryPartyRootStateVariable,
+  FACTORY_BALANCE_PORT_BASE,
+  FACTORY_BALANCE_ROOT_PORT,
   FACTORY_ESCAPE_DELAY_BLOCKS,
+  FACTORY_ESCAPE_PORT,
+  FACTORY_PARTY_ROOT_PORT,
 } from './script.js';
 import { computeFactoryStateCommitment } from './commitment.js';
+// R2-FAC-4: the OMN-142 guard is applied on the factory write path, not only
+// inside the durable store — see `factory-write-guard.ts`.
+import { persistFactoryTransition, type FactoryTransitionStore } from './factory-write-guard.js';
 
 // ─── Balance conservation ────────────────────────────────────────────────────
 
@@ -250,9 +257,12 @@ export async function createFactoryFromPlan(
     );
   }
 
-  // If proposer is the only participant (edge case), activate immediately.
+  // If proposer is the only participant (edge case), activate immediately —
+  // but only for an off-chain plan. R2-FAC-3: an on-chain plan is activated
+  // exclusively by the funding-evidence gate in `finalizeFactoryOpening`; if that
+  // gate left it `opening`, it must stay there rather than being committed here.
   if (factory.participants.length === 1) {
-    return commitOpening(factory);
+    return plan.onChain ? factory : commitOpening(factory, { kind: 'in-memory' });
   }
 
   return factory;
@@ -420,6 +430,8 @@ export async function finalizeFactoryOpening(
   chainProvider?: ChainStateProvider,
 ): Promise<ChannelFactory> {
   let factory = plan.factory;
+  /** R2-FAC-3: evidence that licensed the activation, when the plan was on-chain. */
+  let verifiedFunding: FactoryFundingEvidence | undefined;
   if (plan.onChain) {
     if (!chainProvider || !plan.fundingTxBytes) throw new Error('Factory funding requires a chain provider');
     const materials = new Map((plan.fundingMaterials ?? []).map(m => [m.partyId, m]));
@@ -464,7 +476,8 @@ export async function finalizeFactoryOpening(
 
     // OMN-063/OMN-169: submission is not finality. Only the funding coin this
     // factory built may activate it, using the same evidence predicate as the
-    // peer path (address, raw amount, token, unspent, depth).
+    // peer path (address, raw amount, token, unspent, depth, and — R2-FAC-2 —
+    // the factory's committed state and funding transaction).
     const required = opts.minConfirmations ?? 1;
     if (required > 0) {
       const evidence = await readFactoryFundingEvidence(chainProvider, factory, plan.fundingCoinId);
@@ -477,15 +490,25 @@ export async function finalizeFactoryOpening(
           confirmed = false;
         }
       }
-      if (!confirmed) {
+      if (!confirmed || !evidence) {
         return { ...factory, pendingSignatures: { ...opts.openingSignatures } };
       }
+      verifiedFunding = evidence;
     }
   }
 
   factory = { ...factory, pendingSignatures: { ...opts.openingSignatures } };
   const allSigned = factory.participants.every(p => factory.pendingSignatures[p.partyId] !== undefined);
-  return allSigned ? commitOpening(factory) : factory;
+  if (!allSigned) return factory;
+  // R2-FAC-3: the activation basis is explicit — verified funding evidence, or
+  // an explicit opt-out of the confirmation gate.
+  return verifiedFunding
+    ? commitOpening(factory, {
+        kind: 'funding-verified',
+        evidence: verifiedFunding,
+        minConfirmations: opts.minConfirmations ?? 1,
+      })
+    : commitOpening(factory, { kind: plan.onChain ? 'confirmations-disabled' : 'in-memory' });
 }
 
 // ─── acceptFactory ────────────────────────────────────────────────────────────
@@ -512,6 +535,25 @@ export interface AcceptFactoryOptions {
    * signing key.
    */
   settlementAddress?: string;
+  /**
+   * R2-FAC-3: chain provider used to verify the factory funding before the last
+   * signature flips the factory to `'active'`.
+   *
+   * Supplying it turns activation into an evidence-gated step: the funding coin
+   * is read from the chain (and, R2-FAC-2, bound to this factory's committed
+   * state and funding transaction) and the factory stays in `'opening'` — with
+   * every signature recorded — until that evidence verifies. Omitting it keeps
+   * the in-memory behaviour for deliberately off-chain factories and tests.
+   */
+  chainProvider?: ChainStateProvider;
+  /** R2-FAC-3: confirmations the funding coin needs before activation. Default 1. */
+  minConfirmations?: number;
+  /**
+   * R2-FAC-4: durable store the resulting record is written to. The write goes
+   * through the OMN-142 same-sequence guard, so a conflicting record for this
+   * factory is refused instead of silently forked.
+   */
+  store?: FactoryTransitionStore;
 }
 
 function normalizedPayout(
@@ -583,10 +625,25 @@ export async function acceptFactory(
   // When all N parties have signed, commit the opening unless the host is
   // waiting for funding evidence (on-chain) or the proposer's FINALIZED.
   const allSigned = factory.participants.every(p => newSigs[p.partyId] !== undefined);
+  let next = updatedFactory;
   if (allSigned && !opts?.deferCommit) {
-    return commitOpening(updatedFactory);
+    // R2-FAC-3: with a chain provider the last signature must not be enough.
+    // Activation is conditional on funding evidence; without it the factory
+    // stays `opening` (all signatures retained) instead of being advertised as
+    // operational.
+    if (opts?.chainProvider) {
+      next = await activateFactoryWithChainEvidence(updatedFactory, opts.chainProvider, {
+        minConfirmations: opts.minConfirmations,
+      });
+    } else {
+      next = commitOpening(updatedFactory, { kind: 'in-memory' });
+    }
   }
-  return updatedFactory;
+
+  // R2-FAC-4: persist through the guarded write path when the caller supplies a
+  // durable store, so the record cannot diverge from the in-memory transition.
+  if (opts?.store) await persistFactoryTransition(opts.store, next);
+  return next;
 }
 
 // ─── Remote opening aggregation (RFC-035 B2) ──────────────────────────────────
@@ -675,13 +732,39 @@ export function verifyFactorySignature(
 }
 
 /**
+ * R2-FAC-3: options for the synchronous `applyFactorySignature`.
+ *
+ * The local commit is a pure state-machine step, so it cannot read the chain
+ * itself. Either hand it already-verified `fundingEvidence`, or pass
+ * `chainProvider` — in which case the factory deliberately stays `'opening'`
+ * once all signatures are in, and the caller must finish it with
+ * `activateFactoryWithChainEvidence`. Omitting both keeps the in-memory
+ * behaviour.
+ */
+export interface ApplyFactorySignatureOptions {
+  /** R2-FAC-3: funding evidence already read (and re-checked here) out of band. */
+  fundingEvidence?: FactoryFundingEvidence;
+  /** R2-FAC-3: confirmations required of `fundingEvidence`. Default 1. */
+  minConfirmations?: number;
+  /**
+   * R2-FAC-3: a chain provider was used by the caller. Because this function is
+   * synchronous it cannot verify the evidence, so activation is deferred rather
+   * than performed unverified.
+   */
+  chainProvider?: ChainStateProvider;
+}
+
+/**
  * Merge a co-signer's opening signature (RFC-035 B2). When all N participants
- * have signed, the opening commits (`'opening'` → `'active'`).
+ * have signed, the opening commits (`'opening'` → `'active'`) — but only on a
+ * verified basis (R2-FAC-3): verified funding evidence, or an explicit
+ * in-memory factory. See `ApplyFactorySignatureOptions`.
  */
 export function applyFactorySignature(
   factory: ChannelFactory,
   partyId: string,
   signature: Uint8Array,
+  opts?: ApplyFactorySignatureOptions,
 ): ChannelFactory {
   if (factory.status !== 'opening') {
     throw new Error(`applyFactorySignature requires factory status 'opening', got '${factory.status}'`);
@@ -695,10 +778,96 @@ export function applyFactorySignature(
   const newSigs = { ...factory.pendingSignatures, [partyId]: signature };
   const updated: ChannelFactory = { ...factory, pendingSignatures: newSigs };
   const allSigned = factory.participants.every(p => newSigs[p.partyId] !== undefined);
-  return allSigned ? commitOpening(updated) : updated;
+  if (!allSigned) return updated;
+
+  if (opts?.fundingEvidence) {
+    return commitOpening(updated, {
+      kind: 'funding-verified',
+      evidence: opts.fundingEvidence,
+      minConfirmations: opts.minConfirmations ?? 1,
+    });
+  }
+  if (opts?.chainProvider) {
+    // R2-FAC-3: cannot verify synchronously — keep `opening` until
+    // `activateFactoryWithChainEvidence` has read the coin.
+    return updated;
+  }
+  return commitOpening(updated, { kind: 'in-memory' });
 }
 
-function commitOpening(factory: ChannelFactory): ChannelFactory {
+/**
+ * R2-FAC-3: why an opening is allowed to become `'active'`.
+ *
+ * Activation is the point where a factory becomes operational and its funding is
+ * assumed real, so it is only reachable through one of these explicit bases.
+ * There is no "no reason given" path: `acceptFactory`/`applyFactorySignature`
+ * previously flipped the record to `'active'` with no chain evidence at all.
+ */
+type FactoryActivationBasis =
+  | {
+      /** R2-FAC-3: funding coin observed and bound to this factory (R2-FAC-2). */
+      kind: 'funding-verified';
+      evidence: FactoryFundingEvidence;
+      minConfirmations: number;
+    }
+  /** A deliberately off-chain factory: there is no chain to evidence. */
+  | { kind: 'in-memory' }
+  /** The caller explicitly disabled the confirmation gate (`minConfirmations: 0`). */
+  | { kind: 'confirmations-disabled' };
+
+/**
+ * R2-FAC-3: activate an opening only when its funding coin is observed on chain
+ * and matches this factory.
+ *
+ * Returns the factory unchanged — still `'opening'`, every signature kept — when
+ * the funding coin is invisible, does not match, or is not deep enough. That is
+ * the resumable "funding pending" state: the caller can persist it and retry
+ * once the funding transaction confirms.
+ */
+export async function activateFactoryWithChainEvidence(
+  factory: ChannelFactory,
+  chainProvider: ChainStateProvider,
+  options: { minConfirmations?: number; fundingTxId?: string } = {},
+): Promise<ChannelFactory> {
+  if (factory.status !== 'opening') return factory;
+  const unsigned = factory.participants.filter(p => factory.pendingSignatures[p.partyId] === undefined);
+  if (unsigned.length > 0) {
+    throw new Error(
+      `activateFactoryWithChainEvidence requires every participant signature; missing `
+      + unsigned.map(p => `'${p.partyId}'`).join(', '),
+    );
+  }
+  const minConfirmations = options.minConfirmations ?? 1;
+  const evidence = await readFactoryFundingEvidence(chainProvider, factory, factory.fundingCoinId, {
+    fundingTxId: options.fundingTxId ?? factory.fundingTxId,
+  });
+  if (!evidence) {
+    if (process.env.OMNIA_DEBUG) {
+      console.error('[omnia-factory] activation deferred: no funding evidence for', factory.factoryId);
+    }
+    return factory;
+  }
+  try {
+    assertFactoryFundingEvidence(factory, evidence, minConfirmations);
+  } catch (err) {
+    // Fail closed: an unfunded or mismatched factory stays `opening` with its
+    // signatures intact; the reason is kept for operators, not swallowed.
+    if (process.env.OMNIA_DEBUG) {
+      console.error('[omnia-factory] activation deferred:', err instanceof Error ? err.message : err);
+    }
+    return factory;
+  }
+  return commitOpening(factory, { kind: 'funding-verified', evidence, minConfirmations });
+}
+
+function commitOpening(factory: ChannelFactory, basis: FactoryActivationBasis): ChannelFactory {
+  // R2-FAC-3: re-assert the basis here so no caller can reach `active` by
+  // forgetting to verify. `funding-verified` evidence is validated against this
+  // exact record, so a mismatch between the evidence and the factory still
+  // throws instead of activating.
+  if (basis.kind === 'funding-verified') {
+    assertFactoryFundingEvidence(factory, basis.evidence, basis.minConfirmations);
+  }
   const logEntry: FactoryLogEntry = {
     sequence:          1,
     timestamp:         Date.now(),
@@ -720,6 +889,15 @@ function commitOpening(factory: ChannelFactory): ChannelFactory {
 
 // ─── reallocate ───────────────────────────────────────────────────────────────
 
+export interface ReallocateOptions {
+  /**
+   * R2-FAC-4: durable store the new record is written to. The write runs through
+   * the OMN-142 same-sequence guard, so a conflicting or stale record for this
+   * factory is refused rather than silently overwriting the persisted state.
+   */
+  store?: FactoryTransitionStore;
+}
+
 /**
  * Move factory allocation between two participants (atomic N-of-N).
  *
@@ -732,6 +910,7 @@ function commitOpening(factory: ChannelFactory): ChannelFactory {
  * @param toPartyId      - Party receiving allocation.
  * @param amount         - Amount to transfer (must be positive and within `fromPartyId`'s balance).
  * @param leaseProviders - WOTS lease bundles for ALL N factory participants.
+ * @param opts           - R2-FAC-4: optional durable store for the guarded write.
  */
 export async function reallocate(
   factory: ChannelFactory,
@@ -739,6 +918,7 @@ export async function reallocate(
   toPartyId: string,
   amount: bigint,
   leaseProviders: Record<string, WotsLeaseBundle>,
+  opts?: ReallocateOptions,
 ): Promise<ChannelFactory> {
   if (factory.status !== 'active') {
     throw new Error(`reallocate requires factory status 'active', got '${factory.status}'`);
@@ -794,6 +974,9 @@ export async function reallocate(
   };
 
   enforceConservation(updated);
+  // R2-FAC-4: the allocation change is the transition that must never fork: two
+  // different splits at one sequence are two different signed states.
+  if (opts?.store) await persistFactoryTransition(opts.store, updated);
   return updated;
 }
 
@@ -842,12 +1025,51 @@ export interface FactoryFundingEvidence {
   spent: boolean;
   /** Blocks between the coin's creation and the observed tip. */
   confirmations: number;
+  /**
+   * R2-FAC-2: the coin's state ports, when the provider reports them.
+   *
+   * Address + amount + token are not factory-specific: the factory address is
+   * derived from the *party set* and the amount from the total contribution, so
+   * any other coin those parties ever paid to the same script (or an attacker's
+   * look-alike coin) satisfies all three. Only the committed state is specific
+   * to this factory, so activation binds it:
+   *
+   *   - STATE(111) party root  — the exact `partyId:pubkeyDigest` set,
+   *   - STATE(112) balance root — the exact allocation split,
+   *   - STATE(103) escape block — the funding tip this factory was opened at,
+   *   - STATE(128+k) per-party balances,
+   *
+   * (plus the checkpoint sequence at funding). `undefined` means the provider
+   * does not expose state, in which case there is nothing to bind and the check
+   * is skipped — see `storeState` for the case where state exists but was not
+   * served.
+   */
+  state?: unknown[];
+  /**
+   * R2-FAC-2: `Coin.storestate` as reported. A coin that stores state but whose
+   * state the provider did not serve cannot prove the factory commitments, so it
+   * is refused rather than accepted on address/amount/token alone.
+   */
+  storeState?: boolean;
+  /**
+   * R2-FAC-2: the transaction that created the funding coin (OMN-074).
+   *
+   * `undefined` — the provider does not implement `getTransaction`, so lineage
+   * cannot be checked and the address/state binding stands alone.
+   * `null` — the provider implements it but the funding transaction could not be
+   * served; that is a missing required fact and the evidence is refused.
+   */
+  transaction?: FactoryFundingTransaction | null;
 }
+
+/** R2-FAC-2: the funding transaction body, as a provider serves it (OMN-074). */
+export type FactoryFundingTransaction = ChainTransaction;
 
 export interface FactoryFinalizedOptions {
   /**
    * OMN-169: funding coin observed by the caller. When supplied, activation must
-   * match it exactly (coin, address, raw amount, token, unspent, depth).
+   * match it exactly (coin, address, raw amount, token, unspent, depth, and —
+   * R2-FAC-2 — the factory's committed state and funding transaction).
    */
   fundingEvidence?: FactoryFundingEvidence;
   /**
@@ -872,19 +1094,208 @@ function sameHex(a: string | undefined, b: string | undefined): boolean {
 }
 
 /**
+ * R2-FAC-2: read one state port from a coin's `state` field.
+ *
+ * Nodes report coin state either as `{ port, value, type }` entries or as a
+ * port-indexed array (OMN-161); both shapes are accepted, and a missing port
+ * returns `null` so callers fail closed instead of reading `undefined`.
+ */
+function coinStatePort(state: unknown[], port: number): string | null {
+  const portEntries = state.filter(
+    (entry) => entry !== null && typeof entry === 'object' && 'port' in (entry as object),
+  );
+  if (portEntries.length > 0) {
+    const match = portEntries.find((entry) => Number((entry as { port: unknown }).port) === port);
+    if (!match) return null;
+    const value = (match as { value?: unknown }).value;
+    return value === undefined || value === null ? null : String(value);
+  }
+  const indexed = state[port];
+  return indexed === undefined || indexed === null ? null : String(indexed);
+}
+
+/**
+ * R2-FAC-2: compare a state value that carries an amount (`type: 'number'`).
+ *
+ * Number state on the wire is MiniNumber text, so a scale-44 value arrives as
+ * decimal MINIMA text (`"0.001"`) while small unscaled values arrive as plain
+ * integers (`"256"`). Both forms are accepted; anything else is a mismatch.
+ */
+function stateNumberMatches(actual: string, expected: bigint): boolean {
+  const text = actual.trim();
+  if (/^-?\d+$/.test(text)) return BigInt(text) === expected;
+  try {
+    return amountToAtoms(text) === expected;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * R2-FAC-2: bind the funding coin to *this* factory's committed state.
+ *
+ * The factory address commits the party set and the script configuration, and
+ * the amount commits the total contribution — but neither commits the factory
+ * instance: an unrelated coin at the same address, of the same token and value,
+ * passes every OMN-169 check. The state ports the funding output is seeded with
+ * (party root, balance root, escape block, per-party balances) are the factory's
+ * factory-specific commitment, so they are recomputed from the local record and
+ * required to match. Missing ports on a coin that is meant to carry them fail
+ * closed.
+ */
+function assertFactoryFundingCommitment(
+  factory: ChannelFactory,
+  evidence: FactoryFundingEvidence,
+): void {
+  const state = evidence.state;
+  if (state === undefined) {
+    if (evidence.storeState === true) {
+      throw new Error(
+        'FACTORY_FINALIZED funding coin stores state, but the provider did not serve it — '
+        + 'the factory commitment cannot be verified',
+      );
+    }
+    // Provider reports no state at all: nothing to bind beyond address/amount.
+    return;
+  }
+
+  const require = (port: number, matches: (value: string) => boolean, label: string): void => {
+    const value = coinStatePort(state, port);
+    if (value === null) {
+      throw new Error(
+        `FACTORY_FINALIZED funding coin carries no STATE(${port}) ${label} — `
+        + 'the factory commitment cannot be verified',
+      );
+    }
+    if (!matches(value)) {
+      throw new Error(
+        `FACTORY_FINALIZED funding coin STATE(${port}) ${label} is ${value}, not this factory's ${label}`,
+      );
+    }
+  };
+
+  const partyRoot = computeFactoryPartyRoot(factory.participants);
+  require(FACTORY_PARTY_ROOT_PORT, (value) => sameHex(value, partyRoot), 'party root');
+
+  const balanceRoot = computeFactoryBalanceRoot(factory.allocations);
+  require(FACTORY_BALANCE_ROOT_PORT, (value) => sameHex(value, balanceRoot), 'balance root');
+
+  if (factory.escapeBlock !== undefined) {
+    const escapeBlock = BigInt(factory.escapeBlock);
+    require(FACTORY_ESCAPE_PORT, (value) => stateNumberMatches(value, escapeBlock), 'escape block');
+  }
+
+  factory.participants.forEach((participant, index) => {
+    const expected = factory.allocations[participant.partyId] ?? 0n;
+    require(
+      FACTORY_BALANCE_PORT_BASE + index,
+      (value) => stateNumberMatches(value, expected),
+      `balance for '${participant.partyId}'`,
+    );
+  });
+}
+
+/**
+ * R2-FAC-2: prove the funding coin is an output of the factory's funding
+ * transaction and that the transaction spends the factory's funding plan.
+ *
+ * A coin at the right address with the right amount can be created by any
+ * transaction — including one that spends coins the factory never agreed to, or
+ * coins the peer does not actually control. When the provider serves the
+ * transaction body, the input set must be exactly the participants' declared
+ * funding coins and one output must create the coin being evidenced.
+ */
+function assertFactoryFundingTransaction(
+  factory: ChannelFactory,
+  evidence: FactoryFundingEvidence,
+): void {
+  const transaction = evidence.transaction;
+  if (transaction === undefined) return; // provider cannot serve bodies: lineage unprovable
+  if (transaction === null) {
+    throw new Error(
+      'FACTORY_FINALIZED funding transaction body is not visible to the provider — '
+      + 'the funding coin cannot be tied to this factory',
+    );
+  }
+  if (factory.fundingTxId && !sameHex(transaction.txpowid, factory.fundingTxId)) {
+    throw new Error(
+      `FACTORY_FINALIZED funding transaction is ${transaction.txpowid}, not the factory funding transaction ${factory.fundingTxId}`,
+    );
+  }
+
+  const expected = toRawMinima(factory.totalValue, factory.tokenScale);
+  const created = transaction.outputs.some((output) => {
+    // Prefer the coin id: it is the coin's identity, independent of how the
+    // provider renders address/amount text.
+    if (output.coinId) return sameHex(output.coinId, evidence.coinId);
+    return sameHex(output.address, factory.fundingAddress)
+      && sameHex(output.tokenId ?? '0x00', factory.tokenId)
+      && coinAmountAtoms({ amount: output.amount }) === expected;
+  });
+  if (!created) {
+    throw new Error(
+      `FACTORY_FINALIZED funding transaction ${transaction.txpowid} does not create the factory funding coin ${evidence.coinId}`,
+    );
+  }
+
+  const planned = factory.participants
+    .map((participant) => participant.fundingCoinId)
+    .filter((coinId): coinId is string => typeof coinId === 'string' && coinId.length > 0);
+  if (planned.length === 0) return; // no declared funding plan (in-memory opening)
+
+  const plannedSet = new Set(planned.map((coinId) => coinId.replace(/^0x/i, '').toLowerCase()));
+  for (const input of transaction.inputs) {
+    if (!plannedSet.has(String(input.coinId ?? '').replace(/^0x/i, '').toLowerCase())) {
+      throw new Error(
+        `FACTORY_FINALIZED funding transaction spends ${input.coinId}, which is not part of the factory funding plan`,
+      );
+    }
+  }
+  for (const coinId of plannedSet) {
+    if (!transaction.inputs.some((input) => String(input.coinId ?? '').replace(/^0x/i, '').toLowerCase() === coinId)) {
+      throw new Error(
+        `FACTORY_FINALIZED funding transaction does not spend the planned funding coin ${coinId}`,
+      );
+    }
+  }
+}
+
+/**
  * Read the funding coin of `factory` as chain evidence. Returns `null` when the
  * coin is not visible (an unfunded activation), so callers fail closed.
+ *
+ * R2-FAC-2: the evidence also captures the coin's state ports and the body of
+ * the transaction that created it, so `assertFactoryFundingEvidence` can bind
+ * the coin to this factory instead of accepting any coin at the factory address
+ * with the right amount. When the provider can serve transaction bodies but the
+ * factory has no funding transaction id, the lineage is unprovable and `null`
+ * is returned (fail closed).
  */
 export async function readFactoryFundingEvidence(
   chainProvider: ChainStateProvider,
   factory: ChannelFactory,
   coinId: string | undefined = factory.fundingCoinId,
+  options: { fundingTxId?: string } = {},
 ): Promise<FactoryFundingEvidence | null> {
   if (!coinId) return null;
   const coin = await chainProvider.getCoin(coinId);
   if (!coin) return null;
   const tip = await chainProvider.getTip();
   const created = Number((coin as { created?: unknown }).created ?? 0);
+
+  let transaction: FactoryFundingTransaction | null | undefined;
+  if (chainProvider.getTransaction) {
+    const fundingTxId = options.fundingTxId ?? factory.fundingTxId;
+    // A provider that can prove lineage makes an unnamed funding transaction a
+    // missing fact, not an optional one.
+    if (!fundingTxId) return null;
+    transaction = await chainProvider.getTransaction(fundingTxId);
+  }
+
+  const state = Array.isArray((coin as { state?: unknown }).state)
+    ? (coin as { state: unknown[] }).state
+    : undefined;
+
   return {
     coinId,
     address: coin.address,
@@ -892,10 +1303,13 @@ export async function readFactoryFundingEvidence(
     tokenId: coin.tokenid,
     spent: coin.spent === true,
     confirmations: created > 0 ? Math.max(0, tip.block - created + 1) : 0,
+    ...(state !== undefined ? { state } : {}),
+    ...(coin.storestate === true ? { storeState: true } : {}),
+    ...(transaction !== undefined ? { transaction } : {}),
   };
 }
 
-/** OMN-169: the funding coin must exist at the factory address/value and be unspent at depth. */
+/** OMN-169/R2-FAC-2: the funding coin must be *this* factory's, at the right address/value/token and unspent at depth. */
 function assertFactoryFundingEvidence(
   factory: ChannelFactory,
   evidence: FactoryFundingEvidence,
@@ -931,6 +1345,11 @@ function assertFactoryFundingEvidence(
       `FACTORY_FINALIZED funding coin has ${evidence.confirmations} confirmations; ${minConfirmations} required`,
     );
   }
+  // R2-FAC-2: address/value/token describe *a* coin at the factory script;
+  // only the committed state and the creating transaction describe *this*
+  // factory's coin.
+  assertFactoryFundingCommitment(factory, evidence);
+  assertFactoryFundingTransaction(factory, evidence);
 }
 
 function assertFactoryActivationFunding(
@@ -1153,10 +1572,20 @@ export async function assertFactoryFinalizedWithChain(
   chainProvider: ChainStateProvider,
   options: Omit<FactoryFinalizedOptions, 'fundingEvidence' | 'requireFundingEvidence'> = {},
 ): Promise<ChannelFactory> {
+  // R2-FAC-2: the peer may only *fill in* funding references, so the evidence is
+  // read for the resulting factory (coin id AND funding tx id) — reading it for
+  // `incoming` alone would let a peer hide the funding transaction and dodge the
+  // lineage check.
+  const effective: ChannelFactory = {
+    ...known,
+    fundingTxId: incoming.fundingTxId ?? known.fundingTxId,
+    fundingCoinId: incoming.fundingCoinId ?? known.fundingCoinId,
+  };
   const evidence = await readFactoryFundingEvidence(
     chainProvider,
-    incoming,
-    incoming.fundingCoinId ?? known.fundingCoinId,
+    effective,
+    effective.fundingCoinId,
+    { fundingTxId: effective.fundingTxId },
   );
   return assertFactoryFinalized(known, incoming, senderPublicKeyDigest, {
     ...options,

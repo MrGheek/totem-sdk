@@ -2,6 +2,8 @@ export type {
   FactoryOpeningPlan,
   FinalizeFactoryOpeningOptions,
   AcceptFactoryOptions,
+  ApplyFactorySignatureOptions,
+  ReallocateOptions,
 } from './factory.js';
 export type {
   FactoryStatus,
@@ -93,6 +95,7 @@ export {
   signFactoryOpening,
   verifyFactorySignature,
   applyFactorySignature,
+  activateFactoryWithChainEvidence,
   assertFactoryFinalized,
   assertFactoryFinalizedWithChain,
   readFactoryFundingEvidence,
@@ -100,6 +103,7 @@ export {
 export type {
   FactoryOpeningSignature,
   FactoryFundingEvidence,
+  FactoryFundingTransaction,
   FactoryFinalizedOptions,
 } from './factory.js';
 
@@ -150,3 +154,12 @@ export type {
   DurableFactoryStore,
   DurableFactoryStoreOptions,
 } from './durable-factory-store.js';
+
+// R2-FAC-4: the OMN-142 / OMN-115 write guard as a package-level helper, so a
+// host-owned store applies exactly the rule the durable store applies.
+export {
+  assertFactoryWriteAllowed,
+  persistFactoryTransition,
+  sameFactoryRecord,
+} from './factory-write-guard.js';
+export type { FactoryTransitionStore } from './factory-write-guard.js';

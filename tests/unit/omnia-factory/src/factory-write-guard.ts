@@ -1,0 +1,1 @@
+../../../../packages/omnia-factory/src/factory-write-guard.ts

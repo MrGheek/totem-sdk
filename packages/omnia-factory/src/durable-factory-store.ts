@@ -20,6 +20,10 @@ import {
 import type { StorageAdapterWithCapabilities, CasStore, WriteAckMode } from '@totemsdk/storage/types';
 import { StorageError } from '@totemsdk/storage/errors';
 import type { ChannelFactory } from './types.js';
+// R2-FAC-4: the OMN-142 same-sequence guard is shared with the factory write
+// path (`acceptFactory`/`reallocate`) so a store and a state-machine transition
+// can never disagree about what "the same sequence" means.
+import { assertFactoryWriteAllowed } from './factory-write-guard.js';
 
 const DEFAULT_NAMESPACE = 'totem_omnia_factory:v1:';
 
@@ -79,51 +83,12 @@ export function createDurableFactoryStore(
     await snapshots.mutate(fn);
   }
 
-/** OMN-142: deterministic content comparison for same-sequence writes. */
-function canonicalValue(value: unknown): unknown {
-  if (typeof value === 'bigint') return `${value.toString()}n`;
-  if (value instanceof Uint8Array) return `0x${Buffer.from(value).toString('hex')}`;
-  if (Array.isArray(value)) return value.map(canonicalValue);
-  if (value && typeof value === 'object') {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([key, entry]) => [key, canonicalValue(entry)]),
-    );
-  }
-  return value;
-}
-
-function sameFactory(a: ChannelFactory, b: ChannelFactory): boolean {
-  return JSON.stringify(canonicalValue(a)) === JSON.stringify(canonicalValue(b));
-}
-
   return {
     async saveFactory(factory: ChannelFactory): Promise<void> {
       await mutate((state) => {
-        const existing = state.factories[factory.factoryId];
-        // OMN-115: factory state is ordered by `currentSequence`. A delayed
-        // writer holding an older record must not roll the factory back, even
-        // though the snapshot CAS accepts the write itself.
-        if (existing && factory.currentSequence < existing.currentSequence) {
-          throw new StorageError(
-            `refusing to overwrite factory ${factory.factoryId} sequence ${existing.currentSequence} `
-            + `with stale sequence ${factory.currentSequence}`,
-            'write-failed',
-            { key: factory.factoryId },
-          );
-        }
-        if (
-          existing
-          && factory.currentSequence === existing.currentSequence
-          && !sameFactory(existing, factory)
-        ) {
-          throw new StorageError(
-            `refusing a conflicting write at factory ${factory.factoryId} sequence ${factory.currentSequence}`,
-            'write-failed',
-            { key: factory.factoryId },
-          );
-        }
+        // R2-FAC-4/OMN-115/OMN-142: one shared guard implementation, also used
+        // by the factory write path via `persistFactoryTransition`.
+        assertFactoryWriteAllowed(state.factories[factory.factoryId], factory);
         const factories = { ...state.factories, [factory.factoryId]: factory };
         return { ...state, factories };
       });
