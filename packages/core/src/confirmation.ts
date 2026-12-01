@@ -18,5 +18,8 @@ export function confirmationDepth(
   if (!Number.isSafeInteger(value) || value < 0) return null;
   if (!Number.isSafeInteger(tipBlock)) return null;
   if (value > tipBlock) return null;
+  // R2-SET-3: nodes report `created: 0` for a transaction that is not yet in a
+  // block. `tip - 0` would make every unmined coin look fully confirmed.
+  if (value === 0 && tipBlock > 0) return null;
   return tipBlock - value;
 }

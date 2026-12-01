@@ -18,6 +18,12 @@ describe('OMN-124: one confirmation definition', () => {
     expect(confirmationDepth(created, tip)).toBe(expected);
   });
 
+  it('treats created=0 as unmined in both packages (R2-SET-3)', () => {
+    expect(confirmationsAt({ created: '0' }, 500)).toBeNull();
+    expect(confirmationDepth(0, 500)).toBeNull();
+    expect(confirmationsAt({ created: 0 }, 0)).toBe(0);
+  });
+
   it('fails closed for a future-dated or unknown coin in both packages', () => {
     expect(confirmationsAt({ created: 101 }, 100)).toBeNull();
     expect(confirmationDepth(101, 100)).toBeNull();

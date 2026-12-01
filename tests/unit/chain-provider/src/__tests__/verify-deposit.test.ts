@@ -30,6 +30,15 @@ describe('confirmationDepth (OMN-124 shared definition)', () => {
     expect(confirmationDepth(100, 106)).toBe(6);
   });
 
+  it('treats created=0 as not yet mined (R2-SET-3)', () => {
+    // A node reports `created: 0` for a transaction still in the mempool; using
+    // `tip - 0` would report every unmined coin as fully confirmed.
+    expect(confirmationDepth(0, 100)).toBeNull();
+    expect(confirmationDepth('0', 100)).toBeNull();
+    // Only at genesis is block 0 the tip block, where depth is legitimately 0.
+    expect(confirmationDepth(0, 0)).toBe(0);
+  });
+
   it('fails closed when depth cannot be proven', () => {
     expect(confirmationDepth(undefined, 100)).toBeNull();
     expect(confirmationDepth(null, 100)).toBeNull();
