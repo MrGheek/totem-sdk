@@ -1824,6 +1824,41 @@ describe('@totemsdk/omnia — close packages', () => {
     ]));
   });
 
+  it('verifies a close package after the signed state becomes latestState (exit path 5/5)', async () => {
+    const initial = makeTestChannel({
+      programId: COUNTER_PROGRAM_ID,
+      programVersion: 1,
+      fundingScript: CounterProgram.buildScript([alice, bob]),
+      latestState: {
+        sequence: 0,
+        balances: { alice: 600n, bob: 400n },
+        pendingHTLCs: [],
+        stateVariables: [programNumberState(COUNTER_STATE_PORT, 10n)],
+        transactionHex: '',
+        signatures: {},
+        signingIndices: {},
+      },
+    });
+    const { signedState } = await incrementCounter(
+      initial,
+      5n,
+      makeMockLeaseProvider() as any,
+      makeMockSigner('alice', ALICE_PKD),
+    );
+
+    // CounterProgram derives STATE(120) from the previous state. Once the update
+    // is co-signed it *is* `latestState`, so a verifier that recomputes with
+    // `latestState` as the previous state describes the next value and reports a
+    // tx mismatch — the channel can never close unilaterally.
+    const advanced = { ...initial, latestState: signedState } as OmniaChannel;
+    const result = verifyClosePackage(advanced, signedState);
+
+    expect(result.errors).not.toEqual(expect.arrayContaining(['close package update tx mismatch']));
+    expect(result.errors).not.toEqual(expect.arrayContaining(['close package settlement tx mismatch']));
+    // Only the counterparty co-signatures are outstanding.
+    expect(result.errors.every((error) => error.startsWith('missing '))).toBe(true);
+  });
+
   it('refuses to merge close packages with different artifacts', () => {
     const channel = makeTestChannel();
     const updateDraftA = buildUpdateTx(channel, 1, { alice: 500n, bob: 500n }, []);

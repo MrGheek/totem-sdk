@@ -14,7 +14,6 @@ import {
   serializeTxDraft,
   STATE_COMMITMENT_V2_PORT,
 } from './transactions.js';
-import { resolveChannelProgram } from './program.js';
 import { deriveSignatureLeafBinding, verifyChannelSignature } from './wots.js';
 
 function digestHex(digest: Uint8Array): string {
@@ -36,17 +35,19 @@ export function buildUnsignedClosePackage(
   state: Pick<SignedChannelState, 'sequence' | 'balances' | 'pendingHTLCs' | 'stateVariables' | 'programTransition'>,
   partyAddresses: Record<string, string> = defaultSettlementAddresses(channel),
 ): SignedClosePackage {
-  const program = resolveChannelProgram({ id: channel.programId, version: channel.programVersion });
-  const programUpdateState = program.buildStateVariables({
-    channel,
-    sequence: state.sequence,
-    balances: state.balances,
-    pendingHTLCs: state.pendingHTLCs,
-    settlement: false,
-    previousState: channel.latestState,
-    transition: state.programTransition,
-  });
-  const updateDraft = buildUpdateTx(channel, state.sequence, state.balances, state.pendingHTLCs, programUpdateState);
+  // OMN-166 (exit path 5/5): the package must be a function of the signed state
+  // alone. Recomputing the program variables here read `channel.latestState` as
+  // the previous state; once the co-signed state becomes `latestState`, that
+  // recomputation describes the *next* state, so every non-default program
+  // (counter, meter, vault, treasury) produced a different draft and the package
+  // failed with "close package update tx mismatch" — the channel could never
+  // close unilaterally.
+  //
+  // `state.stateVariables` is what the counterparty signed and what port 102
+  // commits to. The base ports (100–103) are filtered by `channelStateVarsV2`
+  // and recomputed, so passing the full set is equivalent at build time and
+  // reproducible at verify time.
+  const updateDraft = buildUpdateTx(channel, state.sequence, state.balances, state.pendingHTLCs, state.stateVariables);
   const settlementState: SignedChannelState = {
     sequence: state.sequence,
     balances: state.balances,
@@ -56,18 +57,9 @@ export function buildUnsignedClosePackage(
     signatures: {},
     signingIndices: {},
   };
-  const programSettlementState = program.buildStateVariables({
-    channel,
-    sequence: state.sequence,
-    balances: state.balances,
-    pendingHTLCs: state.pendingHTLCs,
-    settlement: true,
-    previousState: channel.latestState,
-    transition: state.programTransition,
-  });
   const settlementDraft = buildSettlementTx(channel, settlementState, partyAddresses, {
     floatingInput: true,
-    programStateVariables: programSettlementState,
+    programStateVariables: state.stateVariables,
   });
 
   return {
