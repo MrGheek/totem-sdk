@@ -233,6 +233,8 @@ describe('splice coordination round-trip (RFC-035 B1)', () => {
       channels: bobChannels as never,
       leaseProvider: bob.lp,
       verifySignature: mockVerify,
+      // R2-SPL-2: an acceptor needs the chain to observe the successor itself.
+      chainProvider: successorObserver(ch),
       finalizeOptions: {
         mineDifficulty: MAX_HASH,
         verifySignature: mockVerify,
@@ -589,5 +591,162 @@ describe('R2-SPL-7 per-channel splice lock', () => {
 
     release();
     await Promise.allSettled([a, b]);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// R2-SPL-2 — the acceptor must observe and store the on-chain successor itself.
+// A SPLICE_FINALIZED message is a claim: the peer names a transaction, never the
+// successor coin, so only chain observation can bind the live channel coin.
+// ─────────────────────────────────────────────────────────────────────────────
+
+const SPLICE_TX_ID = '0x' + '77'.repeat(32);
+// Deliberately different from the tx id: a stored coin id equal to txId-0 or to
+// the tx id itself would show the acceptor never observed anything.
+const SUCCESSOR_COIN_ID = '0x' + '99'.repeat(32);
+
+/** Chain fake that reports a confirmed successor of the splice transaction. */
+function observingChain(predecessorCoinId: string) {
+  return {
+    getCoins: jest.fn(async () => [{
+      coinid: SUCCESSOR_COIN_ID,
+      amount: 1500,
+      address: FUNDING_ADDRESS,
+      tokenid: TOKEN_ID,
+      spent: false,
+      created: '1',
+    }]),
+    getTip: jest.fn(async () => ({ block: 100 })),
+    getTransaction: jest.fn(async (txpowid: string) => ({
+      txpowid,
+      inputs: [{ coinId: predecessorCoinId }],
+      outputs: [{
+        coinId: SUCCESSOR_COIN_ID,
+        address: FUNDING_ADDRESS,
+        amount: '1500',
+        tokenId: TOKEN_ID,
+      }],
+    })),
+  };
+}
+
+/** Context for a SPLICE_FINALIZED delivered to the accepting peer. */
+function finalizedContext(
+  proposal: SpliceProposal,
+  payload: Record<string, unknown>,
+  store: CoordinationStore,
+): CoordinationContext {
+  return {
+    ...directContext(proposal, store, []),
+    message: {
+      type: 'SPLICE_FINALIZED',
+      channelId: proposal.channelId,
+      correlationId: proposal.spliceId,
+      nonce: 2,
+      payload,
+    },
+  } as CoordinationContext;
+}
+
+/** An acceptor that has already answered SPLICE_PROPOSAL for one splice. */
+async function acceptedSplice(extra: Partial<SpliceCoordinationDeps> = {}) {
+  const alice = makeLeaseProvider(PKD_ALICE);
+  const q = await quiesceChannel(makeChannel(), alice.lp);
+  const proposal = await proposeSpliceIn(q, NEW_COIN_ID, 500n, alice.lp, undefined, SPLICE_COIN_ADDRESS);
+  const bob = makeLeaseProvider(PKD_BOB);
+  const channels = new Map<string, OmniaChannel | QuiescedChannel>([[q.channelId, q]]);
+  const splice = createSpliceCoordination({
+    channels,
+    leaseProvider: bob.lp,
+    verifySignature: mockVerify,
+    finalizeOptions: { mineDifficulty: MAX_HASH, verifySignature: mockVerify, broadcast },
+    proofProvider: proofs,
+    ...extra,
+  });
+  const store = createOmniaCoordination({}).store;
+  await splice.handlers.SPLICE_PROPOSAL!(directContext(proposal, store, []));
+  return { bob, splice, channels, store, proposal };
+}
+
+describe('R2-SPL-2 acceptor successor observation', () => {
+  beforeEach(() => {
+    _resetChannelWatermarks();
+  });
+
+  it('stores the successor it observed and still commits the acceptor leaf', async () => {
+    const chain = observingChain(FUNDING_COIN_ID);
+    const { bob, splice, channels, store, proposal } = await acceptedSplice({ chainProvider: chain });
+
+    await splice.handlers.SPLICE_FINALIZED!(finalizedContext(proposal, {
+      spliceId: proposal.spliceId,
+      channelId: proposal.channelId,
+      txId: SPLICE_TX_ID,
+    }, store));
+
+    // The acceptor consulted the chain itself instead of trusting the claim.
+    expect(chain.getCoins).toHaveBeenCalled();
+    const successor = channels.get(proposal.channelId) as OmniaChannel & { spliceFundingCoinId?: string };
+    expect(successor.fundingCoinId).toBe(SUCCESSOR_COIN_ID);
+    expect(successor.latestCoinId).toBe(SUCCESSOR_COIN_ID);
+    expect(successor.spliceFundingCoinId).toBe(SUCCESSOR_COIN_ID);
+    expect(successor.status).toBe('active');
+    // Committing the acceptor's own lease must still happen.
+    expect(bob.wotsLease.commitKeyUse).toHaveBeenCalled();
+  });
+
+  it('leaves the channel funding_pending when the successor is not yet confirmed', async () => {
+    const chain = observingChain(FUNDING_COIN_ID);
+    // Same coin, but created above the tip: zero confirmations.
+    chain.getCoins.mockResolvedValueOnce([{
+      coinid: SUCCESSOR_COIN_ID,
+      amount: 1500,
+      address: FUNDING_ADDRESS,
+      tokenid: TOKEN_ID,
+      spent: false,
+      created: '120',
+    }]);
+    const { splice, channels, store, proposal } = await acceptedSplice({
+      chainProvider: chain,
+      successorTimeoutMs: 0,
+    });
+
+    await splice.handlers.SPLICE_FINALIZED!(finalizedContext(proposal, {
+      spliceId: proposal.spliceId,
+      channelId: proposal.channelId,
+      txId: SPLICE_TX_ID,
+    }, store));
+
+    const successor = channels.get(proposal.channelId) as OmniaChannel;
+    // The observed coin is recorded, but an unconfirmed coin must not activate.
+    expect(successor.fundingCoinId).toBe(SUCCESSOR_COIN_ID);
+    expect(successor.status).toBe('funding_pending');
+  });
+
+  it('fails closed and leaves the channel unchanged without a chain provider', async () => {
+    const { bob, splice, channels, store, proposal } = await acceptedSplice();
+
+    await expect(splice.handlers.SPLICE_FINALIZED!(finalizedContext(proposal, {
+      spliceId: proposal.spliceId,
+      channelId: proposal.channelId,
+      txId: SPLICE_TX_ID,
+    }, store))).rejects.toThrow(/chain provider/);
+
+    const unchanged = channels.get(proposal.channelId) as OmniaChannel;
+    expect(unchanged.status).toBe('quiesced');
+    expect(unchanged.fundingCoinId).toBe(FUNDING_COIN_ID);
+    expect(bob.wotsLease.commitKeyUse).not.toHaveBeenCalled();
+  });
+
+  it('rejects a claim for a different channel before observing anything', async () => {
+    const chain = observingChain(FUNDING_COIN_ID);
+    const { splice, store, proposal } = await acceptedSplice({ chainProvider: chain });
+
+    await expect(splice.handlers.SPLICE_FINALIZED!(finalizedContext(proposal, {
+      spliceId: proposal.spliceId,
+      channelId: '0xdead',
+      txId: SPLICE_TX_ID,
+    }, store))).rejects.toThrow(/does not match the accepted channel/);
+
+    expect(chain.getCoins).not.toHaveBeenCalled();
   });
 });

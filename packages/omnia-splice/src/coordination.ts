@@ -12,6 +12,11 @@
  * local channel) before it signs. Each party commits/burns its **own** lease:
  * the proposer on `finalizeSplice`, the acceptor on `SPLICE_FINALIZED` (or burns
  * it when no confirmation arrives within the TTL).
+ *
+ * R2-SPL-2: SPLICE_FINALIZED is a *claim*, not evidence. Before the acceptor
+ * treats the splice as done it resolves the predecessor from its own channel
+ * store and observes the successor on chain itself (OMN-158, which the host
+ * already did); a peer-named coin is never adopted.
  */
 
 import { bytesToHex } from '@totemsdk/core';
@@ -35,7 +40,8 @@ import type {
 import { proposeSpliceIn, proposeSpliceOut, acceptSplice, validateSpliceProposal, previewQuiescedChannel } from './splice.js';
 import { finalizeSplice, type FinalizeSpliceOptions } from './finalize.js';
 import { quiesceChannel } from './quiesce.js';
-import { computeSpliceTxDigest } from './splice-tx.js';
+import { computeSpliceTxDigest, spliceAmountToRaw } from './splice-tx.js';
+import { observeSpliceSuccessor, type SpliceChainObserver } from './successor.js';
 import { SpliceProposalReplayError } from './errors.js';
 
 export type VerifySignature = (signature: Uint8Array, digest: Uint8Array, publicKeyDigest: string) => boolean;
@@ -63,6 +69,33 @@ export interface SpliceSpendingProofs {
 }
 
 /**
+ * R2-SPL-2: the SPLICE_FINALIZED payload.
+ *
+ * The proposer hands over the splice transaction id only. The successor coin id
+ * is deliberately absent: it cannot be derived from the draft (the channel
+ * input floats, COINID_ELTOO) and a peer-named coin is not evidence, so the
+ * acceptor observes it itself. `channel`/`channelId`, when present, are treated
+ * as claims to validate against local state, never as authority.
+ */
+export interface SpliceFinalizedPayload {
+  spliceId?: unknown;
+  channelId?: unknown;
+  txId?: unknown;
+  channel?: unknown;
+}
+
+/**
+ * R2-SPL-2: what the acceptor co-signed for one splice. `channelId` mirrors the
+ * acceptance; the rest is the outcome the successor coin must match on chain.
+ */
+interface AcceptedSpliceExpectation {
+  channelId: string;
+  totalValue: bigint;
+  balances: Record<string, bigint>;
+  nextSequence?: number;
+}
+
+/**
  * Finalize options may be static or a per-splice factory. The factory form is
  * how a coordinator supplies data that only exists for a specific splice
  * (spending proofs, a per-channel broadcaster) — OMN-203.
@@ -78,6 +111,19 @@ export interface SpliceCoordinationDeps {
   leaseProvider: SpliceLeaseProvider;
   /** Signature verifier; defaults to `verifyChannelSignature` (RFC-037). */
   verifySignature?: VerifySignature;
+  /**
+   * R2-SPL-2: chain surface the *acceptor* uses to observe the successor coin
+   * on SPLICE_FINALIZED. Optional so in-process constructions still compile,
+   * but an acceptor without it fails closed: it will not activate a channel it
+   * cannot verify on chain (the message carries a transaction id, not a coin).
+   */
+  chainProvider?: SpliceChainObserver;
+  /** R2-SPL-2: successor observation timeout for the acceptor. Default 30s. */
+  successorTimeoutMs?: number;
+  /** R2-SPL-2: successor observation poll interval. Default 1s. */
+  successorPollMs?: number;
+  /** R2-SPL-2: confirmations required before the acceptor marks the splice active. Default 1. */
+  confirmations?: number;
   /**
    * Finalize options (broadcast, mineDifficulty) — either fixed or resolved per
    * splice. The `broadcast` function defaults to `leaseProvider.broadcast`.
@@ -230,10 +276,20 @@ export function createSpliceCoordination(deps: SpliceCoordinationDeps): SpliceCo
   const pendingAcceptances = new Map<string, SpliceAcceptance>();
   const burnTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
+  /**
+   * R2-SPL-2: the outcome the acceptor co-signed for a splice, remembered next
+   * to its reservation. The coordination store keeps our *acceptance*, not the
+   * proposal, so without this the acceptor could not tell which total the
+   * successor coin must pay — and falling back to the current channel total
+   * would be wrong for a splice-in (it is larger) or a splice-out (smaller).
+   */
+  const acceptedExpectations = new Map<string, AcceptedSpliceExpectation>();
+
   const burnPending = (spliceId: string, reason: string): void => {
     const pending = pendingAcceptances.get(spliceId);
     if (!pending) return;
     pendingAcceptances.delete(spliceId);
+    acceptedExpectations.delete(spliceId);
     const timer = burnTimers.get(spliceId);
     if (timer) {
       clearTimeout(timer);
@@ -357,6 +413,16 @@ export function createSpliceCoordination(deps: SpliceCoordinationDeps): SpliceCo
     }
 
     pendingAcceptances.set(proposal.spliceId, acceptance);
+    // R2-SPL-2: remember what we just signed up for, so SPLICE_FINALIZED can be
+    // checked against the splice outcome rather than the pre-splice totals.
+    acceptedExpectations.set(proposal.spliceId, {
+      channelId: proposal.channelId,
+      totalValue: proposal.params.newTotalValue,
+      balances: { ...proposal.params.newBalances },
+      ...(proposal.spliceTxDraft?.nextSequence !== undefined
+        ? { nextSequence: proposal.spliceTxDraft.nextSequence }
+        : {}),
+    });
     armBurnTimer(proposal.spliceId);
 
     await ctx.send('SPLICE_ACCEPT', acceptance);
@@ -399,20 +465,187 @@ export function createSpliceCoordination(deps: SpliceCoordinationDeps): SpliceCo
     channels.set(spliced.channelId, spliced);
     await ctx.store.setProposalState(ctx.correlationId, 'committed');
     onFinalized?.(spliced, ctx.peer);
-    await ctx.send('SPLICE_FINALIZED', { spliceId: proposal.spliceId });
+    // R2-SPL-2: hand over the transaction id, not a coin id. The acceptor must
+    // observe the successor itself; without the tx id it cannot check lineage.
+    // `channel` is included for interoperability with peers that validate the
+    // resulting state (the host does), but it is only a claim: our own acceptor
+    // re-derives the channel from local state and the chain.
+    await ctx.send('SPLICE_FINALIZED', {
+      spliceId: proposal.spliceId,
+      channelId: spliced.channelId,
+      txId: spliced.spliceFundingTxId,
+      channel: spliced,
+    });
   };
 
-  const handleFinalized = async (ctx: CoordinationContext): Promise<void> => {
-    const spliceId = (ctx.message.payload as { spliceId?: string })?.spliceId ?? ctx.correlationId;
-    const pending = pendingAcceptances.get(spliceId);
-    if (!pending) return;
+  /**
+   * R2-SPL-2: does the claim's transaction id agree with the transaction the
+   * peer also names on its (untrusted) channel object? A mismatch anywhere is a
+   * reason to refuse, not to pick one.
+   */
+  const sameHex = (a: string, b: string): boolean =>
+    a.replace(/^0x/i, '').toLowerCase() === b.replace(/^0x/i, '').toLowerCase();
+
+  /**
+   * R2-SPL-2 / OMN-158: an accepted splice that the proposer says finalized is a
+   * *claim*. Resolve the predecessor from our own channel store, observe the
+   * successor on chain (lineage-bound to the claimed transaction), store the
+   * coin we actually saw, and only then commit the acceptor's lease.
+   *
+   * Everything is resolved from local state — the channel the acceptance covers
+   * and the proposal we co-signed — so a peer cannot redirect the update to a
+   * channel, total or coin of its choosing.
+   */
+  const handleFinalizedOnce = async (
+    ctx: CoordinationContext,
+    spliceId: string,
+    pending: SpliceAcceptance,
+  ): Promise<void> => {
+    const payload = (ctx.message.payload ?? {}) as SpliceFinalizedPayload;
+
+    const channelId = pending.channelId;
+    if (typeof payload.channelId === 'string' && payload.channelId !== channelId) {
+      throw new Error(
+        `SPLICE_FINALIZED channel ${payload.channelId} does not match the accepted channel ${channelId}`,
+      );
+    }
+    if (ctx.message.channelId && ctx.message.channelId !== channelId) {
+      throw new Error(
+        `SPLICE_FINALIZED routed for channel ${ctx.message.channelId}, `
+        + `but the acceptance covers ${channelId}`,
+      );
+    }
+
+    const claimedTxId = typeof payload.txId === 'string' && payload.txId.length > 0
+      ? payload.txId
+      : undefined;
+    const claimedChannel = payload.channel && typeof payload.channel === 'object'
+      ? payload.channel as { channelId?: unknown; spliceFundingTxId?: unknown }
+      : undefined;
+    if (claimedChannel) {
+      if (typeof claimedChannel.channelId === 'string' && claimedChannel.channelId !== channelId) {
+        throw new Error('SPLICE_FINALIZED channel does not match the channel that was accepted');
+      }
+      if (
+        claimedTxId
+        && typeof claimedChannel.spliceFundingTxId === 'string'
+        && !sameHex(claimedChannel.spliceFundingTxId, claimedTxId)
+      ) {
+        throw new Error('SPLICE_FINALIZED txId does not match the channel funding transaction');
+      }
+    }
+    if (!claimedTxId) {
+      throw new Error('SPLICE_FINALIZED carries no splice transaction id');
+    }
+
+    const predecessor = channels.get(channelId);
+    if (!predecessor) throw new Error(`SPLICE_FINALIZED for unknown channel ${channelId}`);
+
+    // The expectation we recorded when we signed the acceptance is the only
+    // source of truth for what this splice was allowed to change; the store's
+    // proposal record is a fallback for a caller that persists inbound
+    // proposals. Without either, refuse rather than widen the update.
+    let expectation = acceptedExpectations.get(spliceId);
+    if (!expectation) {
+      const record = await ctx.store.getProposal(spliceId);
+      const stored = record?.payload as SpliceProposal | undefined;
+      if (stored) {
+        expectation = {
+          channelId: stored.channelId,
+          totalValue: stored.params.newTotalValue,
+          balances: { ...stored.params.newBalances },
+          ...(stored.spliceTxDraft?.nextSequence !== undefined
+            ? { nextSequence: stored.spliceTxDraft.nextSequence }
+            : {}),
+        };
+      }
+    }
+    if (!expectation || expectation.channelId !== channelId) {
+      throw new Error(
+        `SPLICE_FINALIZED for splice ${spliceId} has no locally signed expectation`,
+      );
+    }
+    const expectedAmount = spliceAmountToRaw(predecessor, expectation.totalValue);
+
+    const chain = deps.chainProvider;
+    if (!chain) {
+      // Fail closed: without the chain we cannot tell the successor coin from
+      // any other coin at the channel address, and a quiesced channel is safer
+      // than one pointed at a stale (or peer-chosen) coin.
+      throw new Error(
+        'SPLICE_FINALIZED requires a chain provider to observe the splice successor (R2-SPL-2)',
+      );
+    }
+
+    const observed = await observeSpliceSuccessor(chain, {
+      address: predecessor.fundingAddress,
+      tokenId: predecessor.tokenId,
+      amount: expectedAmount,
+      confirmations: deps.confirmations ?? 1,
+      timeoutMs: deps.successorTimeoutMs ?? 30_000,
+      pollIntervalMs: deps.successorPollMs ?? 1_000,
+      spliceTxId: claimedTxId,
+      // OMN-216: an updated channel spends `latestCoinId`, not the funding coin.
+      predecessorCoinId: predecessor.latestCoinId ?? predecessor.fundingCoinId,
+      requireLineage: true,
+    });
+    if (!observed) {
+      throw new Error('Splice successor was not observed on chain; channel left unchanged');
+    }
+
+    // Drop the pre-splice quiesce material: it belongs to the funding coin the
+    // successor replaced.
+    const { quiesceSignedState: _preSpliceState, ...predecessorBase } =
+      predecessor as QuiescedChannel;
+    const nextSequence = expectation.nextSequence;
+    const successor = {
+      ...predecessorBase,
+      fundingCoinId: observed.coinId,
+      spliceFundingCoinId: observed.coinId,
+      latestCoinId: observed.coinId,
+      ...(nextSequence !== undefined ? { onChainSequence: nextSequence } : {}),
+      status: observed.confirmed ? 'active' : 'funding_pending',
+      // The observed coin is the post-splice coin (lineage and amount were
+      // proven above), so it carries exactly the totals and split we co-signed.
+      totalValue: expectation.totalValue,
+      balances: { ...expectation.balances },
+      currentSequence: nextSequence ?? predecessor.currentSequence,
+      latestState: null,
+      updatedAt: Date.now(),
+    } as OmniaChannel;
+
+    channels.set(successor.channelId, successor);
+
+    // Only now is the splice real from this peer's point of view: retire the
+    // reservation TTL and commit the leaf. A failed observation above leaves
+    // both in place, so the reservation still burns at its TTL rather than being
+    // recorded as used for a splice we could not verify.
     pendingAcceptances.delete(spliceId);
+    acceptedExpectations.delete(spliceId);
     const timer = burnTimers.get(spliceId);
     if (timer) {
       clearTimeout(timer);
       burnTimers.delete(spliceId);
     }
     await leaseProvider.wotsLease.commitKeyUse(pending.acceptorReservationId, `splice-finalized:${spliceId}`);
+  };
+
+  const handleFinalized = async (ctx: CoordinationContext): Promise<void> => {
+    const payload = (ctx.message.payload ?? {}) as SpliceFinalizedPayload;
+    const spliceId = typeof payload.spliceId === 'string' && payload.spliceId.length > 0
+      ? payload.spliceId
+      : ctx.correlationId;
+    const pending = pendingAcceptances.get(spliceId);
+    // Idempotent: a replay after we already committed, or a splice this peer
+    // never accepted, is ignored rather than allowed to touch the channel store.
+    if (!pending) return;
+    // R2-SPL-2: same per-channel lock as the proposal path — finalizing must not
+    // race a second splice quiescing the same channel.
+    await withChannelSpliceLock(`channel:${pending.channelId}`, async () => {
+      const current = pendingAcceptances.get(spliceId);
+      if (!current) return;
+      await handleFinalizedOnce(ctx, spliceId, current);
+    });
   };
 
   const handlers: CoordinationHandlers = {

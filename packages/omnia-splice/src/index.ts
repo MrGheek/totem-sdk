@@ -75,6 +75,7 @@ export {
   type SpliceApprovalRequest,
   type SpliceFinalizeContext,
   type SpliceFinalizeOptionsSource,
+  type SpliceFinalizedPayload,
   type SpliceSpendingProofs,
   type VerifySignature,
 } from './coordination.js';

@@ -111,6 +111,9 @@ export function createWalletCoordination(options: WalletCoordinationOptions): Wa
     leaseProvider: spliceLease,
     verifySignature: options.verifySignature,
     finalizeOptions: options.spliceFinalizeOptions,
+    // R2-SPL-2: an acceptor must observe the successor itself; without a chain
+    // provider the coordination layer refuses SPLICE_FINALIZED (fail closed).
+    ...(options.chainProvider ? { chainProvider: options.chainProvider } : {}),
     // OMN-203: this wallet has no broadcaster of its own. A host that configured
     // one in `spliceFinalizeOptions` must have it usable; a wallet that only
     // mines locally explicitly opts out of the publish requirement.
