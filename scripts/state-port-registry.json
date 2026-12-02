@@ -92,5 +92,6 @@
     "R-PORT-2: Variable-length bands (party shares) MUST be allocated contiguously from their declared base.",
     "R-PORT-3: No STATE/PREVSTATE port may exceed 255, and no SAMESTATE range may address ports outside the declared bands.",
     "R-PORT-4: A composite transaction MUST publish a port-allocation table and pass the instruction-budget check."
-  ]
+  ],
+  "ownershipTable": "scripts/port-allocations.json"
 }

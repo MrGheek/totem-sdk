@@ -64,7 +64,7 @@
     "test:channel:vm": "node scripts/omnia-channel-vm.mjs",
     "signature:parity": "node scripts/custody-signature-parity.mjs",
     "exercise:exec:vm": "node scripts/exercise-exec-vm.mjs",
-    "validate:ports": "node scripts/check-state-ports.mjs",
+    "validate:ports": "node scripts/check-state-ports.mjs && node scripts/check-port-ownership.mjs",
     "release:family-install": "node scripts/check-family-install.mjs",
     "release:upstream": "node scripts/check-upstream-published.mjs",
     "validate:qvac-drift": "node scripts/verify-qvac-api-drift.mjs",

@@ -14,8 +14,12 @@ export const REGISTRY_ROOT_ACTION = 'registry_root';
 /**
  * OMN-135: state port carrying the registry root. The root must live in the
  * signed state variables, not in the free-form transition field.
+ *
+ * R2-SIGN-11: 140 was already taken by the HTLC hashlock. A shared port makes
+ * the two state sets overwrite each other, so the registry root moved to the
+ * first free slot after the HTLC block (140–144).
  */
-export const REGISTRY_ROOT_STATE_PORT = 140;
+export const REGISTRY_ROOT_STATE_PORT = 145;
 
 export function registryRootStateValue(root: string, poolId: string): string {
   return `${root}|${poolId}`;

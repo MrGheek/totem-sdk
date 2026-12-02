@@ -665,6 +665,11 @@ Finalized bands: `0–99` general/legacy (incl. `statechain`) · `100–119` Omn
 max 128 parties). (Ports are per-coin namespaces, so `omnia-programs` and `omnia-share` overlap
 across coin classes.)
 
+Bands alone do not prevent two programs inside one band from claiming the same number, so every
+fixed `*_PORT` constant is also a reviewed allocation in `scripts/port-allocations.json`, checked by
+`scripts/check-port-ownership.mjs` (unique per coin class, in band, table matches source, and run
+before publishing). That gate is what caught the registry-root/HTLC-hashlock collision at port 140.
+
 ### 12.7 Registry additions
 
 - **OMP-29** — State-port allocation / composite port registry (owner: shared settlement/state ports).

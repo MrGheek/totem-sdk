@@ -190,6 +190,7 @@ jobs:
         run: |
           for p in statechain omnia omnia-factory omnia-vtxo; do (cd "packages/$p" && npx tsc); done
           node scripts/check-state-ports.mjs
+          node scripts/check-port-ownership.mjs
       - name: Node-syntax gate — emitted scripts are node-canonical (RFC-048 L4)
         run: |
           for p in core kissvm statechain omnia omnia-factory omnia-vtxo; do (cd "packages/$p" && npx tsc); done

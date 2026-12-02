@@ -35,6 +35,9 @@ jobs:
           pkg=$(node -e 'const m = JSON.parse(process.env.RELEASE_MATRIX); process.stdout.write(m.include[0].npm_name)')
           echo "gating $pkg"
           node scripts/verify-findings-gate.mjs --min-severity high --packages "$pkg"
+          # RFC-048 §12.6: a release must not publish a package whose fixed
+          # state ports are unregistered or collide within a coin class.
+          node scripts/check-port-ownership.mjs
 
   publish:
     name: Publish ${{ matrix.npm_name }}

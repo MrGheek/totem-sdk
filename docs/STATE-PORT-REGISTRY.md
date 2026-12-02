@@ -9,7 +9,18 @@ No band is reserved for a node-level signature scheme. Authorization is native K
 bands.
 
 Machine-readable source: [`scripts/state-port-registry.json`](../scripts/state-port-registry.json),
-enforced by `npm run validate:ports` (`scripts/check-state-ports.mjs`).
+enforced by `npm run validate:ports`, which runs two gates:
+
+| Gate | Proves |
+|---|---|
+| `scripts/check-state-ports.mjs` | every script it can build stays inside its package's declared bands and the 256-port space |
+| `scripts/check-port-ownership.mjs` | every fixed `*_PORT` constant is a **reviewed** allocation: unique within its coin class, inside a declared band, and present in `scripts/port-allocations.json` |
+
+The band gate alone cannot catch two programs inside one band claiming the same
+number, so ownership is tracked explicitly. Adding a `*_PORT` constant without
+regenerating the table (`node scripts/check-port-ownership.mjs --write` after
+review) fails the gate; so does deleting a constant and leaving a stale entry.
+The release workflow runs the ownership gate before publishing.
 
 ## Bands
 

@@ -1,0 +1,307 @@
+{
+  "version": 1,
+  "note": "Reviewed fixed port allocations. Regenerated with node scripts/check-port-ownership.mjs --write after review.",
+  "allocations": [
+    {
+      "coinClass": "channel",
+      "port": 100,
+      "symbol": "STATE_SETTLEMENT_PORT",
+      "package": "@totemsdk/omnia",
+      "file": "packages/omnia/src/transactions.ts"
+    },
+    {
+      "coinClass": "channel",
+      "port": 101,
+      "symbol": "STATE_SEQUENCE_PORT",
+      "package": "@totemsdk/omnia",
+      "file": "packages/omnia/src/transactions.ts"
+    },
+    {
+      "coinClass": "channel",
+      "port": 102,
+      "symbol": "STATE_COMMITMENT_V2_PORT",
+      "package": "@totemsdk/omnia",
+      "file": "packages/omnia/src/transactions.ts"
+    },
+    {
+      "coinClass": "channel",
+      "port": 103,
+      "symbol": "STATE_DOMAIN_PORT",
+      "package": "@totemsdk/omnia",
+      "file": "packages/omnia/src/script.ts"
+    },
+    {
+      "coinClass": "channel",
+      "port": 103,
+      "symbol": "STATE_DOMAIN_PORT",
+      "package": "@totemsdk/omnia",
+      "file": "packages/omnia/src/transactions.ts"
+    },
+    {
+      "coinClass": "channel",
+      "port": 120,
+      "symbol": "COUNTER_STATE_PORT",
+      "package": "@totemsdk/omnia",
+      "file": "packages/omnia/src/program.ts"
+    },
+    {
+      "coinClass": "channel",
+      "port": 121,
+      "symbol": "COUNTER_ACTION_PORT",
+      "package": "@totemsdk/omnia",
+      "file": "packages/omnia/src/program.ts"
+    },
+    {
+      "coinClass": "channel",
+      "port": 122,
+      "symbol": "COUNTER_OPERAND_PORT",
+      "package": "@totemsdk/omnia",
+      "file": "packages/omnia/src/program.ts"
+    },
+    {
+      "coinClass": "channel",
+      "port": 130,
+      "symbol": "METER_READING_PORT",
+      "package": "@totemsdk/omnia",
+      "file": "packages/omnia/src/program.ts"
+    },
+    {
+      "coinClass": "channel",
+      "port": 131,
+      "symbol": "METER_USAGE_DELTA_PORT",
+      "package": "@totemsdk/omnia",
+      "file": "packages/omnia/src/program.ts"
+    },
+    {
+      "coinClass": "channel",
+      "port": 132,
+      "symbol": "METER_UNIT_PRICE_PORT",
+      "package": "@totemsdk/omnia",
+      "file": "packages/omnia/src/program.ts"
+    },
+    {
+      "coinClass": "channel",
+      "port": 133,
+      "symbol": "METER_PAYMENT_PORT",
+      "package": "@totemsdk/omnia",
+      "file": "packages/omnia/src/program.ts"
+    },
+    {
+      "coinClass": "channel",
+      "port": 140,
+      "symbol": "HTLC_HASHLOCK_PORT",
+      "package": "@totemsdk/omnia",
+      "file": "packages/omnia/src/program.ts"
+    },
+    {
+      "coinClass": "channel",
+      "port": 141,
+      "symbol": "HTLC_LOCKED_AMOUNT_PORT",
+      "package": "@totemsdk/omnia",
+      "file": "packages/omnia/src/program.ts"
+    },
+    {
+      "coinClass": "channel",
+      "port": 142,
+      "symbol": "HTLC_TIMEOUT_BLOCK_PORT",
+      "package": "@totemsdk/omnia",
+      "file": "packages/omnia/src/program.ts"
+    },
+    {
+      "coinClass": "channel",
+      "port": 143,
+      "symbol": "HTLC_CLAIMED_PORT",
+      "package": "@totemsdk/omnia",
+      "file": "packages/omnia/src/program.ts"
+    },
+    {
+      "coinClass": "channel",
+      "port": 144,
+      "symbol": "HTLC_PREIMAGE_PORT",
+      "package": "@totemsdk/omnia",
+      "file": "packages/omnia/src/program.ts"
+    },
+    {
+      "coinClass": "channel",
+      "port": 145,
+      "symbol": "REGISTRY_ROOT_STATE_PORT",
+      "package": "@totemsdk/omnia",
+      "file": "packages/omnia/src/registry-anchor.ts"
+    },
+    {
+      "coinClass": "channel",
+      "port": 150,
+      "symbol": "VAULT_LOCKED_VALUE_PORT",
+      "package": "@totemsdk/omnia",
+      "file": "packages/omnia/src/program.ts"
+    },
+    {
+      "coinClass": "channel",
+      "port": 151,
+      "symbol": "VAULT_RELEASE_SEQUENCE_PORT",
+      "package": "@totemsdk/omnia",
+      "file": "packages/omnia/src/program.ts"
+    },
+    {
+      "coinClass": "channel",
+      "port": 152,
+      "symbol": "VAULT_SWEPT_PORT",
+      "package": "@totemsdk/omnia",
+      "file": "packages/omnia/src/program.ts"
+    },
+    {
+      "coinClass": "channel",
+      "port": 160,
+      "symbol": "TREASURY_MEMBERSHIP_SNAPSHOT_HASH_PORT",
+      "package": "@totemsdk/omnia",
+      "file": "packages/omnia/src/program.ts"
+    },
+    {
+      "coinClass": "channel",
+      "port": 161,
+      "symbol": "TREASURY_VOTE_TALLY_HASH_PORT",
+      "package": "@totemsdk/omnia",
+      "file": "packages/omnia/src/program.ts"
+    },
+    {
+      "coinClass": "channel",
+      "port": 162,
+      "symbol": "TREASURY_SPEND_CAP_PORT",
+      "package": "@totemsdk/omnia",
+      "file": "packages/omnia/src/program.ts"
+    },
+    {
+      "coinClass": "channel",
+      "port": 163,
+      "symbol": "TREASURY_SPENT_PORT",
+      "package": "@totemsdk/omnia",
+      "file": "packages/omnia/src/program.ts"
+    },
+    {
+      "coinClass": "channel",
+      "port": 164,
+      "symbol": "TREASURY_OUTCOME_PROOF_ID_PORT",
+      "package": "@totemsdk/omnia",
+      "file": "packages/omnia/src/program.ts"
+    },
+    {
+      "coinClass": "channel",
+      "port": 170,
+      "symbol": "MEMBERSHIP_MEMBER_ROOT_PORT",
+      "package": "@totemsdk/omnia",
+      "file": "packages/omnia/src/program.ts"
+    },
+    {
+      "coinClass": "channel",
+      "port": 171,
+      "symbol": "MEMBERSHIP_DIVIDEND_POOL_PORT",
+      "package": "@totemsdk/omnia",
+      "file": "packages/omnia/src/program.ts"
+    },
+    {
+      "coinClass": "channel",
+      "port": 172,
+      "symbol": "MEMBERSHIP_PAYOUT_SEQUENCE_PORT",
+      "package": "@totemsdk/omnia",
+      "file": "packages/omnia/src/program.ts"
+    },
+    {
+      "coinClass": "channel",
+      "port": 180,
+      "symbol": "ASSET_TOKEN_ID_PORT",
+      "package": "@totemsdk/omnia",
+      "file": "packages/omnia/src/program.ts"
+    },
+    {
+      "coinClass": "channel",
+      "port": 181,
+      "symbol": "ASSET_HOLDER_A_BALANCE_PORT",
+      "package": "@totemsdk/omnia",
+      "file": "packages/omnia/src/program.ts"
+    },
+    {
+      "coinClass": "channel",
+      "port": 182,
+      "symbol": "ASSET_HOLDER_B_BALANCE_PORT",
+      "package": "@totemsdk/omnia",
+      "file": "packages/omnia/src/program.ts"
+    },
+    {
+      "coinClass": "channel",
+      "port": 183,
+      "symbol": "ASSET_TOTAL_PORT",
+      "package": "@totemsdk/omnia",
+      "file": "packages/omnia/src/program.ts"
+    },
+    {
+      "coinClass": "factory",
+      "port": 103,
+      "symbol": "FACTORY_ESCAPE_PORT",
+      "package": "@totemsdk/omnia-factory",
+      "file": "packages/omnia-factory/src/script.ts"
+    },
+    {
+      "coinClass": "factory",
+      "port": 104,
+      "symbol": "FACTORY_CHECKPOINT_SEQUENCE_PORT",
+      "package": "@totemsdk/omnia-factory",
+      "file": "packages/omnia-factory/src/script.ts"
+    },
+    {
+      "coinClass": "factory",
+      "port": 111,
+      "symbol": "FACTORY_PARTY_ROOT_PORT",
+      "package": "@totemsdk/omnia-factory",
+      "file": "packages/omnia-factory/src/script.ts"
+    },
+    {
+      "coinClass": "factory",
+      "port": 112,
+      "symbol": "FACTORY_BALANCE_ROOT_PORT",
+      "package": "@totemsdk/omnia-factory",
+      "file": "packages/omnia-factory/src/script.ts"
+    },
+    {
+      "coinClass": "vtxo",
+      "port": 100,
+      "symbol": "OWNER_POOL_ROOT_PORT",
+      "package": "@totemsdk/vtxo",
+      "file": "packages/vtxo/src/owner-pool.ts"
+    },
+    {
+      "coinClass": "vtxo",
+      "port": 101,
+      "symbol": "OWNER_POOL_EPOCH_PORT",
+      "package": "@totemsdk/vtxo",
+      "file": "packages/vtxo/src/owner-pool.ts"
+    },
+    {
+      "coinClass": "vtxo",
+      "port": 102,
+      "symbol": "OWNER_POOL_EXIT_BLOCK_PORT",
+      "package": "@totemsdk/vtxo",
+      "file": "packages/vtxo/src/owner-pool.ts"
+    },
+    {
+      "coinClass": "vtxo",
+      "port": 103,
+      "symbol": "OWNER_POOL_PK_PORT",
+      "package": "@totemsdk/vtxo",
+      "file": "packages/vtxo/src/owner-pool.ts"
+    },
+    {
+      "coinClass": "vtxo",
+      "port": 104,
+      "symbol": "OWNER_POOL_ADDR_PORT",
+      "package": "@totemsdk/vtxo",
+      "file": "packages/vtxo/src/owner-pool.ts"
+    },
+    {
+      "coinClass": "vtxo",
+      "port": 110,
+      "symbol": "EXIT_DELAY_PORT",
+      "package": "@totemsdk/vtxo",
+      "file": "packages/vtxo/src/exit-tx.ts"
+    }
+  ]
+}
