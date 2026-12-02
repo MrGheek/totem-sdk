@@ -46,6 +46,12 @@ export interface ProposeSettlementOptions {
   /** Explicit signer — falls back to channel.localSigner when not provided. */
   signer?: ChannelSigner;
   /**
+   * R2-SET-8: policy/custody gate for the settlement signature. When supplied,
+   * the signature is produced by the port (domain `settlement`) instead of the
+   * raw signer, so a hosted wallet's limits apply to peer-driven co-signing too.
+   */
+  signerPort?: import('./custody.js').SignerPort;
+  /**
    * Per-party settlement output addresses.
    * Falls back to `party.settlementAddress` for each party when not provided.
    * If neither is available, throws an error.
@@ -255,6 +261,7 @@ export async function signSettlementRequest(
   request: SettlementSigningRequest,
   leaseProvider: WotsLeaseProvider,
   signer?: ChannelSigner,
+  signerPort?: import('./custody.js').SignerPort,
 ): Promise<{ partyId: string; signature: ChannelSignature; indices: SigningIndices }> {
   const effectiveSigner = signer ?? channel.localSigner;
   if (!effectiveSigner) throw new Error('No signer provided and channel.localSigner is not set');
@@ -277,6 +284,9 @@ export async function signSettlementRequest(
     `settlement-sign-seq-${state.sequence}`,
     leaseProvider,
     effectiveSigner,
+    // R2-SET-8: peer-driven co-signing runs through the custody/policy gate and
+    // is signed in the `settlement` domain, not as an unconstrained raw digest.
+    { domain: 'settlement', amount: channel.totalValue, ...(signerPort ? { signerPort } : {}) },
   );
   return { partyId: signerParty.partyId, signature, indices };
 }
@@ -373,6 +383,11 @@ export async function proposeSettlement(
       `settlement-seq-${state.sequence}`,
       leaseProvider,
       effectiveSigner,
+      {
+        domain: 'settlement',
+        amount: channel.totalValue,
+        ...(opts?.signerPort ? { signerPort: opts.signerPort } : {}),
+      },
     ));
   }
 

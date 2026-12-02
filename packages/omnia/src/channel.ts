@@ -35,8 +35,9 @@ import { assessCapacity, WOTS_CAPACITY_TOTAL, flatSigningIndex } from './capacit
 import { signState, validateStateForCoSign, verifyStateSignature } from './sign.js';
 import { ChannelStatusError, ChannelFundingPublishedError, SigningIndexMonotonicityError } from './errors.js';
 import { mergeClosePackages, verifyClosePackage } from './close-package.js';
-import { computeProgramUpdateDigestHex, resolveChannelProgram } from './program.js';
-import { enforceUpdateGuards, releaseUpdateGuard } from './guards.js';
+import { computeProgramUpdateDigestHex } from './program.js';
+import { resolveVerifiedChannelProgram } from './program-manifests.js';
+import { enforceUpdateGuards, partyIdentityError } from './guards.js';
 import { coinStateValue, confirmationsAt } from './chain-truth.js';
 import { verifyChannelSignature } from './wots.js';
 import { canonicalizeProgramTransition } from './transition.js';
@@ -143,7 +144,11 @@ export async function buildChannelOpening(
   chainProvider: ChainStateProvider,
 ): Promise<ChannelOpeningPlan> {
   const parties = [params.localParty, params.remoteParty];
-  const program = resolveChannelProgram(params.program);
+  // R2-CH-9: the opening path has the same duplicate-id hazard as acceptance.
+  const partyError = partyIdentityError(parties);
+  if (partyError) throw new Error(`Channel opening is not a valid participant set: ${partyError}`);
+  // R2-SIGN-12: a program must match the published manifest for its identity.
+  const program = resolveVerifiedChannelProgram(params.program);
   const contestDelayBlocks = params.contestDelayBlocks;
   // OMN-097: the channel id is the immutable on-chain domain. Generate it before
   // the script so the script can pin it.
@@ -600,9 +605,12 @@ export async function acceptChannel(
       }
     }
 
-    // OMN-129: the acceptor's payout address must be its own, never the
-    // initiator's choice. A proposal that records one is only acceptable when
-    // it equals the locally configured address.
+    // OMN-129 / R2-SET-9: the acceptor's payout address must be its own, never
+    // the initiator's choice. A proposal that records one is only acceptable
+    // when it equals the locally configured address. A proposal that *omits* it
+    // would silently discard the configured address and settle to the
+    // key-derived default — so with a configured address, the omission is
+    // rejected rather than silently downgraded.
     const localPartyRef = isLocal ? proposal.localParty : proposal.remoteParty;
     const claimedLocalAddress = localPartyRef.settlementAddress;
     if (claimedLocalAddress !== undefined) {
@@ -615,6 +623,12 @@ export async function acceptChannel(
       if (!sameSettlementAddress(claimedLocalAddress, options.localSettlementAddress)) {
         throw new Error('Proposal settlement address for the local party does not match this host');
       }
+    } else if (options.localSettlementAddress !== undefined) {
+      throw new Error(
+        'Proposal omits the local party settlement address; accepting it would discard the '
+        + 'configured localSettlementAddress and settle to the key-derived default. '
+        + 'The proposer must include the acceptor\'s settlement address in the proposal.',
+      );
     }
   } else if (
     proposal.localParty.settlementAddress !== undefined
@@ -638,6 +652,10 @@ export async function acceptChannel(
     throw new Error('Accepting a network channel proposal requires a chain provider');
   }
   const parties = [proposal.localParty, proposal.remoteParty];
+  // R2-CH-9: two participants must be distinct by id, not merely by key digest.
+  // A duplicate id collapses their balance entries into one map key.
+  const partyError = partyIdentityError(parties);
+  if (partyError) throw new Error(`Proposal is not a valid channel participant set: ${partyError}`);
   const proposedDelay = proposal.contestDelayBlocks;
   if (!options?.allowShortContestDelay && proposedDelay !== undefined) {
     const floor = options?.minContestDelayBlocks ?? ELTOO_CONTEST_DELAY_BLOCKS;
@@ -648,7 +666,8 @@ export async function acceptChannel(
       );
     }
   }
-  const program = resolveChannelProgram({ id: proposal.programId, version: proposal.programVersion });
+  // R2-SIGN-12: bind the proposal program identity to its manifest template.
+  const program = resolveVerifiedChannelProgram({ id: proposal.programId, version: proposal.programVersion });
   // OMN-097: the acceptor rebuilds the same v2 script, pinned to the proposal's
   // channel id; the script-equality check below then proves both sides agree on
   // the domain.
@@ -852,18 +871,16 @@ export async function updateState(
   }
 
   let partialState;
-  try {
-    partialState = await signState(
-      channel,
-      { newSequence, newBalances: delta.newBalances, programTransition },
-      leaseProvider,
-      effectiveSigner,
-      signerPort,
-    );
-  } catch (err) {
-    releaseUpdateGuard(channel.channelId, newSequence, payloadHash);
-    throw err;
-  }
+  // R2-CH-8: `signState` owns the watermark release for every pre-signature
+  // failure (including the peer co-sign path), so this caller does not need to
+  // release it again.
+  partialState = await signState(
+    channel,
+    { newSequence, newBalances: delta.newBalances, programTransition },
+    leaseProvider,
+    effectiveSigner,
+    signerPort,
+  );
 
   // Signing index monotonicity: new flat index must exceed the previous one.
   const indices = partialState.signingIndices![signerParty.partyId];
@@ -1116,9 +1133,9 @@ export function validateCompleteChannelState(
   }
 
   // 2. Distinct participant IDs and public-key digests
-  const pkds = new Set(channel.parties.map(p => p.publicKeyDigest));
-  if (pkds.size !== channel.parties.length) {
-    return { valid: false, reason: 'Duplicate public key digests in channel parties' };
+  const identityError = partyIdentityError(channel.parties);
+  if (identityError) {
+    return { valid: false, reason: identityError };
   }
 
   // 3. Non-negative balances

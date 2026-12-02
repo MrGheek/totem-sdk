@@ -121,6 +121,37 @@ fn balance_bigint(
     }
 }
 
+/// R2-WIT-5: the total value the transition actually moves between parties.
+///
+/// A pool/dividend state port is an accounting claim, not value; only a balance
+/// delta moves value.
+fn membership_balance_movement(
+    previous_state: Option<&SignedChannelState>,
+    next_state: &SignedChannelState,
+) -> Result<(BigInt, BigInt), ValidationResult> {
+    let empty = std::collections::HashMap::new();
+    let previous_balances = previous_state
+        .map(|state| &state.balances)
+        .unwrap_or(&empty);
+    let mut parties: std::collections::BTreeSet<&String> = std::collections::BTreeSet::new();
+    parties.extend(previous_balances.keys());
+    parties.extend(next_state.balances.keys());
+    let mut debited = BigInt::zero();
+    let mut credited = BigInt::zero();
+    for party in parties {
+        let before = balance_bigint(previous_balances.get(*party), 0)?;
+        let after = balance_bigint(next_state.balances.get(*party), 0)?;
+        let delta = &after - &before;
+        if delta.is_negative() {
+            debited -= delta;
+        }
+        if delta.is_positive() {
+            credited += delta;
+        }
+    }
+    Ok((debited, credited))
+}
+
 pub fn default_eltoo_payment_state_variables() -> Vec<StateValue> {
     vec![]
 }
@@ -904,6 +935,16 @@ pub fn validate_membership_transition(
             if next_pool != prev_pool + amount {
                 return invalid("membership dividend pool mismatch");
             }
+            if !amount.is_zero() {
+                let (debited, credited) =
+                    match membership_balance_movement(previous_state, next_state) {
+                        Ok(value) => value,
+                        Err(reason) => return reason,
+                    };
+                if debited != amount || credited != amount {
+                    return invalid("membership dividend mint must move the amount between parties");
+                }
+            }
             valid()
         }
         "pay_dividend" => {
@@ -934,6 +975,18 @@ pub fn validate_membership_transition(
             }
             if !next_pool.is_zero() {
                 return invalid("membership payout must empty pool");
+            }
+            let prev_pool =
+                match get_state_bigint(previous_state, MEMBERSHIP_DIVIDEND_POOL_PORT, 0) {
+                    Ok(value) => value,
+                    Err(reason) => return invalid(reason),
+                };
+            let (debited, credited) = match membership_balance_movement(previous_state, next_state) {
+                Ok(value) => value,
+                Err(reason) => return reason,
+            };
+            if credited != prev_pool || debited != prev_pool {
+                return invalid("membership dividend payout must distribute the pool between parties");
             }
             valid()
         }
@@ -1468,7 +1521,7 @@ mod tests {
         assert_eq!(vars[1].value, json!("0"));
 
         let next = state_with_vars(
-            vec![],
+            vec![("a", "1000"), ("b", "0")],
             vec![
                 program_hex_state(MEMBERSHIP_MEMBER_ROOT_PORT, "abcd").unwrap(),
                 program_amount_state(MEMBERSHIP_DIVIDEND_POOL_PORT, 0).unwrap(),
@@ -1483,8 +1536,19 @@ mod tests {
             witness: None,
             metadata: None,
         };
+        // R2-WIT-5: a mint that only writes the pool port moves no value.
+        let unmoved = state_with_vars(
+            vec![("a", "1000"), ("b", "0")],
+            vec![
+                program_hex_state(MEMBERSHIP_MEMBER_ROOT_PORT, "abcd").unwrap(),
+                program_amount_state(MEMBERSHIP_DIVIDEND_POOL_PORT, 100).unwrap(),
+                program_number_state(MEMBERSHIP_PAYOUT_SEQUENCE_PORT, 0).unwrap(),
+            ],
+        );
+        assert!(!validate_membership_transition(Some(&next), &unmoved, Some(&mint)).valid);
+
         let pooled = state_with_vars(
-            vec![],
+            vec![("a", "900"), ("b", "100")],
             vec![
                 program_hex_state(MEMBERSHIP_MEMBER_ROOT_PORT, "abcd").unwrap(),
                 program_amount_state(MEMBERSHIP_DIVIDEND_POOL_PORT, 100).unwrap(),
@@ -1500,7 +1564,7 @@ mod tests {
             metadata: None,
         };
         let paid = state_with_vars(
-            vec![],
+            vec![("a", "1000"), ("b", "0")],
             vec![
                 program_hex_state(MEMBERSHIP_MEMBER_ROOT_PORT, "abcd").unwrap(),
                 program_amount_state(MEMBERSHIP_DIVIDEND_POOL_PORT, 0).unwrap(),

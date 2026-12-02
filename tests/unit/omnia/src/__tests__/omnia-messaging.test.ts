@@ -1048,6 +1048,8 @@ describe('bindPeerIntegration', () => {
       },
       fakeLeaseProvider,
       undefined,
+      // R2-SET-8: no signer port configured, so the gate is absent (undefined).
+      undefined,
     );
     expect(acks).toHaveLength(1);
     expect((acks[0].payload as any).partialState).toEqual(fakePartialState);

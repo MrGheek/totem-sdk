@@ -679,9 +679,10 @@ describe('finalizeSplice', () => {
       ...TEST_MINE_OPTS,
       proposerLeaseProvider: aliceLp.wotsLease,
       acceptorLeaseProvider: bobLp.wotsLease,
-      // OMN-053: a broadcast-ready splice carries proof material.
-      coinProofs: [new Uint8Array([1, 2, 3])],
-      scriptProofs: [new Uint8Array([4, 5, 6])],
+      // OMN-053/R2-SPL-8: a broadcast-ready splice carries one proof pair per
+      // spending input — a splice-in spends the channel coin *and* the added coin.
+      coinProofs: [new Uint8Array([1, 2, 3]), new Uint8Array([1, 2, 4])],
+      scriptProofs: [new Uint8Array([4, 5, 6]), new Uint8Array([4, 5, 7])],
     };
     return { ch, q, proposal, acceptance, aliceLp, bobLp, MINE_OPTS };
   }
@@ -699,7 +700,7 @@ describe('finalizeSplice', () => {
       ...TEST_MINE_OPTS,
       proposerLeaseProvider: aliceLp.wotsLease,
       acceptorLeaseProvider: bobLp.wotsLease,
-      // OMN-053: a broadcast-ready splice carries proof material.
+      // OMN-053/R2-SPL-8: a splice-out spends one coin, so one proof pair.
       coinProofs: [new Uint8Array([1, 2, 3])],
       scriptProofs: [new Uint8Array([4, 5, 6])],
     };
@@ -1109,8 +1110,9 @@ describe('Full splice lifecycle', () => {
       proposerLeaseProvider: aliceLp.wotsLease,
       acceptorLeaseProvider: bobLp.wotsLease,
       broadcast: async () => ({ txpowid: '0x' + '99'.repeat(32) }),
-      coinProofs: [new Uint8Array([1, 2, 3])],
-      scriptProofs: [new Uint8Array([4, 5, 6])],
+      // R2-SPL-8: a splice-in spends two coins.
+      coinProofs: [new Uint8Array([1, 2, 3]), new Uint8Array([1, 2, 4])],
+      scriptProofs: [new Uint8Array([4, 5, 6]), new Uint8Array([4, 5, 7])],
     });
 
     expect(spliced.totalValue).toBe(1500n);

@@ -34,11 +34,12 @@ import type {
   SpliceAcceptance,
   SpliceLeaseProvider,
   SpliceParams,
+  SpliceTxDraft,
   QuiescedChannel,
   SplicedChannel,
 } from './types.js';
 import { proposeSpliceIn, proposeSpliceOut, acceptSplice, validateSpliceProposal, previewQuiescedChannel } from './splice.js';
-import { finalizeSplice, type FinalizeSpliceOptions } from './finalize.js';
+import { finalizeSplice, assertSpliceProofCoverage, type FinalizeSpliceOptions } from './finalize.js';
 import { quiesceChannel } from './quiesce.js';
 import { computeSpliceTxDigest, spliceAmountToRaw } from './splice-tx.js';
 import { observeSpliceSuccessor, type SpliceChainObserver } from './successor.js';
@@ -223,8 +224,14 @@ export function createSpliceCoordination(deps: SpliceCoordinationDeps): SpliceCo
    * actually publish the splice. A configured broadcast must be able to
    * produce a real transaction, otherwise the acceptor would burn signing
    * capacity for a splice that can never confirm.
+   *
+   * R2-SPL-8: "has proofs" is not enough — the witness needs one coin/script
+   * proof pair per spending input, and a splice-in spends two coins.
    */
-  const assertPublishable = (options: FinalizeSpliceOptions): void => {
+  const assertPublishable = (
+    options: FinalizeSpliceOptions,
+    draft: Pick<SpliceTxDraft, 'inputs'>,
+  ): void => {
     if (typeof options.broadcast !== 'function') {
       if (requireBroadcast) {
         throw new Error(
@@ -234,12 +241,7 @@ export function createSpliceCoordination(deps: SpliceCoordinationDeps): SpliceCo
       }
       return;
     }
-    if (!options.coinProofs?.length || !options.scriptProofs?.length) {
-      throw new Error(
-        'splice coordination requires coin and script proofs before quiescing ' +
-        '(supply deps.proofProvider)',
-      );
-    }
+    assertSpliceProofCoverage(draft, options, 'splice coordination');
   };
 
   // OMN-201: acceptance dedupe keyed by (spliceId, digest). The acceptance is
@@ -380,7 +382,7 @@ export function createSpliceCoordination(deps: SpliceCoordinationDeps): SpliceCo
     }
 
     // OMN-203: prove we can publish before spending a WOTS leaf.
-    assertPublishable(await resolveFinalizeOptions({ channel, proposal }));
+    assertPublishable(await resolveFinalizeOptions({ channel, proposal }), proposal.spliceTxDraft);
 
     // OMN-157/R2-SPL-5: `authorize` records the decision taken above — it is
     // only supplied when the reduction was actually approved, never fabricated
@@ -391,21 +393,17 @@ export function createSpliceCoordination(deps: SpliceCoordinationDeps): SpliceCo
 
     const previous = channel;
     const wasQuiesced = channel.status === 'quiesced';
-    let acceptance;
-    let local: QuiescedChannel | undefined;
-    try {
-      local = await ensureQuiesced(channel, leaseProvider);
-      channels.set(local.channelId, local);
-      acceptance = await acceptSplice(local, proposal, leaseProvider, {
-        verifySignature: verify,
-        ...(authorize ? { authorize } : {}),
-      });
-    } catch (error) {
-      // R2-SPL-1: quiescing already signed a state, so its watermark is sealed
-      // and the pre-quiesce sequence can never be signed again. Restoring the
-      // old object stranded the channel permanently. Re-open on the signed
-      // quiesce state instead — same balances, sequence advanced, and quiesce
-      // refuses to run while an HTLC is pending, so no HTLC is lost.
+
+    /**
+     * R2-SPL-1 / R2-SPL-9: put the channel back into a usable state.
+     *
+     * Quiescing already signed a state, so its watermark is sealed and the
+     * pre-quiesce sequence can never be signed again. Restoring the old object
+     * stranded the channel permanently. Re-open on the signed quiesce state
+     * instead — same balances, sequence advanced, and quiesce refuses to run
+     * while an HTLC is pending, so no HTLC is lost.
+     */
+    const restoreChannel = (local: QuiescedChannel | undefined): void => {
       if (local && !wasQuiesced) {
         const { quiesceSignedState, ...rest } = local;
         const reopened = {
@@ -415,21 +413,59 @@ export function createSpliceCoordination(deps: SpliceCoordinationDeps): SpliceCo
           updatedAt: Date.now(),
         } as OmniaChannel;
         channels.set(reopened.channelId, reopened);
-      } else {
-        channels.set(previous.channelId, previous);
+        return;
       }
+      channels.set(previous.channelId, previous);
+    };
+
+    /** R2-SPL-9: drop the in-memory attempt state for a splice we gave up on. */
+    const forgetAttempt = (spliceId: string): void => {
+      pendingAcceptances.delete(spliceId);
+      acceptedExpectations.delete(spliceId);
+      const timer = burnTimers.get(spliceId);
+      if (timer) {
+        clearTimeout(timer);
+        burnTimers.delete(spliceId);
+      }
+    };
+
+    let acceptance: SpliceAcceptance;
+    let local: QuiescedChannel | undefined;
+    try {
+      local = await ensureQuiesced(channel, leaseProvider);
+      channels.set(local.channelId, local);
+      acceptance = await acceptSplice(local, proposal, leaseProvider, {
+        verifySignature: verify,
+        ...(authorize ? { authorize } : {}),
+      });
+    } catch (error) {
+      restoreChannel(local);
       throw error;
     }
 
     // Record the acceptance under (spliceId, digest) before replying. A
     // concurrent delivery that lost the race burns its own reservation.
-    const claimed = await ctx.store.recordAcceptance(proposal.spliceId, acceptanceTag(digestHex), {
-      type: 'SPLICE_ACCEPT',
-      channelId: proposal.channelId,
-      correlationId: proposal.spliceId,
-      nonce: ctx.message.nonce,
-      payload: acceptance,
-    });
+    let claimed: boolean;
+    try {
+      claimed = await ctx.store.recordAcceptance(proposal.spliceId, acceptanceTag(digestHex), {
+        type: 'SPLICE_ACCEPT',
+        channelId: proposal.channelId,
+        correlationId: proposal.spliceId,
+        nonce: ctx.message.nonce,
+        payload: acceptance,
+      });
+    } catch (error) {
+      // R2-SPL-9: the acceptance leaf is already spent but nothing durable
+      // refers to it, and the peer never heard from us. Release the leaf and
+      // re-open the channel so a retried proposal can sign from a fresh leaf
+      // instead of leaving a reserved key and a quiesced channel behind.
+      forgetAttempt(proposal.spliceId);
+      await leaseProvider.wotsLease
+        .burnReservation(acceptance.acceptorReservationId, 'splice-acceptance-not-recorded')
+        .catch(() => undefined);
+      restoreChannel(local);
+      throw error;
+    }
     if (!claimed) {
       await leaseProvider.wotsLease.burnReservation(
         acceptance.acceptorReservationId,
@@ -453,6 +489,12 @@ export function createSpliceCoordination(deps: SpliceCoordinationDeps): SpliceCo
     });
     armBurnTimer(proposal.spliceId);
 
+    // R2-SPL-9: if delivery fails, the acceptance is already journaled and the
+    // reservation stays bound to it — committed on SPLICE_FINALIZED, burned when
+    // the TTL above expires. A retried proposal resends the recorded acceptance,
+    // and `handleFinalized` recovers this attempt from the store after a
+    // restart. Burning here would leave a resendable acceptance whose leaf could
+    // never be committed.
     await ctx.send('SPLICE_ACCEPT', acceptance);
   };
 
@@ -474,7 +516,8 @@ export function createSpliceCoordination(deps: SpliceCoordinationDeps): SpliceCo
 
     // OMN-203: per-splice proofs and broadcaster, resolved before finalizing.
     const options = await resolveFinalizeOptions({ channel, proposal, acceptance });
-    assertPublishable(options);
+    // R2-SPL-8: one coin/script proof pair per spending input.
+    assertPublishable(options, proposal.spliceTxDraft);
 
     // finalizeSplice verifies both signatures + draft binding, then commits the
     // proposer's OWN reservation.
@@ -680,14 +723,25 @@ export function createSpliceCoordination(deps: SpliceCoordinationDeps): SpliceCo
     const spliceId = typeof payload.spliceId === 'string' && payload.spliceId.length > 0
       ? payload.spliceId
       : ctx.correlationId;
-    const pending = pendingAcceptances.get(spliceId);
-    // Idempotent: a replay after we already committed, or a splice this peer
-    // never accepted, is ignored rather than allowed to touch the channel store.
-    if (!pending) return;
+    let pending = pendingAcceptances.get(spliceId);
+    if (!pending) {
+      // R2-SPL-9: the acceptance is journaled *before* it is announced, so an
+      // undelivered acceptance (or a restart between signing and SPLICE_FINALIZED)
+      // must remain recoverable from that record. Previously this returned
+      // early, leaving the channel quiesced forever while the peer held the
+      // successor and the acceptor's reservation was never committed.
+      const recorded = await recordedAcceptance(ctx.store, spliceId);
+      if (!recorded) return;
+      // Only recover while this channel is still the quiesced predecessor; once
+      // the splice is applied, a replayed FINALIZED must stay a no-op.
+      const predecessor = channels.get(recorded.acceptance.channelId);
+      if (!predecessor || predecessor.status !== 'quiesced') return;
+      pending = recorded.acceptance;
+    }
     // R2-SPL-2: same per-channel lock as the proposal path — finalizing must not
     // race a second splice quiescing the same channel.
     await withChannelSpliceLock(`channel:${pending.channelId}`, async () => {
-      const current = pendingAcceptances.get(spliceId);
+      const current = pendingAcceptances.get(spliceId) ?? pending;
       if (!current) return;
       await handleFinalizedOnce(ctx, spliceId, current);
     });

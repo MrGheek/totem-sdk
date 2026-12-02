@@ -82,6 +82,47 @@ describe('policy', () => {
       expect(result.ok).toBe(false);
       expect(result.code).toBe('PROVIDER_REF_INVALID');
     });
+
+    // R2-POOL-9: `lpAddress` is required on every position, so the old
+    // `!lpIdentityId && !lpAddress` predicate could never fire and
+    // `requireIdentity` admitted every address-only position.
+    describe('R2-POOL-9 requireIdentity', () => {
+      it('rejects an address-only position when identity is required', () => {
+        const pool = makePool();
+        const pos = makePosition('MINIMA');
+        expect(pos.lpAddress).toBe('MxLP');
+        expect(pos.lpIdentityId).toBeUndefined();
+        const policy: LiquidityBondPolicy = { requireIdentity: true };
+        const result = validateLiquidityAgainstPolicy({ position: pos, pool, policy });
+        expect(result.ok).toBe(false);
+        expect(result.code).toBe('LP_IDENTITY_NOT_AUTHORISED');
+      });
+
+      it('rejects a blank identity id (the gate is not an address check)', () => {
+        const pool = makePool();
+        const pos = { ...makePosition('MINIMA'), lpIdentityId: '   ' };
+        const policy: LiquidityBondPolicy = { requireIdentity: true };
+        expect(validateLiquidityAgainstPolicy({ position: pos, pool, policy }).ok).toBe(false);
+      });
+
+      it('accepts a position that carries a real identity id', () => {
+        const pool = makePool();
+        const pos = { ...makePosition('MINIMA'), lpIdentityId: 'id-lp-1' };
+        const policy: LiquidityBondPolicy = { requireIdentity: true };
+        expect(validateLiquidityAgainstPolicy({ position: pos, pool, policy }).ok).toBe(true);
+      });
+
+      it('filterLiquidityPositionsByPolicy drops unlinked positions', () => {
+        let state = createEmptyLiquidityBondRegistryState();
+        state = registerLiquidityPool(state, makePool('MINIMA'));
+        const unlinked = makePosition('MINIMA');
+        const linked = { ...makePosition('MINIMA'), positionId: 'pos-linked', lpIdentityId: 'id-lp-2' };
+        state = registerLiquidityPosition(state, unlinked);
+        state = registerLiquidityPosition(state, linked);
+        const filtered = filterLiquidityPositionsByPolicy(state, { requireIdentity: true });
+        expect(filtered.map((p) => p.positionId)).toEqual(['pos-linked']);
+      });
+    });
   });
 
   describe('filterLiquidityPositionsByPolicy', () => {

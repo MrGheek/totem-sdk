@@ -1,5 +1,5 @@
 import { bytesToHex, sha3_256, toNodeScript } from '@totemsdk/core';
-import type { ChannelParticipant, ChannelProgram, ChannelProgramBuildStateInput, ChannelProgramValidateTransitionInput, ChannelProgramValidationResult, OmniaChannel, OmniaTxDraft, StateValue, HTLCRecord, ProgramTransition } from './types.js';
+import type { ChannelParticipant, ChannelProgram, ChannelProgramBuildStateInput, ChannelProgramValidateTransitionInput, ChannelProgramValidationResult, OmniaChannel, OmniaTxDraft, SignedChannelState, StateValue, HTLCRecord, ProgramTransition } from './types.js';
 import { buildEltooScript } from './script.js';
 import { buildUpdateTx, computeOmniaTxDigest } from './transactions.js';
 import { registryRootStateVariables } from './registry-anchor.js';
@@ -62,6 +62,30 @@ function preimageDigest(preimage: string): string {
 
 function normalizeHex(value: string): string {
   return value.replace(/^0x/i, '').toLowerCase();
+}
+
+/**
+ * R2-WIT-5: how much value the transition actually moves between parties.
+ *
+ * A program may record a dividend/pool amount in a state port, but only a
+ * balance delta moves value. Returns the total positive (`credited`) and total
+ * negative (`debited`) movement across the party set.
+ */
+function membershipBalanceMovement(
+  previousState: SignedChannelState | null | undefined,
+  nextState: SignedChannelState,
+): { debited: bigint; credited: bigint } {
+  const previousBalances: Record<string, bigint> = previousState?.balances ?? {};
+  const nextBalances: Record<string, bigint> = nextState.balances ?? {};
+  const partyIds = new Set([...Object.keys(previousBalances), ...Object.keys(nextBalances)]);
+  let debited = 0n;
+  let credited = 0n;
+  for (const partyId of partyIds) {
+    const delta = (nextBalances[partyId] ?? 0n) - (previousBalances[partyId] ?? 0n);
+    if (delta < 0n) debited -= delta;
+    if (delta > 0n) credited += delta;
+  }
+  return { debited, credited };
 }
 
 function injectEltooScript(
@@ -716,6 +740,15 @@ export const MembershipProgram: ChannelProgram = {
         const nextPool = getStateBigInt(nextState, MEMBERSHIP_DIVIDEND_POOL_PORT, 0n);
         if (amount < 0n) return { valid: false, error: 'membership dividend amount must be non-negative' };
         if (nextPool !== prevPool + amount) return { valid: false, error: 'membership dividend pool mismatch' };
+        // R2-WIT-5: the pool port is an accounting claim, not value. Without a
+        // matching debit/credit the "mint" creates a dividend out of nothing and
+        // the members later "pay out" value that never existed. Mirror the
+        // treasury program: a non-zero mint must move exactly `amount` between
+        // two parties.
+        const movement = membershipBalanceMovement(previousState, nextState);
+        if (amount > 0n && (movement.debited !== amount || movement.credited !== amount)) {
+          return { valid: false, error: 'membership dividend mint must move the amount between parties' };
+        }
         return { valid: true };
       }
       case 'pay_dividend': {
@@ -723,9 +756,17 @@ export const MembershipProgram: ChannelProgram = {
         const prevPayout = getStateBigInt(previousState, MEMBERSHIP_PAYOUT_SEQUENCE_PORT, 0n);
         const nextPayout = getStateBigInt(nextState, MEMBERSHIP_PAYOUT_SEQUENCE_PORT, 0n);
         const nextPool = getStateBigInt(nextState, MEMBERSHIP_DIVIDEND_POOL_PORT, 0n);
+        const prevPool = getStateBigInt(previousState, MEMBERSHIP_DIVIDEND_POOL_PORT, 0n);
         if (payout <= prevPayout) return { valid: false, error: 'membership payout must advance sequence' };
         if (nextPayout !== payout) return { valid: false, error: 'membership payout sequence mismatch' };
         if (nextPool !== 0n) return { valid: false, error: 'membership payout must empty pool' };
+        // R2-WIT-5: emptying the pool record must distribute exactly the
+        // recorded pool across the parties, otherwise the payout moves nothing
+        // (or pays out some other amount than the pool accounts for).
+        const movement = membershipBalanceMovement(previousState, nextState);
+        if (movement.credited !== prevPool || movement.debited !== prevPool) {
+          return { valid: false, error: 'membership dividend payout must distribute the pool between parties' };
+        }
         return { valid: true };
       }
       default:

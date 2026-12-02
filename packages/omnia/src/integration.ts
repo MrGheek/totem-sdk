@@ -88,6 +88,13 @@ export interface OmniaIntegrationConfig {
   leaseProvider?: WotsLeaseProviderLike;
   signer?: ChannelSigner;
   /**
+   * R2-SET-8: policy/custody gate for every inbound signature. A hosted wallet
+   * supplies this so peer-driven co-signing (state updates and settlements) is
+   * subject to the same spend limits and disclosure gate as local operations.
+   * Without it the raw `signer` signs whatever the peer requested.
+   */
+  signerPort?: import('./custody.js').SignerPort;
+  /**
    * This host's settlement address. OMN-129: proposals that record a
    * settlement address for the local party must match it, so an initiator
    * cannot choose where the acceptor's balance is paid.
@@ -182,6 +189,13 @@ export interface OmniaIntegrationConfig {
    * the proposed delay, so settlement is only fast when this is set deliberately.
    */
   allowShortContestDelay?: boolean;
+  /**
+   * R2-CH-10 / OMN-165: accept a legacy v1 (domain-less) funding script for a
+   * *new* proposal. Off by default — a fresh channel must pin its domain — but
+   * it must be reachable from the integration so an operator can re-accept an
+   * existing v1 channel. Forwarded to `acceptChannel` on both opening paths.
+   */
+  allowLegacyV1Proposal?: boolean;
 }
 
 
@@ -220,17 +234,45 @@ function withChannelSerialization<T>(
 /**
  * Identity of an inbound state: the commitment the peer signed. Two messages
  * with the same identity must produce one signature, not two.
+ *
+ * R2-SIGN-9 / OMN-159: the old key covered the HTLC id, amount, hashlock,
+ * timeout and status but omitted `direction` and `htlcAddress`, and compared no
+ * party identity at all — so two different states (an offered vs received HTLC,
+ * or a different payout address) produced the same key and the second state was
+ * answered from the first one's cached reply instead of being verified and
+ * co-signed. Every field that is part of the signed commitment is in the key.
  */
 function stateRequestKey(channelId: string, state: SignedChannelState): string {
-  const htlcs = [...(Array.isArray(state.pendingHTLCs) ? state.pendingHTLCs : [])]
-    .map((h) => [h.htlcId, h.amount.toString(), h.hashlock.toLowerCase(), h.timeoutBlock.toString(), h.status].join(':'))
+  const htlcs = (Array.isArray(state.pendingHTLCs) ? state.pendingHTLCs : [])
+    .map((h) => [
+      h.htlcId,
+      h.amount.toString(),
+      String(h.hashlock).toLowerCase(),
+      h.timeoutBlock.toString(),
+      h.direction,
+      h.status,
+      String(h.htlcAddress ?? '').toLowerCase(),
+      String(h.senderPublicKeyDigest ?? '').toLowerCase(),
+      String(h.recipientPublicKeyDigest ?? '').toLowerCase(),
+    ].join(':'))
     .sort();
   const balances = Object.entries(state.balances ?? {}).map(([k, v]) => `${k}:${String(v)}`).sort();
+  const stateVariables = [...(state.stateVariables ?? [])]
+    .map((v) => `${v.port}:${v.type}:${String(v.value)}:${v.scale ?? 0}`)
+    .sort();
+  // Party identity: which parties signed this state (and from which leaf).
+  const signers = Object.keys(state.signatures ?? {}).sort();
+  const signingIndices = Object.entries(state.signingIndices ?? {})
+    .map(([partyId, indices]) => `${partyId}:${indices?.addressIndex}:${indices?.l1}:${indices?.l2}`)
+    .sort();
   const commitment = bytesToHex(sha3_256(new TextEncoder().encode([
     channelId,
     String(state.sequence),
     balances.join(','),
+    stateVariables.join(','),
     htlcs.join(','),
+    signers.join(','),
+    signingIndices.join(','),
     JSON.stringify(state.programTransition ?? null, (_key, value) => (typeof value === 'bigint' ? `${value.toString()}n` : value)),
   ].join('|'))));
   return `${channelId}:${state.sequence}:${commitment}`;
@@ -430,6 +472,9 @@ async function _handleChannelOpenCosign(
       remoteTransportPubkey: peer.pubkey,
       allowShortContestDelay: config.allowShortContestDelay
         ?? process.env.OMNIA_ALLOW_SHORT_CONTEST_DELAY === '1',
+      ...(config.allowLegacyV1Proposal !== undefined
+        ? { allowLegacyV1Proposal: config.allowLegacyV1Proposal }
+        : {}),
     });
     const initiator = proposal.localParty;
     const partial = payload.partial;
@@ -440,7 +485,12 @@ async function _handleChannelOpenCosign(
     }
 
     const withSigner: OmniaChannel = { ...channel, localSigner: config.signer };
-    const localPartial = await signInitialChannelState(withSigner, config.leaseProvider, config.signer);
+    const localPartial = await signInitialChannelState(
+      withSigner,
+      config.leaseProvider,
+      config.signer,
+      config.signerPort,
+    );
     const merged = attachCounterpartySignature(
       withSigner,
       localPartial,
@@ -592,6 +642,11 @@ async function _handleChannelProposalLocked(
       requireProposerSignature: config.requireProposerSignature ?? true,
       allowShortContestDelay: config.allowShortContestDelay
         ?? process.env.OMNIA_ALLOW_SHORT_CONTEST_DELAY === '1',
+      // R2-CH-10: OMN-165's legacy opt-in must be reachable from the inbound
+      // integration, not only from a direct `acceptChannel` call.
+      ...(config.allowLegacyV1Proposal !== undefined
+        ? { allowLegacyV1Proposal: config.allowLegacyV1Proposal }
+        : {}),
     });
     if (process.env.OMNIA_DEBUG) {
       console.error('[omnia-integration] acceptChannel done', proposal.channelId, channel.status);
@@ -742,6 +797,7 @@ async function _handleStateUpdateSerialized(
         },
         config.leaseProvider,
         config.signer,
+        config.signerPort,
       );
       let mergedChannel: OmniaChannel | undefined;
       const remotePartyId = Object.keys(signedState.signatures ?? {})[0];
@@ -1054,6 +1110,9 @@ async function _handleSettlementProposalLocked(
           payload as SettlementSigningRequest,
           config.leaseProvider,
           config.signer,
+          // R2-SET-8: the peer-driven settlement co-sign must pass through the
+          // configured SignerPort policy/custody gate.
+          config.signerPort,
         );
         const signatureHex = Array.from(coSig.signature)
           .map((b) => b.toString(16).padStart(2, '0'))
@@ -1140,7 +1199,11 @@ async function _handleSettlementProposalLocked(
         channel,
         config.leaseProvider,
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        msg.payload as any,
+        {
+          ...(typeof msg.payload === 'object' && msg.payload !== null ? msg.payload : {}),
+          // R2-SET-8: never let the peer payload choose the local signer port.
+          ...(config.signerPort ? { signerPort: config.signerPort } : {}),
+        } as any,
       );
       const response: SettlementProposalResponse = { ok: true, settlementPayload, partialState };
       if (identity) {

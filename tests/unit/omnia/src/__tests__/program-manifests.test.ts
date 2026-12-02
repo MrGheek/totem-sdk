@@ -10,8 +10,20 @@ import {
   METER_MANIFEST,
   TREASURY_MANIFEST,
   ELTOO_MANIFEST,
+  verifyProgramScriptTemplate,
+  scriptTemplateHashFor,
 } from '../program-manifests.js';
 import { validateChannelProgramManifest, buildProgramComposition, validateProgramComposition } from '../program-manifest.js';
+import {
+  AssetProgram,
+  CounterProgram,
+  HTLCPaymentProgram,
+  MembershipProgram,
+  MeterProgram,
+  TreasuryProgram,
+  VaultProgram,
+  DefaultEltooPaymentProgram,
+} from '../program.js';
 
 describe('built-in program manifests', () => {
   it('provides a valid manifest for all 8 built-in programs', () => {
@@ -37,6 +49,31 @@ describe('built-in program manifests', () => {
   it('produces distinct semantics hashes per program', () => {
     const hashes = new Set([...PROGRAM_MANIFESTS.values()].map((m) => m.semanticHash));
     expect(hashes.size).toBe(8);
+  });
+
+  // R2-SIGN-12: the scriptTemplateHash is not decorative — it is the hash of the
+  // program's actual script template, and every built-in manifest verifies
+  // against the program it names.
+  it('binds every scriptTemplateHash to its program (R2-SIGN-12)', () => {
+    const programs = [
+      DefaultEltooPaymentProgram,
+      CounterProgram,
+      MeterProgram,
+      HTLCPaymentProgram,
+      VaultProgram,
+      TreasuryProgram,
+      MembershipProgram,
+      AssetProgram,
+    ];
+    for (const program of programs) {
+      const manifest = PROGRAM_MANIFESTS.get(`${program.id}@${program.version}`);
+      expect(manifest).toBeDefined();
+      expect(manifest!.scriptTemplateHash).toBe(scriptTemplateHashFor(program));
+      expect(() => verifyProgramScriptTemplate(program, manifest!)).not.toThrow();
+    }
+    // A manifest of one program does not verify against another program.
+    expect(() => verifyProgramScriptTemplate(MembershipProgram, METER_MANIFEST))
+      .toThrow(/is not membership@1/);
   });
 
   it('composes meter + treasury without port collisions', () => {

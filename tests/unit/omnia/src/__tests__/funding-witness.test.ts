@@ -225,6 +225,39 @@ describe('wallet funding witness builder', () => {
     await expect(builder.build({ plan: tampered, fundingCoinId: plan.inputCoinId, localAmount: 10n, remoteAmount: 10n }))
       .rejects.toThrow(/does not derive from the channel terms/);
   });
+
+  // R2-SET-7 / OMN-167: the digest check used to be circular (plan.fundingDigest
+  // vs the digest of plan.fundingDraft) and was skipped entirely when the plan
+  // carried no draft. It now re-derives the draft from the channel terms and
+  // refuses to sign without one.
+  test('refuses a plan with no funding draft instead of skipping the check (R2-SET-7)', async () => {
+    const plan = await realPlan();
+    const tampered = { ...plan, fundingDraft: undefined } as unknown as ChannelOpeningPlan;
+    const builder = createWalletFundingWitnessBuilder({
+      signer: { publicKeyDigest: ALICE_PKD, sign: async () => new Uint8Array([9]) },
+      leaseProvider: fakeLeaseProvider().provider,
+      proofs: fakeProofs(FUNDING_COIN_SCRIPT),
+    });
+
+    await expect(builder.build({ plan: tampered, fundingCoinId: plan.inputCoinId, localAmount: 10n, remoteAmount: 10n }))
+      .rejects.toThrow(/no funding draft/);
+  });
+
+  test('refuses a plan whose digest does not cover its draft (R2-SET-7)', async () => {
+    const plan = await realPlan();
+    const tampered: ChannelOpeningPlan = {
+      ...plan,
+      fundingDigest: new Uint8Array(32).fill(7),
+    };
+    const builder = createWalletFundingWitnessBuilder({
+      signer: { publicKeyDigest: ALICE_PKD, sign: async () => new Uint8Array([9]) },
+      leaseProvider: fakeLeaseProvider().provider,
+      proofs: fakeProofs(FUNDING_COIN_SCRIPT),
+    });
+
+    await expect(builder.build({ plan: tampered, fundingCoinId: plan.inputCoinId, localAmount: 10n, remoteAmount: 10n }))
+      .rejects.toThrow(/digest does not match its funding draft/);
+  });
 });
 
 describe('relay openChannel witness boundary', () => {

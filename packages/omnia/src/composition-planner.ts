@@ -10,6 +10,31 @@
  * nothing is signed.
  */
 
+import type { ProgramTransition, SignedChannelState, StateValue } from './types.js';
+import {
+  getStateBigInt,
+  getStateString,
+  programAmountState,
+  programNumberState,
+  programStringState,
+} from './state-vars.js';
+
+/**
+ * R2-SIGN-10: state ports that make the composition's replay guard part of the
+ * signed state. Before this, the guard (`lastObservationId`) lived only in a
+ * caller-supplied object, so a replayed observation could only be caught by an
+ * unsigned local value — the signature said nothing about which observations
+ * had been consumed.
+ *
+ * 190–192 are outside every built-in program's reservation block.
+ */
+export const COMPOSITION_READING_PORT = 190;
+export const COMPOSITION_OBSERVATION_PORT = 191;
+export const COMPOSITION_CAP_PORT = 192;
+
+/** Action carried by the composed transition inside the signed state. */
+export const COMPOSITION_ACTION = 'compose_meter_treasury';
+
 /** A single economic effect of the composed transition. */
 export interface CompositionEffect {
   kind: 'debit' | 'credit';
@@ -49,14 +74,91 @@ export interface MeterTreasuryPlan {
   effects: CompositionEffect[];
   newBalances: Record<string, bigint>;
   newState: MeterTreasuryState;
-  /** The composed transition reference to bind into the signed state. */
-  transition: {
-    meterId: string;
-    treasuryId: string;
-    observationId: string;
-    fromReading: bigint;
-    toReading: bigint;
+  /**
+   * R2-SIGN-10: the composed transition, as a canonical `ProgramTransition`
+   * (with an `action`). It can be carried by `SignedChannelState.programTransition`
+   * and therefore covered by the update digest. The old shape had no action, so
+   * `canonicalizeProgramTransition` rejected it and the plan could never be
+   * bound into the signed state at all.
+   */
+  transition: ProgramTransition;
+  /**
+   * R2-SIGN-10: the state variables that commit `newState` — including the
+   * observation id — so the replay guard is signed rather than local.
+   */
+  stateVariables: StateValue[];
+}
+
+/** An empty composition state, for a channel that has never composed. */
+export function emptyMeterTreasuryState(): MeterTreasuryState {
+  return { lastReading: 0n, lastObservationId: null, remainingCap: 0n };
+}
+
+/** The signed state variables for a composition state (R2-SIGN-10). */
+export function compositionStateVariables(state: MeterTreasuryState): StateValue[] {
+  return [
+    programNumberState(COMPOSITION_READING_PORT, state.lastReading),
+    programStringState(COMPOSITION_OBSERVATION_PORT, state.lastObservationId ?? ''),
+    programAmountState(COMPOSITION_CAP_PORT, state.remainingCap),
+  ];
+}
+
+/**
+ * Recover the composition state — including the replay guard — from a signed
+ * state's variables. A caller must plan against *this*, not against a local
+ * copy, or a replay can be hidden behind an unsigned value.
+ */
+export function readCompositionState(
+  state: Pick<SignedChannelState, 'stateVariables'> | null | undefined,
+): MeterTreasuryState {
+  const observation = getStateString(state, COMPOSITION_OBSERVATION_PORT, '');
+  return {
+    lastReading: getStateBigInt(state, COMPOSITION_READING_PORT, 0n),
+    lastObservationId: observation === '' ? null : observation,
+    remainingCap: getStateBigInt(state, COMPOSITION_CAP_PORT, 0n),
   };
+}
+
+/**
+ * Verify a plan against the signed state before it is signed.
+ *
+ * R2-SIGN-10: the replay guard is only sound when it is checked against the
+ * *committed* observation id and reading. Throws when the plan was computed from
+ * a different state, when the observation was already accepted, or when the
+ * variables it asks to sign are not the ones it returns.
+ */
+export function verifyCompositionPlan(
+  plan: MeterTreasuryPlan,
+  signedState: Pick<SignedChannelState, 'stateVariables'> | null | undefined,
+): void {
+  const committed = readCompositionState(signedState);
+  const inputs = plan.transition.inputs ?? {};
+  const fromReading = BigInt(String(inputs.fromReading ?? 0n));
+  const observationId = String(inputs.observationId ?? '');
+  if (observationId === '') throw new Error('composition: transition has no observation id');
+  if (fromReading !== committed.lastReading) {
+    throw new Error(
+      `composition: plan starts at reading ${fromReading} but the signed state commits ${committed.lastReading}`,
+    );
+  }
+  if (committed.lastObservationId === observationId) {
+    throw new Error(`composition: observation ${observationId} was already committed (replay)`);
+  }
+  const expected = compositionStateVariables(plan.newState);
+  if (!stateValuesMatch(expected, plan.stateVariables)) {
+    throw new Error('composition: plan state variables do not describe its new state');
+  }
+}
+
+function stateValuesMatch(a: StateValue[], b: StateValue[]): boolean {
+  if (a.length !== b.length) return false;
+  return a.every((value, index) => {
+    const other = b[index];
+    return value.port === other.port
+      && value.type === other.type
+      && String(value.value) === String(other.value)
+      && (value.scale ?? 0) === (other.scale ?? 0);
+  });
 }
 
 /**
@@ -74,17 +176,27 @@ export function planMeterTreasuryComposition(params: {
   balances: Record<string, bigint>;
 }): MeterTreasuryPlan {
   const { config, state, observation, balances } = params;
-  const transition = {
-    meterId: config.meterId,
-    treasuryId: config.treasuryId,
-    observationId: observation.observationId,
-    fromReading: state.lastReading,
-    toReading: observation.reading,
+  const transition: ProgramTransition = {
+    action: COMPOSITION_ACTION,
+    inputs: {
+      meterId: config.meterId,
+      treasuryId: config.treasuryId,
+      observationId: observation.observationId,
+      fromReading: state.lastReading,
+      toReading: observation.reading,
+    },
   };
 
   // Replay guard — an already-accepted observation is idempotent (no charge).
   if (state.lastObservationId === observation.observationId) {
-    return { charge: 0n, effects: [], newBalances: { ...balances }, newState: state, transition };
+    return {
+      charge: 0n,
+      effects: [],
+      newBalances: { ...balances },
+      newState: state,
+      transition,
+      stateVariables: compositionStateVariables(state),
+    };
   }
 
   // Meter: monotonic reading; charge = delta × rate.
@@ -117,6 +229,12 @@ export function planMeterTreasuryComposition(params: {
     throw new Error('payment: conservation violated');
   }
 
+  const newState: MeterTreasuryState = {
+    lastReading: observation.reading,
+    lastObservationId: observation.observationId,
+    remainingCap: state.remainingCap - charge,
+  };
+
   return {
     charge,
     effects: [
@@ -124,11 +242,14 @@ export function planMeterTreasuryComposition(params: {
       { kind: 'credit', party: config.payeePartyId, amount: charge },
     ],
     newBalances,
-    newState: {
-      lastReading: observation.reading,
-      lastObservationId: observation.observationId,
-      remainingCap: state.remainingCap - charge,
+    newState,
+    transition: {
+      ...transition,
+      inputs: {
+        ...transition.inputs,
+        charge,
+      },
     },
-    transition,
+    stateVariables: compositionStateVariables(newState),
   };
 }

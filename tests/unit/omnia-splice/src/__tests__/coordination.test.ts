@@ -142,10 +142,11 @@ const tick = () => new Promise((r) => setTimeout(r, 10));
 
 const SPLICE_COIN_ADDRESS = 'Mx' + 'dd'.repeat(20);
 
-/** OMN-203: the coordinator must be able to publish and carry spending proofs. */
+/** OMN-203/R2-SPL-8: the coordinator must be able to publish, and the witness
+ * needs one coin/script proof pair per spending input (a splice-in spends two). */
 const proofs = () => ({
-  coinProofs: [new Uint8Array([1, 2, 3])],
-  scriptProofs: [new Uint8Array([4, 5, 6])],
+  coinProofs: [new Uint8Array([1, 2, 3]), new Uint8Array([1, 2, 4])],
+  scriptProofs: [new Uint8Array([4, 5, 6]), new Uint8Array([4, 5, 7])],
 });
 const broadcast = async () => ({ txpowid: '0x' + '77'.repeat(32) });
 
@@ -940,5 +941,197 @@ describe('R2-SPL-2 acceptor successor observation', () => {
     }, store))).rejects.toThrow(/does not match the accepted channel/);
 
     expect(chain.getCoins).not.toHaveBeenCalled();
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// R2-SPL-8 — the OMN-203 publishability gate must count inputs.
+//
+// A splice witness carries one coin proof and one script proof per spending
+// input. A splice-in spends the channel coin *and* the added coin, but the gate
+// only checked `length > 0`, so one proof pair passed and both parties signed a
+// transaction the network can never validate.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('R2-SPL-8 publishability gate covers every input', () => {
+  beforeEach(() => {
+    _resetChannelWatermarks();
+  });
+
+  it('refuses one proof pair for a two-input splice before quiescing', async () => {
+    const alice = makeLeaseProvider(PKD_ALICE);
+    const q = await quiesceChannel(makeChannel(), alice.lp);
+    const proposal = await proposeSpliceIn(q, NEW_COIN_ID, 500n, alice.lp, undefined, SPLICE_COIN_ADDRESS);
+    // The splice spends the channel coin and the added coin.
+    expect(proposal.spliceTxDraft.inputs).toHaveLength(2);
+
+    const bob = makeLeaseProvider(PKD_BOB);
+    const splice = createSpliceCoordination({
+      channels: new Map<string, OmniaChannel | QuiescedChannel>([[q.channelId, q]]),
+      leaseProvider: bob.lp,
+      verifySignature: mockVerify,
+      finalizeOptions: { mineDifficulty: MAX_HASH, verifySignature: mockVerify, broadcast },
+      proofProvider: () => ({
+        coinProofs: [new Uint8Array([1, 2, 3])],
+        scriptProofs: [new Uint8Array([4, 5, 6])],
+      }),
+    });
+
+    await expect(
+      splice.handlers.SPLICE_PROPOSAL!(directContext(proposal, createOmniaCoordination({}).store, [])),
+    ).rejects.toThrow(/every spending input/);
+
+    // Nothing was signed for a splice this peer cannot publish.
+    expect(bob.wotsLease.reserveKeyUse).not.toHaveBeenCalled();
+  });
+
+  it('still accepts one pair for a one-input splice-out', async () => {
+    const alice = makeLeaseProvider(PKD_ALICE);
+    const q = await quiesceChannel(makeChannel(), alice.lp);
+    const { proposeSpliceOut } = await import('../index.js');
+    const proposal = await proposeSpliceOut(q, 200n, SPLICE_COIN_ADDRESS, alice.lp, { alice: 400n, bob: 400n });
+    expect(proposal.spliceTxDraft.inputs).toHaveLength(1);
+
+    const bob = makeLeaseProvider(PKD_BOB);
+    const splice = createSpliceCoordination({
+      channels: new Map<string, OmniaChannel | QuiescedChannel>([[q.channelId, q]]),
+      leaseProvider: bob.lp,
+      verifySignature: mockVerify,
+      finalizeOptions: { mineDifficulty: MAX_HASH, verifySignature: mockVerify, broadcast },
+      proofProvider: () => ({
+        coinProofs: [new Uint8Array([1, 2, 3])],
+        scriptProofs: [new Uint8Array([4, 5, 6])],
+      }),
+    });
+
+    const sent: Array<{ type: string; payload: unknown }> = [];
+    await splice.handlers.SPLICE_PROPOSAL!(directContext(proposal, createOmniaCoordination({}).store, sent));
+    expect(sent[0]!.type).toBe('SPLICE_ACCEPT');
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// R2-SPL-9 — post-sign failures must release the attempt.
+//
+// Quiescing and co-signing spend WOTS leaves and leave the channel `quiesced`.
+// A failure in the acceptance journal or in the transport used to skip every
+// cleanup path: the reservation stayed open (never committed or burned) and the
+// channel was left quiesced with nothing recording what it was waiting for.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('R2-SPL-9 post-sign failures release the attempt', () => {
+  beforeEach(() => {
+    _resetChannelWatermarks();
+  });
+
+  async function proposalFor(channel: OmniaChannel) {
+    const alice = makeLeaseProvider(PKD_ALICE);
+    const q = await quiesceChannel(channel, alice.lp);
+    const proposal = await proposeSpliceIn(q, NEW_COIN_ID, 500n, alice.lp, undefined, SPLICE_COIN_ADDRESS);
+    return { q, proposal };
+  }
+
+  it('burns the acceptance leaf and re-opens the channel when the journal fails', async () => {
+    const ch = makeChannel();
+    const { q, proposal } = await proposalFor(ch);
+    const bob = makeLeaseProvider(PKD_BOB);
+    // The acceptor holds its own *active* copy, so the handler quiesces it.
+    const channels = new Map<string, OmniaChannel | QuiescedChannel>([[ch.channelId, ch]]);
+    const splice = createSpliceCoordination({
+      channels,
+      leaseProvider: bob.lp,
+      verifySignature: mockVerify,
+      requireBroadcast: false,
+    });
+    const store = createOmniaCoordination({}).store;
+    const faultyStore: CoordinationStore = {
+      ...store,
+      recordAcceptance: async () => {
+        throw new Error('journal unavailable');
+      },
+    };
+
+    await expect(
+      splice.handlers.SPLICE_PROPOSAL!(directContext(proposal, faultyStore, [])),
+    ).rejects.toThrow(/journal unavailable/);
+
+    // The leaf was spent on an acceptance nothing durable refers to.
+    expect(bob.wotsLease.burnReservation).toHaveBeenCalledTimes(1);
+    expect((bob.wotsLease.burnReservation as jest.Mock).mock.calls[0]![1])
+      .toBe('splice-acceptance-not-recorded');
+
+    // The channel is not stranded quiesced: it re-opens on the signed quiesce
+    // state (R2-SPL-1) and the next update signs a *new* sequence.
+    const reopened = channels.get(ch.channelId) as OmniaChannel;
+    expect(reopened.status).toBe('active');
+    expect(reopened.currentSequence).toBe(ch.currentSequence + 1);
+    const { signedState } = await updateState(
+      reopened,
+      { newBalances: { alice: 550n, bob: 450n } },
+      bob.wotsLease,
+      bob.lp.signer,
+    );
+    expect(signedState.sequence).toBe(ch.currentSequence + 2);
+    expect(q.status).toBe('quiesced');
+  });
+
+  it('recovers an undelivered acceptance from the store on SPLICE_FINALIZED', async () => {
+    const ch = makeChannel();
+    const { q, proposal } = await proposalFor(ch);
+    const bob = makeLeaseProvider(PKD_BOB);
+    const channels = new Map<string, OmniaChannel | QuiescedChannel>([[q.channelId, q]]);
+    const store = createOmniaCoordination({}).store;
+
+    const first = createSpliceCoordination({
+      channels,
+      leaseProvider: bob.lp,
+      verifySignature: mockVerify,
+      finalizeOptions: { mineDifficulty: MAX_HASH, verifySignature: mockVerify, broadcast },
+      proofProvider: proofs,
+    });
+
+    // The transport dies *after* the acceptance was journaled.
+    const undeliverable = {
+      ...directContext(proposal, store, []),
+      send: async () => {
+        throw new Error('transport down');
+      },
+    } as CoordinationContext;
+    await expect(first.handlers.SPLICE_PROPOSAL!(undeliverable)).rejects.toThrow(/transport down/);
+
+    // R2-SPL-9: the acceptance is durable and still deliverable, so the leaf is
+    // bound to that record — burning it here would make the resend unusable.
+    expect(bob.wotsLease.burnReservation).not.toHaveBeenCalled();
+
+    // A restart loses the in-memory attempt; the journaled acceptance is the
+    // recovery path, exactly as for a peer retry.
+    await store.putProposal({
+      correlationId: proposal.spliceId,
+      kind: 'SPLICE_PROPOSAL',
+      channelId: proposal.channelId,
+      payload: proposal,
+      state: 'pending',
+      createdAt: Date.now(),
+      expiresAt: Date.now() + 60_000,
+      peers: [],
+    });
+    const restarted = createSpliceCoordination({
+      channels,
+      leaseProvider: bob.lp,
+      verifySignature: mockVerify,
+      chainProvider: observingChain(FUNDING_COIN_ID),
+    });
+
+    await restarted.handlers.SPLICE_FINALIZED!(finalizedContext(proposal, {
+      spliceId: proposal.spliceId,
+      channelId: proposal.channelId,
+      txId: SPLICE_TX_ID,
+    }, store));
+
+    const successor = channels.get(proposal.channelId) as OmniaChannel & { spliceFundingCoinId?: string };
+    expect(successor.status).toBe('active');
+    expect(successor.fundingCoinId).toBe(SUCCESSOR_COIN_ID);
+    expect(successor.totalValue).toBe(1500n);
+    expect(bob.wotsLease.commitKeyUse).toHaveBeenCalledTimes(1);
   });
 });

@@ -401,8 +401,7 @@ describe('R2-CON-6 settlement co-sign replay', () => {
     peerB.disconnect();
   });
 
-  it('fails closed when a durable guarantee is required but no CAS store is configured', async () => {
-    const store: ChannelStore = new Map([['c1', channel()]]);
+  it('fails closed when a durable guarantee is required but no CAS store is configured', async () => {    const store: ChannelStore = new Map([['c1', channel()]]);
     const [sideA, sideB] = createInMemoryPair();
     const peerA = new OmniaPeerImpl(sideA, { pubkey: '0xremote' });
     const peerB = new OmniaPeerImpl(sideB, { pubkey: '0xlocal' });
@@ -425,6 +424,112 @@ describe('R2-CON-6 settlement co-sign replay', () => {
     expect(mockSignSettlementRequest).not.toHaveBeenCalled();
     const error = replies.find((reply) => reply.type === 'ERROR');
     expect(String((error?.payload as { error?: string }).error)).toMatch(/durable conditional/);
+    peerA.disconnect();
+    peerB.disconnect();
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// R2-SIGN-9 — the retry key must identify the whole signed state
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('R2-SIGN-9 state retry key', () => {
+  const htlc = (overrides: Record<string, unknown> = {}) => ({
+    htlcId: 'h1',
+    amount: 100n,
+    hashlock: '0x' + 'ab'.repeat(32),
+    timeoutBlock: 500n,
+    direction: 'offered' as const,
+    status: 'pending' as const,
+    htlcAddress: '0x' + 'aa'.repeat(32),
+    senderPublicKeyDigest: localPkd,
+    recipientPublicKeyDigest: remotePkd,
+    ...overrides,
+  });
+
+  function updateWith(htlcRecord: ReturnType<typeof htlc>) {
+    return {
+      sequence: 1,
+      balances: { local: 500n, remote: 400n },
+      pendingHTLCs: [htlcRecord],
+      stateVariables: [],
+      transactionHex: '0x00',
+      signatures: { remote: new Uint8Array([9]) },
+      signingIndices: { remote: { addressIndex: 0, l1: 0, l2: 1 } },
+    };
+  }
+
+  test('two HTLC states that differ only in direction/address are not one request', async () => {
+    mockSignState.mockImplementation(async (
+      _channelArg: OmniaChannel,
+      update: { newSequence: number; newBalances: Record<string, bigint> },
+    ) => partialState(update.newSequence, update.newBalances));
+    const store: ChannelStore = new Map([['c1', channel()]]);
+    const [sideA, sideB] = createInMemoryPair();
+    const peerA = new OmniaPeerImpl(sideA, { pubkey: '0xremote' });
+    const peerB = new OmniaPeerImpl(sideB, { pubkey: '0xlocal' });
+    const replies: OmniaMessage[] = [];
+    peerB.onMessage((msg) => replies.push(msg));
+    bindPeerIntegration(peerA, store, {
+      signer,
+      leaseProvider: leaseProvider as never,
+      coSignPolicy: { authorize: () => ({ allowed: true }) },
+    });
+
+    await peerB.sendMessage({
+      type: 'STATE_UPDATE', channelId: 'c1', nonce: 1, payload: updateWith(htlc()),
+    } as never);
+    await waitFor(() => replies.filter((reply) => reply.type === 'ACK').length === 1);
+
+    await peerB.sendMessage({
+      type: 'STATE_UPDATE',
+      channelId: 'c1',
+      nonce: 2,
+      payload: updateWith(htlc({ direction: 'received', htlcAddress: '0x' + 'bb'.repeat(32) })),
+    } as never);
+    await waitFor(() => replies.filter((reply) => reply.type === 'ACK').length === 2);
+
+    // A different HTLC (direction + payout address) is a different state: it
+    // must be verified and co-signed, not answered from the first reply.
+    expect(mockSignState).toHaveBeenCalledTimes(2);
+    peerA.disconnect();
+    peerB.disconnect();
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// R2-SET-8 — the inbound settlement co-sign passes the SignerPort through
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('R2-SET-8 settlement co-sign forwards the custody gate', () => {
+  test('signSettlementRequest receives the configured signerPort', async () => {
+    mockSignSettlementRequest.mockResolvedValue({
+      partyId: 'local',
+      signature: new Uint8Array([1]),
+      indices: { addressIndex: 0, l1: 0, l2: 9 },
+    });
+    const store: ChannelStore = new Map([['c1', channel()]]);
+    const [sideA, sideB] = createInMemoryPair();
+    const peerA = new OmniaPeerImpl(sideA, { pubkey: '0xremote' });
+    const peerB = new OmniaPeerImpl(sideB, { pubkey: '0xlocal' });
+    bindPeerIntegration(peerA, store, {
+      signer,
+      leaseProvider: leaseProvider as never,
+      signerPort: { publicKeyDigest: localPkd, sign: jest.fn(async () => new Uint8Array([1])) },
+    });
+
+    await peerB.sendMessage({
+      type: 'SETTLEMENT_PROPOSAL',
+      channelId: 'c1',
+      nonce: 1,
+      payload: { signRequest: true, sequence: 1, settlementTxHex: '0xaaaa', digestHex: '0x' + 'aa'.repeat(32) },
+    } as never);
+    await waitFor(() => mockSignSettlementRequest.mock.calls.length > 0);
+
+    expect(mockSignSettlementRequest).toHaveBeenCalledTimes(1);
+    const args = mockSignSettlementRequest.mock.calls[0] as unknown[];
+    expect(args[4]).toBeDefined();
+    expect((args[4] as { publicKeyDigest: string }).publicKeyDigest).toBe(localPkd);
     peerA.disconnect();
     peerB.disconnect();
   });

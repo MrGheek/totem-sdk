@@ -8,6 +8,7 @@ import type {
   SpliceAcceptance,
   SplicedChannel,
   QuiescedChannel,
+  SpliceTxDraft,
 } from './types.js';
 import { buildSpliceTx, computeSpliceTxDigest, spliceAmountToRaw, spliceDraftToMinimaBytes } from './splice-tx.js';
 import {
@@ -213,6 +214,34 @@ function bindFinalizeParamsToDraft(
 }
 
 /**
+ * R2-SPL-8: a splice witness carries one serialized CoinProof and one
+ * ScriptProof per spending input (`OmniaWitnessProofs`), and a splice-in spends
+ * two coins (channel coin + added coin). The OMN-203 gate only checked
+ * `length > 0`, so a single proof pair passed for a two-input splice and both
+ * parties signed a TxPoW that can never be validated on chain.
+ *
+ * Shared by `finalizeSplice` and the coordination pre-sign gate so both reject
+ * the same shapes before a leaf is spent.
+ *
+ * @param context Label used in the error message (`finalizeSplice`, coordination).
+ */
+export function assertSpliceProofCoverage(
+  draft: Pick<SpliceTxDraft, 'inputs'>,
+  proofs: { coinProofs?: Uint8Array[]; scriptProofs?: Uint8Array[] },
+  context = 'finalizeSplice',
+): void {
+  const required = draft.inputs.length;
+  const coinProofs = proofs.coinProofs?.length ?? 0;
+  const scriptProofs = proofs.scriptProofs?.length ?? 0;
+  if (required > 0 && coinProofs >= required && scriptProofs >= required) return;
+  throw new Error(
+    `${context} requires coin and script proofs for every spending input `
+    + `(${required} input${required === 1 ? '' : 's'}, got ${coinProofs} coin proof(s) `
+    + `and ${scriptProofs} script proof(s))`,
+  );
+}
+
+/**
  * Finalize a splice by assembling both parties' signatures, mining PoW,
  * optionally broadcasting the TX, and returning the new active channel.
  *
@@ -299,8 +328,10 @@ export async function finalizeSplice(
 
   const txBytes = spliceDraftToMinimaBytes(proposal.spliceTxDraft);
   // OMN-053: a broadcast splice must carry proof material for its inputs.
-  if (options?.broadcast && (!options.coinProofs?.length || !options.scriptProofs?.length)) {
-    throw new Error('finalizeSplice requires coin and script proofs before broadcasting');
+  // R2-SPL-8: one pair per input — a splice-in spends the channel coin and the
+  // added coin, so a single pair cannot cover it.
+  if (options?.broadcast) {
+    assertSpliceProofCoverage(proposal.spliceTxDraft, options);
   }
   const witnessBytes = assembleSpliceWitness(channel, proposal, acceptance, {
     ...(options?.coinProofs ? { coinProofs: options.coinProofs } : {}),

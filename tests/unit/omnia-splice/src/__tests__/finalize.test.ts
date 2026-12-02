@@ -12,6 +12,7 @@ import type { SigningIndices, WotsLeaseProvider } from '@totemsdk/wots-lease';
 import {
   quiesceChannel,
   proposeSpliceIn,
+  proposeSpliceOut,
   acceptSplice,
   finalizeSplice,
 } from '../index.js';
@@ -138,8 +139,35 @@ async function prepare(
       verifySignature: mockVerify,
       proposerLeaseProvider: aliceLp.wotsLease,
       acceptorLeaseProvider: bobLp.wotsLease,
-      coinProofs: [new Uint8Array([1, 2, 3])],
-      scriptProofs: [new Uint8Array([4, 5, 6])],
+      coinProofs: [new Uint8Array([1, 2, 3]), new Uint8Array([1, 2, 4])],
+      scriptProofs: [new Uint8Array([4, 5, 6]), new Uint8Array([4, 5, 7])],
+    },
+  };
+}
+
+/** A one-input splice-out counterpart of `prepare` (R2-SPL-8 coverage test). */
+async function prepareSpliceOut(ch: OmniaChannel): Promise<Prepared> {
+  const aliceLp = makeLeaseProvider(PKD_ALICE);
+  const bobLp = makeLeaseProvider(PKD_BOB);
+  const q = await quiesceChannel(ch, aliceLp);
+  const proposal = await proposeSpliceOut(q, 200n, SPLICE_COIN_ADDRESS, aliceLp, {
+    alice: 400n,
+    bob: 400n,
+  });
+  const acceptance = await acceptSplice(q, proposal, bobLp, {
+    verifySignature: mockVerify,
+    authorize: async () => undefined,
+  });
+  return {
+    ch,
+    q,
+    proposal,
+    acceptance,
+    mineOptions: {
+      mineDifficulty: MAX_HASH,
+      verifySignature: mockVerify,
+      proposerLeaseProvider: aliceLp.wotsLease,
+      acceptorLeaseProvider: bobLp.wotsLease,
     },
   };
 }
@@ -292,5 +320,63 @@ describe('finalizeSplice publication and lineage (OMN-203 / OMN-216)', () => {
 
     expect(spliced.status).toBe('active');
     expect(spliced.totalValue).toBe(15_000n);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// R2-SPL-8 — the witness needs one proof pair per spending input.
+//
+// A splice-in spends the channel coin and the added coin. Checking only
+// "at least one proof" let both parties sign a TxPoW whose witness can never
+// validate the second input on chain.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('R2-SPL-8 spending proof coverage', () => {
+  beforeEach(() => {
+    _resetChannelWatermarks();
+  });
+
+  it('rejects one coin proof pair for a two-input splice before mining', async () => {
+    const ch = makeChannel();
+    const { q, proposal, acceptance, mineOptions } = await prepare(ch);
+    expect(proposal.spliceTxDraft.inputs).toHaveLength(2);
+
+    const broadcast = jest.fn(async () => ({ txpowid: SPLICE_TX_ID }));
+    await expect(finalizeSplice(q, proposal, acceptance, {
+      ...mineOptions,
+      broadcast,
+      coinProofs: [new Uint8Array([1, 2, 3])],
+      scriptProofs: [new Uint8Array([4, 5, 6])],
+    })).rejects.toThrow(/requires coin and script proofs for every spending input \(2 inputs/);
+
+    expect(broadcast).not.toHaveBeenCalled();
+    // Nothing was published, so the predecessor is still awaiting the splice.
+    expect(q.status).toBe('quiesced');
+  });
+
+  it('rejects two coin proofs with a single script proof', async () => {
+    const ch = makeChannel();
+    const { q, proposal, acceptance, mineOptions } = await prepare(ch);
+
+    await expect(finalizeSplice(q, proposal, acceptance, {
+      ...mineOptions,
+      broadcast: async () => ({ txpowid: SPLICE_TX_ID }),
+      coinProofs: [new Uint8Array([1]), new Uint8Array([2])],
+      scriptProofs: [new Uint8Array([3])],
+    })).rejects.toThrow(/got 2 coin proof\(s\) and 1 script proof\(s\)/);
+  });
+
+  it('accepts one pair for a one-input splice-out', async () => {
+    const ch = makeChannel();
+    const { q, proposal, acceptance, mineOptions } = await prepareSpliceOut(ch);
+    expect(proposal.spliceTxDraft.inputs).toHaveLength(1);
+
+    const spliced = await finalizeSplice(q, proposal, acceptance, {
+      ...mineOptions,
+      broadcast: async () => ({ txpowid: SPLICE_TX_ID }),
+      coinProofs: [new Uint8Array([1, 2, 3])],
+      scriptProofs: [new Uint8Array([4, 5, 6])],
+    });
+    expect(spliced.splicePublished).toBe(true);
   });
 });

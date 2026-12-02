@@ -30,18 +30,33 @@ export function assertBroadcastProofs(proofs?: Partial<OmniaWitnessProofs>): ass
  * Close-package signatures in `MULTISIG` key order.
  *
  * Minima verifies `MULTISIG(n pkA pkB …)` against the witness in key order, so
- * the witness must follow the channel's party order, never object insertion order.
+ * the witness must follow the channel's party order, never object insertion
+ * order. R2-WIT-7: the old default was `Object.values(artifact.signatures)`,
+ * i.e. exactly the insertion order this doc forbids — a package assembled in a
+ * different order produced a witness the covenant verifies against the wrong
+ * key. The caller must supply the channel's party order; there is no safe
+ * default, and a party with no signature is an error rather than silently
+ * dropped from the witness.
  */
 export function closePackageSignatureBytes(
   state: SignedChannelState,
   tx: 'update' | 'settlement',
-  partyOrder?: string[],
+  partyOrder: string[],
 ): Uint8Array[] {
   const closePackage = state.closePackage;
   if (!closePackage) throw new Error('Missing close package for witness assembly');
+  if (!Array.isArray(partyOrder) || partyOrder.length === 0) {
+    throw new Error(
+      'closePackageSignatureBytes requires the channel party order: '
+      + 'MULTISIG verifies signatures in key order, not insertion order',
+    );
+  }
   const artifact = closePackage[tx];
-  if (!partyOrder) return Object.values(artifact.signatures);
-  return partyOrder
-    .map(partyId => artifact.signatures[partyId])
-    .filter((sig): sig is Uint8Array => sig instanceof Uint8Array);
+  return partyOrder.map((partyId) => {
+    const signature = artifact.signatures[partyId];
+    if (!(signature instanceof Uint8Array)) {
+      throw new Error(`Close package has no ${tx} signature for party ${partyId}`);
+    }
+    return signature;
+  });
 }

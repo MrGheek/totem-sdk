@@ -26,6 +26,7 @@ import {
   enforceUpdateGuards,
   releaseUpdateGuard,
   sealUpdateGuard,
+  partyIdentityError,
 } from './guards.js';
 import { flatSigningIndex, MAX_SEQUENCE_ADVANCE } from './capacity.js';
 import { addClosePackageSignature, buildUnsignedClosePackage, verifyClosePackage, verifyPartialClosePackage } from './close-package.js';
@@ -34,12 +35,59 @@ import { buildProgramUpdateTx, computeProgramUpdateDigestHex, resolveChannelProg
 import { canonicalizeProgramTransition } from './transition.js';
 import { verifyRegistryRootCommitment } from './registry-anchor.js';
 import { deriveSignatureLeafBinding, verifyChannelSignature } from './wots.js';
-import { makeSelfCustody, type SignRequest, type SignerPort } from './custody.js';
+import { makeSelfCustody, type SignDomain, type SignRequest, type SignerPort } from './custody.js';
 
 function resolveSignerOrThrow(channel: OmniaChannel, signer?: ChannelSigner): ChannelSigner {
   const effective = signer ?? channel.localSigner;
   if (!effective) throw new Error('No signer provided and channel.localSigner is not set');
   return effective;
+}
+
+/** Request context for a custody-gated signature. */
+export interface CustodySignDigestOptions {
+  channel: OmniaChannel;
+  digest: Uint8Array;
+  indices: SigningIndices;
+  purpose: string;
+  signer: ChannelSigner;
+  /** When supplied, every signature is routed through the policy/custody gate. */
+  signerPort?: SignerPort;
+  domain?: SignDomain;
+  /** Value being moved, for the signer's spending policy. */
+  amount?: bigint;
+}
+
+/**
+ * R2-SET-8: route a chain-digest signature through the `SignerPort`.
+ *
+ * The peer-driven settlement co-sign path signed with the raw `ChannelSigner`,
+ * so a hosted wallet's policy engine and custody gate were never consulted: any
+ * settlement the peer asked for was signed whatever the wallet's limits said.
+ * Every chain signature must go through the port when one is configured, with a
+ * `settlement`/`channel` domain and the moved amount in the request context.
+ */
+export async function signDigestWithCustody(options: CustodySignDigestOptions): Promise<ChannelSignature> {
+  const { signerPort } = options;
+  if (!signerPort) return options.signer.sign(options.digest, options.indices);
+  if (signerPort.publicKeyDigest !== options.signer.publicKeyDigest) {
+    throw new Error('signer port does not match the channel signer');
+  }
+  const request: SignRequest = {
+    requestId: `channel-${options.channel.channelId}-${options.purpose}-${Date.now()}`,
+    kind: 'chain',
+    domain: options.domain ?? 'channel',
+    digest: options.digest,
+    context: {
+      summary: options.purpose,
+      asset: options.channel.tokenId,
+      ...(options.amount !== undefined ? { amount: options.amount.toString() } : {}),
+    },
+    signers: [signerPort.publicKeyDigest],
+    signingIndices: options.indices,
+    custody: makeSelfCustody(),
+    expiresAt: Date.now() + 60_000,
+  };
+  return signerPort.sign(request);
 }
 
 /**
@@ -55,12 +103,20 @@ function resolveSignerOrThrow(channel: OmniaChannel, signer?: ChannelSigner): Ch
  * @param leaseProvider - WOTS lease provider for key slot reservation/commit.
  * @param signer       - Optional explicit signer; falls back to channel.localSigner.
  */
+export interface SignTxDraftOptions {
+  /** Route the signature through the policy/custody gate (R2-SET-8). */
+  signerPort?: SignerPort;
+  domain?: SignDomain;
+  amount?: bigint;
+}
+
 export async function signTxDraft(
   channel: OmniaChannel,
   draft: OmniaTxDraft,
   purpose: string,
   leaseProvider: WotsLeaseProvider,
   signer?: ChannelSigner,
+  options: SignTxDraftOptions = {},
 ): Promise<{ signature: ChannelSignature; indices: SigningIndices; transactionHex: string }> {
   const effectiveSigner = resolveSignerOrThrow(channel, signer);
   const digest = computeOmniaTxDigest(draft);
@@ -71,7 +127,16 @@ export async function signTxDraft(
     payloadHash: Buffer.from(digest).toString('hex'),
   });
 
-  const signature = await effectiveSigner.sign(digest, reservation.indices);
+  const signature = await signDigestWithCustody({
+    channel,
+    digest,
+    indices: reservation.indices,
+    purpose,
+    signer: effectiveSigner,
+    signerPort: options.signerPort,
+    domain: options.domain ?? 'channel',
+    ...(options.amount !== undefined ? { amount: options.amount } : {}),
+  });
   await leaseProvider.commitKeyUse(reservation.reservationId, bytesToHex(digest));
 
   const transactionHex = serializeTxDraft(draft);
@@ -337,22 +402,18 @@ export async function signState(
     indices: SigningIndices,
     purpose: string,
   ): Promise<ChannelSignature> => {
-    if (!signerPort) return effectiveSigner.sign(digest, indices);
-    if (signerPort.publicKeyDigest !== effectiveSigner.publicKeyDigest) {
-      throw new Error('signer port does not match the channel signer');
-    }
-    const request: SignRequest = {
-      requestId: `channel-${channel.channelId}-${purpose}-${Date.now()}`,
-      kind: 'chain',
-      domain: 'channel',
+    // R2-SET-8: the same custody/policy gate applies to channel updates, so a
+    // hosted signer's limits cover both pay and co-sign.
+    return signDigestWithCustody({
+      channel,
       digest,
-      context: { summary: purpose, asset: channel.tokenId, amount: movedAmount.toString() },
-      signers: [signerPort.publicKeyDigest],
-      signingIndices: indices,
-      custody: makeSelfCustody(),
-      expiresAt: Date.now() + 60_000,
-    };
-    return signerPort.sign(request);
+      indices,
+      purpose,
+      signer: effectiveSigner,
+      signerPort,
+      domain: 'channel',
+      amount: movedAmount,
+    });
   };
 
   // The co-sign path enters here directly, so the guard must be enforced for
@@ -374,15 +435,28 @@ export async function signState(
     if (guardError) throw new Error(guardError);
     // OMN-039: the durable intent must exist before the signer is invoked, so a
     // crash after signature production still blocks a conflicting payload.
-    await beginSigningAttempt({
-      channelId: channel.channelId,
-      sequence: update.newSequence,
-      payloadHash,
-      purpose: `channel-update-seq-${update.newSequence}`,
-    });
+    try {
+      await beginSigningAttempt({
+        channelId: channel.channelId,
+        sequence: update.newSequence,
+        payloadHash,
+        purpose: `channel-update-seq-${update.newSequence}`,
+      });
+    } catch (err) {
+      // R2-CH-8 / OMN-205: the watermark release used to live only in
+      // `updateState`, so the peer co-sign path — which calls `signState`
+      // directly — leaked the sequence on a journal fault. Nothing has been
+      // signed here, so the guard (and any intent) must be released for a
+      // retry. The durable journal, when it holds a conflicting payload, stays
+      // authoritative: `releaseUpdateGuard` never unseals a signed sequence.
+      releaseUpdateGuard(channel.channelId, update.newSequence, payloadHash);
+      await abandonSigningAttempt(channel.channelId, update.newSequence, payloadHash).catch(() => {});
+      throw err;
+    }
     try {
       return prepareStateUpdate(channel, update, leaseProvider, signer);
     } catch (err) {
+      releaseUpdateGuard(channel.channelId, update.newSequence, payloadHash);
       await abandonSigningAttempt(channel.channelId, update.newSequence, payloadHash).catch(() => {});
       throw err;
     }
@@ -564,6 +638,10 @@ function validateBalanceShape(
   state: SignedChannelState,
   errors: string[],
 ): void {
+  // R2-CH-9: the participant set itself must be valid before the balance map is
+  // compared against it (two parties sharing one id collapse into one key).
+  const identityError = partyIdentityError(channel.parties);
+  if (identityError) errors.push(identityError);
   const partyIds = new Set(channel.parties.map(p => p.partyId));
   const keys = Object.keys(state.balances);
   if (keys.length !== partyIds.size || keys.some(k => !partyIds.has(k))) {

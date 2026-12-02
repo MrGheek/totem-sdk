@@ -20,7 +20,7 @@ export {
   buildSpliceOutProposal,
 } from './splice.js';
 export type { UnsignedSpliceProposal } from './splice.js';
-export { finalizeSplice, type FinalizeSpliceOptions } from './finalize.js';
+export { finalizeSplice, assertSpliceProofCoverage, type FinalizeSpliceOptions } from './finalize.js';
 export {
   observeSpliceSuccessor,
   recoverInterruptedSplices,

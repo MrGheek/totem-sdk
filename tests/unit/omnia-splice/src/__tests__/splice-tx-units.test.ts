@@ -155,8 +155,9 @@ describe('OMN-053 splice witness is canonical and proof-backed', () => {
       verifySignature: () => true,
       mineDifficulty: new Uint8Array(32).fill(0xff),
       broadcast,
-      coinProofs: [new Uint8Array([1, 2, 3])],
-      scriptProofs: [new Uint8Array([4, 5, 6])],
+      // R2-SPL-8: one coin/script proof pair per spending input (splice-in: 2).
+      coinProofs: [new Uint8Array([1, 2, 3]), new Uint8Array([1, 2, 4])],
+      scriptProofs: [new Uint8Array([4, 5, 6]), new Uint8Array([4, 5, 7])],
     });
     expect(broadcast).toHaveBeenCalledTimes(1);
     expect(spliced.spliceFundingTxId).toBe('0x' + '77'.repeat(32));

@@ -3,6 +3,7 @@ import { evaluateScript, KissvmLimitError, type ScriptWitness, type TxContext } 
 import type { OmniaChannel, OmniaTxDraft, SignedChannelState, StateValue } from './types.js';
 import { buildSettlementTx, channelDomainId, computeOmniaTxDigest, deserializeTxDraft, STATE_DOMAIN_PORT, STATE_SEQUENCE_PORT, STATE_SETTLEMENT_PORT } from './transactions.js';
 import { buildProgramUpdateTx } from './program.js';
+import { canonicalSettlementAddresses } from './addresses.js';
 
 function stateValuesToContext(values: StateValue[]): Record<number, string> {
   return Object.fromEntries(values.map(sv => {
@@ -76,7 +77,17 @@ export function validateChannelStateWithKissvm(
 ): { valid: boolean; error?: string } {
   try {
     const draft = opts?.settlement
-      ? buildSettlementTx(channel, state, opts.partyAddresses ?? Object.fromEntries(channel.parties.map(p => [p.partyId, p.publicKeyDigest])), { floatingInput: true })
+      ? buildSettlementTx(
+        channel,
+        state,
+        // R2-WIT-8: the default used the raw `publicKeyDigest` as the payout
+        // address. A digest is a `SIGNEDBY` identity, not a spendable address —
+        // the OMN-130 burn-identity class. Resolve the channel's agreed address
+        // (explicit `settlementAddress`, else the WOTS address data derived from
+        // the key), the same default every settlement builder uses.
+        opts.partyAddresses ?? canonicalSettlementAddresses(channel.parties),
+        { floatingInput: true },
+      )
       : state.transactionHex
         ? deserializeTxDraft(state.transactionHex)
         : buildProgramUpdateTx(channel, state.sequence, state.balances, state.pendingHTLCs, state.programTransition);

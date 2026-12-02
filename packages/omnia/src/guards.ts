@@ -29,6 +29,33 @@ function sealKey(channelId: string, sequence: number): string {
 }
 
 /**
+ * R2-CH-9: a channel has two distinct participants, by id *and* by key.
+ *
+ * The validators compared public-key digests only, so two participants with the
+ * same `partyId` and different keys passed every identity check. Their balance
+ * entries then collapse into one map key (`balances[partyId]`), which silently
+ * merges two parties' funds and lets one party's signature authorise the other's
+ * balance. Returns a reason string, or `null` when the set is valid.
+ */
+export function partyIdentityError(
+  parties: readonly { partyId: string; publicKeyDigest: string }[],
+): string | null {
+  const ids = new Set<string>();
+  const digests = new Set<string>();
+  for (const party of parties) {
+    if (!party.partyId) return 'channel participant has no partyId';
+    if (ids.has(party.partyId)) return `duplicate party id '${party.partyId}' in channel parties`;
+    ids.add(party.partyId);
+    const digest = String(party.publicKeyDigest).replace(/^0x/i, '').toLowerCase();
+    if (digests.has(digest)) {
+      return `duplicate public key digest for party '${party.partyId}' in channel parties`;
+    }
+    digests.add(digest);
+  }
+  return null;
+}
+
+/**
  * Enforce all per-update invariants that must hold for every state transition
  * regardless of whether the caller is `updateState`, `addHTLC`, `fulfillHTLC`,
  * `timeoutHTLC` or the peer co-sign path.

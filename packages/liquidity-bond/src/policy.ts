@@ -32,7 +32,11 @@ export function validateLiquidityAgainstPolicy(params: ValidateLiquidityAgainstP
     }
   }
 
-  if (policy.requireIdentity && !position.lpIdentityId && !position.lpAddress) {
+  // R2-POOL-9: `lpAddress` is a required field on every position, so
+  // `!lpIdentityId && !lpAddress` was never true — the gate could not fire and a
+  // policy that requires identity admitted unlinked, address-only positions.
+  // The identity claim is the id, and a blank id is not an identity.
+  if (policy.requireIdentity && !position.lpIdentityId?.trim()) {
     return { ok: false, reason: 'Identity required but not provided', code: 'LP_IDENTITY_NOT_AUTHORISED' };
   }
 

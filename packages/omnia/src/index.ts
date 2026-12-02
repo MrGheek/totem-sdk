@@ -198,7 +198,17 @@ export type {
   PortReservationV1,
 } from './program-manifest.js';
 
-export { planMeterTreasuryComposition } from './composition-planner.js';
+export {
+  planMeterTreasuryComposition,
+  compositionStateVariables,
+  readCompositionState,
+  verifyCompositionPlan,
+  emptyMeterTreasuryState,
+  COMPOSITION_ACTION,
+  COMPOSITION_READING_PORT,
+  COMPOSITION_OBSERVATION_PORT,
+  COMPOSITION_CAP_PORT,
+} from './composition-planner.js';
 export type {
   CompositionEffect,
   MeterTreasuryConfig,
@@ -209,6 +219,9 @@ export type {
 
 export {
   describeProgramManifest,
+  scriptTemplateHashFor,
+  verifyProgramScriptTemplate,
+  resolveVerifiedChannelProgram,
   PROGRAM_MANIFESTS,
   ELTOO_MANIFEST,
   COUNTER_MANIFEST,

@@ -25,7 +25,19 @@ interface TxBuilderInput {
   /** Decimal string — EnhancedCoinInput.amount is a string, not bigint. */
   amount: string;
   tokenId?: string;
-  scriptDescriptor: { type: string };
+  /**
+   * Structural subset of `@totemsdk/core/scripts` `ScriptDescriptor`. R2-WIT-9:
+   * this used to be `{ type: 'RETURN_TRUE' }`, which discarded the spending
+   * script entirely, and the script was smuggled through `coinProofHex`.
+   */
+  scriptDescriptor: {
+    address: string;
+    scriptType: string;
+    script: string;
+    storeState?: boolean;
+    stateVariables?: StateValue[];
+  };
+  /** Serialized CoinProof bytes. Never a KISSVM script (R2-WIT-9). */
   coinProofHex?: string;
 }
 
@@ -302,17 +314,27 @@ export function stateVariablesEqual(
   actual: StateValue[] | undefined,
   expected: StateValue[] | undefined,
 ): boolean {
+  // R2-WIT-6: a number's MiniNumber scale is part of its wire encoding. Two
+  // variables with the same port/value/type but different scales (0 vs 44)
+  // serialize to different bytes, so they are not the same state variable. The
+  // v2 commitment already binds the scale, but the equality helper used by
+  // signature verification did not — a re-labelled state could compare equal
+  // here and only fail later (or not at all, on a path that trusts this).
   const norm = (list: StateValue[] | undefined) =>
     (list ?? []).map((sv) => ({
       port: sv.port,
       type: sv.type,
       value: typeof sv.value === 'bigint' ? sv.value.toString() : String(sv.value),
+      ...(sv.type === 'number' ? { scale: sv.scale ?? 0 } : {}),
     }));
   const a = norm(actual);
   const b = norm(expected);
   if (a.length !== b.length) return false;
   return a.every((sv, i) =>
-    sv.port === b[i].port && sv.type === b[i].type && sv.value === b[i].value,
+    sv.port === b[i].port
+      && sv.type === b[i].type
+      && sv.value === b[i].value
+      && sv.scale === b[i].scale,
   );
 }
 
@@ -606,14 +628,30 @@ export function computeStateCommitment(
  * to wrap the result in a TxPoW body for mining and broadcast.
  */
 export function toEnhancedBuildParams(draft: OmniaTxDraft): EnhancedBuildParams {
+  const stateValues = (values: StateValue[]) => values.map(sv => ({
+    port: sv.port,
+    value: sv.value,
+    type: sv.type,
+    ...(sv.scale !== undefined ? { scale: sv.scale } : {}),
+  }));
   const inputs: TxBuilderInput[] = draft.inputs.map(inp => ({
     coinId: inp.coinId,
     address: inp.address,
     // tx-builder/core take decimal MINIMA text; drafts hold atoms.
     amount: atomsToAmount(inp.amount),
     tokenId: inp.tokenId,
-    scriptDescriptor: { type: 'RETURN_TRUE' },
-    coinProofHex: inp.scriptHex || undefined,
+    // R2-WIT-9: the spending script belongs in the descriptor — its hash *is*
+    // the input address. `coinProofHex` is serialized CoinProof bytes for the
+    // witness; putting the script there made every consumer treat script bytes
+    // as a proof. The input's own state (not the draft's output state) is what
+    // the coin carries.
+    scriptDescriptor: {
+      address: inp.address,
+      scriptType: 'custom',
+      script: inp.scriptHex,
+      ...(inp.storeState !== undefined ? { storeState: inp.storeState } : {}),
+      ...(inp.stateVariables?.length ? { stateVariables: stateValues(inp.stateVariables) } : {}),
+    },
   }));
 
   const outputs: TxBuilderOutput[] = draft.outputs.map(out => ({
@@ -621,21 +659,13 @@ export function toEnhancedBuildParams(draft: OmniaTxDraft): EnhancedBuildParams 
     amount: atomsToAmount(out.amount),
     tokenId: out.tokenId,
     storeState: out.storeState,
-    state: out.storeState ? draft.stateVariables.map(sv => ({
-      port: sv.port,
-      value: sv.value,
-      type: sv.type,
-    })) : undefined,
+    state: out.storeState ? stateValues(draft.stateVariables) : undefined,
   }));
 
   return {
     inputs,
     outputs,
-    transactionState: draft.stateVariables.map(sv => ({
-      port: sv.port,
-      value: sv.value,
-      type: sv.type,
-    })),
+    transactionState: stateValues(draft.stateVariables),
   };
 }
 
