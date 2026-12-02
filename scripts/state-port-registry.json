@@ -31,6 +31,13 @@
       "notes": "channel program ports (COUNTER 120-122, METER 130-133, HTLC 140-144, VAULT 150-152, TREASURY 160-164, MEMBERSHIP 170-172, ASSET 180-183)"
     },
     {
+      "id": "omnia-composition",
+      "from": 184,
+      "to": 199,
+      "owner": "omnia (composition planner)",
+      "notes": "composition/analysis ports for channel coins (184+; 190-192 in use)"
+    },
+    {
       "id": "omnia-share",
       "from": 128,
       "to": 255,
@@ -49,7 +56,8 @@
       "coinClass": "channel",
       "bands": [
         "omnia-control",
-        "omnia-programs"
+        "omnia-programs",
+        "omnia-composition"
       ]
     },
     "omnia-factory": {

@@ -11964,8 +11964,7 @@
         },
         "signTxDraft": {
           "kind": "function",
-          "signature": "signTxDraft(channel: OmniaChannel, draft: OmniaTxDraft, purpose: string, leaseProvider: WotsLeaseProvider, signer?: ChannelSigner): Promise<{ signature: ChannelSignature; indices: SigningIndices; transactionHex: string; }>",
-          "doc": "Core signing primitive used by both update and settlement paths.\nHandles the full wots-lease reserve → sign → commit cycle for any OmniaTxDraft.\n\nThe signed digest is the canonical Minima transaction digest, matching the\ndomain Minima validates in TxPoWChecker.checkSignatures()."
+          "signature": "signTxDraft(channel: OmniaChannel, draft: OmniaTxDraft, purpose: string, leaseProvider: WotsLeaseProvider, signer?: ChannelSigner, options?: SignTxDraftOptions): Promise<{ signature: ChannelSignature; indices: SigningIndices; transactionHex: string; }>"
         },
         "signState": {
           "kind": "function",
@@ -12326,6 +12325,44 @@
           "signature": "planMeterTreasuryComposition(params: { config: MeterTreasuryConfig; state: MeterTreasuryState; observation: MeterObservation; balances: Record<string, bigint>; }): MeterTreasuryPlan",
           "doc": "Plan a meter→treasury→payment composition.\n\nReplay guard: an observation id already accepted yields a zero charge with\nunchanged balances/state. Otherwise the meter delta × rate is charged,\nvalidated against the treasury cap, and applied atomically to the balances.\nAny failure throws before returning — no partial mutation."
         },
+        "compositionStateVariables": {
+          "kind": "function",
+          "signature": "compositionStateVariables(state: MeterTreasuryState): StateValue[]",
+          "doc": "The signed state variables for a composition state (R2-SIGN-10)."
+        },
+        "readCompositionState": {
+          "kind": "function",
+          "signature": "readCompositionState(state: Pick<SignedChannelState, \"stateVariables\"> | null | undefined): MeterTreasuryState",
+          "doc": "Recover the composition state — including the replay guard — from a signed\nstate's variables. A caller must plan against *this*, not against a local\ncopy, or a replay can be hidden behind an unsigned value."
+        },
+        "verifyCompositionPlan": {
+          "kind": "function",
+          "signature": "verifyCompositionPlan(plan: MeterTreasuryPlan, signedState: Pick<SignedChannelState, \"stateVariables\"> | null | undefined): void",
+          "doc": "Verify a plan against the signed state before it is signed.\n\nR2-SIGN-10: the replay guard is only sound when it is checked against the\n*committed* observation id and reading. Throws when the plan was computed from\na different state, when the observation was already accepted, or when the\nvariables it asks to sign are not the ones it returns."
+        },
+        "emptyMeterTreasuryState": {
+          "kind": "function",
+          "signature": "emptyMeterTreasuryState(): MeterTreasuryState",
+          "doc": "An empty composition state, for a channel that has never composed."
+        },
+        "COMPOSITION_ACTION": {
+          "kind": "const",
+          "signature": "COMPOSITION_ACTION = 'compose_meter_treasury'",
+          "doc": "Action carried by the composed transition inside the signed state."
+        },
+        "COMPOSITION_READING_PORT": {
+          "kind": "const",
+          "signature": "COMPOSITION_READING_PORT = 190",
+          "doc": "R2-SIGN-10: state ports that make the composition's replay guard part of the\nsigned state. Before this, the guard (`lastObservationId`) lived only in a\ncaller-supplied object, so a replayed observation could only be caught by an\nunsigned local value — the signature said nothing about which observations\nhad been consumed.\n\n190–192 are outside every built-in program's reservation block."
+        },
+        "COMPOSITION_OBSERVATION_PORT": {
+          "kind": "const",
+          "signature": "COMPOSITION_OBSERVATION_PORT = 191"
+        },
+        "COMPOSITION_CAP_PORT": {
+          "kind": "const",
+          "signature": "COMPOSITION_CAP_PORT = 192"
+        },
         "CompositionEffect": {
           "kind": "interface",
           "signature": "export interface CompositionEffect",
@@ -12351,6 +12388,21 @@
           "kind": "function",
           "signature": "describeProgramManifest(program: ChannelProgram, portReservations: PortReservationV1[], capabilities: string[]): ChannelProgramManifestV1",
           "doc": "Derive a manifest for a built-in program from its actual script/state\nbehaviour on the canonical instantiation."
+        },
+        "scriptTemplateHashFor": {
+          "kind": "function",
+          "signature": "scriptTemplateHashFor(program: ChannelProgram): string",
+          "doc": "R2-SIGN-12 / OMN-163 (first half): the manifest's `scriptTemplateHash` must be\nbound to a program, not just computed once.\n\nThe hash is over the program's script on the canonical two-party\ninstantiation (see `describeProgramManifest`). Recomputing it from the program\nproves that a manifest is the manifest *of that program*; nothing checked it\nbefore, so a manifest could carry any `scriptTemplateHash` at all."
+        },
+        "verifyProgramScriptTemplate": {
+          "kind": "function",
+          "signature": "verifyProgramScriptTemplate(program: ChannelProgram, manifest: ChannelProgramManifestV1): void",
+          "doc": "Throw unless `manifest.scriptTemplateHash` is the script template of `program`."
+        },
+        "resolveVerifiedChannelProgram": {
+          "kind": "function",
+          "signature": "resolveVerifiedChannelProgram(program?: ChannelProgram | { id?: string; version?: number; }): ChannelProgram",
+          "doc": "R2-SIGN-12: resolve a channel program and, when its identity belongs to a\nbuilt-in manifest, verify the program is the one that manifest describes.\n\n`registerChannelProgram` can register any implementation under any\n`id@version`, including a built-in identity. Without this check a locally\nregistered (or maliciously injected) program could shadow `meter@1` while the\npublished manifest — and every peer that trusts it — still describes a\ndifferent script template."
         },
         "PROGRAM_MANIFESTS": {
           "kind": "const",
@@ -12456,8 +12508,8 @@
         },
         "closePackageSignatureBytes": {
           "kind": "function",
-          "signature": "closePackageSignatureBytes(state: SignedChannelState, tx: \"update\" | \"settlement\", partyOrder?: string[]): Uint8Array[]",
-          "doc": "Close-package signatures in `MULTISIG` key order.\n\nMinima verifies `MULTISIG(n pkA pkB …)` against the witness in key order, so\nthe witness must follow the channel's party order, never object insertion order."
+          "signature": "closePackageSignatureBytes(state: SignedChannelState, tx: \"update\" | \"settlement\", partyOrder: string[]): Uint8Array[]",
+          "doc": "Close-package signatures in `MULTISIG` key order.\n\nMinima verifies `MULTISIG(n pkA pkB …)` against the witness in key order, so\nthe witness must follow the channel's party order, never object insertion\norder. R2-WIT-7: the old default was `Object.values(artifact.signatures)`,\ni.e. exactly the insertion order this doc forbids — a package assembled in a\ndifferent order produced a witness the covenant verifies against the wrong\nkey. The caller must supply the channel's party order; there is no safe\ndefault, and a party with no signature is an error rather than silently\ndropped from the witness."
         },
         "serializeOmniaWitness": {
           "kind": "function",
@@ -12816,7 +12868,7 @@
         },
         "signSettlementRequest": {
           "kind": "function",
-          "signature": "signSettlementRequest(channel: OmniaChannel, request: SettlementSigningRequest, leaseProvider: WotsLeaseProvider, signer?: ChannelSigner): Promise<{ partyId: string; signature: ChannelSignature; indices: SigningIndices; }>",
+          "signature": "signSettlementRequest(channel: OmniaChannel, request: SettlementSigningRequest, leaseProvider: WotsLeaseProvider, signer?: ChannelSigner, signerPort?: import(\"./custody.js\").SignerPort): Promise<{ partyId: string; signature: ChannelSignature; indices: SigningIndices; }>",
           "doc": "Co-sign a settlement signing request. Used by the counterparty to provide its\nhalf of the eltoo `MULTISIG(2 …)` settlement witness.\n\nThe request is verified against the channel before signing: same channel, same\nsequence, agreed party addresses, and a draft that matches the locally built\nsettlement byte-for-byte. Only the local draft is ever signed."
         },
         "startUnilateralClose": {
@@ -13309,8 +13361,8 @@
         },
         "factoryDistributionOutputs": {
           "kind": "function",
-          "signature": "factoryDistributionOutputs(participants: FactoryParticipant[], tokenId?: string): FactoryDistributionOutput[]",
-          "doc": "The exact payout set the pre-signed all-party distribution must contain — one\noutput per participant, paying its committed balance (RFC-048 §12.4). Its sum\nequals `factoryBalanceSetRoot(...).rootSum`."
+          "signature": "factoryDistributionOutputs(participants: FactoryParticipant[], tokenId?: string, tokenScale?: number): FactoryDistributionOutput[]",
+          "doc": "The exact payout set the pre-signed all-party distribution must contain — one\noutput per participant, paying its committed balance (RFC-048 §12.4). Its sum\nequals `factoryBalanceSetRoot(...).rootSum` once both are expressed in raw\natoms.\n\nR2-FAC-10: `contributionAmount` (like every allocation in a factory record) is\ndenominated in **scaled** token units, while a transaction output holds raw\natoms. Returning the scaled value under an \"atoms\" label over-paid every\ncoloured factory by `10^tokenScale` and produced a payout the covenant could\nnever satisfy. Pass the factory's `tokenScale` to convert."
         },
         "factoryPayoutAddress": {
           "kind": "function",
@@ -14312,10 +14364,19 @@
           "signature": "formatDecimalUnits(units: bigint): string",
           "doc": "Render integer units at `LSP_DECIMAL_SCALE` as a canonical decimal string."
         },
+        "parseBps": {
+          "kind": "function",
+          "signature": "parseBps(value: unknown, label?: string): BpsParseResult",
+          "doc": "Validate a rate supplied as basis points (R2-LSP-7).\n\n`applyBpsUnits` throws on anything that is not a whole non-negative rate, and\n`maxOpenFeeBps` reaches `applyBpsUnits` from three untrusted places: an open\nrequest, the consumer options of `verifyOpenQuote`, and a ranking request.\nCallers must be able to turn a malformed ceiling into their own structured\nrefusal (`allowed: false` / `errors`), so the validity test lives here and the\nthrowing `applyBpsUnits` is built on top of it — one definition, not two."
+        },
         "applyBpsUnits": {
           "kind": "function",
           "signature": "applyBpsUnits(units: bigint, bps: number): bigint",
           "doc": "Whole-number basis points of an integer-unit amount, floored."
+        },
+        "BpsParseResult": {
+          "kind": "type",
+          "signature": "export type BpsParseResult = | { ok: true"
         },
         "DecimalParseResult": {
           "kind": "type",
@@ -14714,7 +14775,7 @@
         "maybeSignTransition": {
           "kind": "function",
           "signature": "maybeSignTransition(rooting: RegistryRootingContext | undefined, registry: LiquidityBondRegistryState, op: RegistryOperation, previousRoot?: string): Promise<RegistrySignedTransition | undefined>",
-          "doc": "Sign the resulting registry when a rooting context is provided, otherwise\nreturn `undefined` (pure-record mode, no anchoring)."
+          "doc": "Sign the resulting registry when a rooting context is provided, otherwise\nreturn `undefined` (pure-record mode, no anchoring).\n\nR2-POOL-10: `previousRoot` defaults to the anchor the mutated registry was\nbuilt on (`registry.root`, which every registry mutator carries forward), and\nthe transition sequence advances it. Previously the default was `undefined`,\nso every pool transition signed `previousRoot: genesis` and\n`applyRegistryTransition` rejected every transition after the first — the\nanchor chain could never be applied."
         },
         "commitRegistryTransition": {
           "kind": "function",
@@ -15276,7 +15337,7 @@
         "findCrossTokenRoute": {
           "kind": "function",
           "signature": "findCrossTokenRoute(graph: ChannelGraph, from: string, to: string, amountIn: bigint, tokenIn: string, tokenOut: string, opts?: RouteOptions): CrossTokenRoute | null",
-          "doc": "Find a cross-token route where the sender spends `tokenIn` and the\nrecipient receives `tokenOut`. The path may include one or more swap hops\nprovided by bridging intermediaries registered via announceSwap.\n\nSelection criteria: lowest total fee (including swap fee), then fewest hops,\nthen fewest swap hops, then a deterministic route key.\n\n`maxHops` is a **global** end-to-end budget: preHops + 1 (swap) + postHops\nmust not exceed it (RFC-055 §2.5). The inbound leg is computed once for all\nannouncements; the outbound leg is cached per `(postDst, amountOut, tokenOut)`."
+          "doc": "Find a cross-token route where the sender spends `tokenIn` and the\nrecipient receives `tokenOut`. The path may include one or more swap hops\nprovided by bridging intermediaries registered via announceSwap.\n\nSelection criteria (R2-RTR-8): highest **net** delivered value in tokenOut —\n`amountOut` minus the output-side fees and the input-side fees priced at the\nroute's quoted rate — then the lower output-side fee, then the lower\ninput-side fee, then fewest hops, then fewest swap hops, then a deterministic\nroute key. Fees in different assets are never added together.\n\n`maxHops` is a **global** end-to-end budget: preHops + 1 (swap) + postHops\nmust not exceed it (RFC-055 §2.5). The inbound leg is computed once for all\nannouncements; the outbound leg is cached per `(postDst, amountOut, tokenOut)`."
         },
         "applyRate": {
           "kind": "function",
@@ -15409,6 +15470,19 @@
           "signature": "export interface SettledSegmentSink",
           "doc": "Durable settled-segment sink (OMN-199).\n\nThe host passes the router's durable ledger (`createDurableRouterLedger`), or\nany store with the same shape. Executors write each segment **after** the\npreimage reveal that settled it and **before** the next reveal, so a crash\nmid-route never loses which segments already settled. When `isSettled` is\npresent, a re-run skips a segment that is already recorded instead of\nlocking it a second time.\n\nR2-RTR-3: a re-run normally starts from a route it has to rebuild, so its\nhops carry no `htlcId` and the htlcId-keyed `isSettled` above can never\nmatch — the re-run would lock and settle the same hashlock again. When\n`isSettledByHashlock` is present, a hop without an `htlcId` is checked by the\npayment hashlock it is about to lock instead."
         },
+        "reconcileSettlementIntents": {
+          "kind": "function",
+          "signature": "reconcileSettlementIntents(params: ReconcileSettlementIntentsParams): Promise<SettlementIntentReconciliation>",
+          "doc": "Reconcile write-ahead settlement intents against the channel state.\n\nCall this once after a restart, before executing any route: an intent that is\nleft un-promoted is invisible to `isSettled`/`isSettledByHashlock`, so a\nre-route would treat that hashlock as payable again."
+        },
+        "SettlementIntentReconciliation": {
+          "kind": "interface",
+          "signature": "export interface SettlementIntentReconciliation"
+        },
+        "ReconcileSettlementIntentsParams": {
+          "kind": "interface",
+          "signature": "export interface ReconcileSettlementIntentsParams"
+        },
         "createCleartextRoutingCodec": {
           "kind": "function",
           "signature": "createCleartextRoutingCodec(): RoutingEnvelopeCodec",
@@ -15535,6 +15609,11 @@
           "kind": "function",
           "signature": "finalizeSplice(channel: OmniaChannel | QuiescedChannel, proposal: SpliceProposal, acceptance: SpliceAcceptance, options?: FinalizeSpliceOptions): Promise<SplicedChannel>",
           "doc": "Finalize a splice by assembling both parties' signatures, mining PoW,\noptionally broadcasting the TX, and returning the new active channel.\n\n**Quiesce gate**: the channel must be in `'quiesced'` state. Call\n`quiesceChannel` first to settle all HTLCs and sign the pre-splice state.\n\n**Security checks** (all verified before mining):\n 1. `channel.status === 'quiesced'`\n 2. `proposal.spliceId === acceptance.spliceId`\n 3. `proposal.channelId` and `acceptance.channelId` match `channel.channelId`\n 4. Proposer and acceptor are distinct, non-empty-keyed channel parties\n 5. Both signatures are non-empty byte arrays\n 6. Both signatures pass cryptographic verification against the splice TX\n    digest (WOTS by default; override with `options.verifySignature` in tests)\n 7. `spliceTxDraft` digest matches what `buildSpliceTx(channel, params)` produces\n\n**WOTS lease lifecycle**:\n - If `options.proposerLeaseProvider` is supplied: `commitKeyUse` is called\n   after a confirmed splice TX, or `burnReservation` on failure.\n - Same for `options.acceptorLeaseProvider`.\n - Reservations are tracked independently; only uncommitted ones are burned.\n\n**Broadcast failure**: if `broadcast()` returns `{ success: false }` without\na `txpowid`, `finalizeSplice` throws and burns any open reservations.\n\n**Side effect**: the `channel` object passed in is mutated to\n`status: 'spliced'` after a successful finalize. This marks the old\nquiesced channel as invalid; only the returned `SplicedChannel` is live.\n\n**Returned SplicedChannel**:\n - `status: 'active'`          — ready for new payments immediately\n - `totalValue`                 — updated to `proposal.params.newTotalValue`\n - `balances`                   — updated to `proposal.params.newBalances`\n - `currentSequence: nextSequence` — successor state (must exceed the old channel)\n - `latestState: null`          — no cosigned state yet\n - `splicedFrom`                — old channel's `channelId`\n - `spliceFundingTxId`          — mined (or broadcast) TX ID\n - `spliceFundingCoinId`        — `<txId>-0`"
+        },
+        "assertSpliceProofCoverage": {
+          "kind": "function",
+          "signature": "assertSpliceProofCoverage(draft: Pick<SpliceTxDraft, \"inputs\">, proofs: { coinProofs?: Uint8Array[]; scriptProofs?: Uint8Array[]; }, context?: string): void",
+          "doc": "R2-SPL-8: a splice witness carries one serialized CoinProof and one\nScriptProof per spending input (`OmniaWitnessProofs`), and a splice-in spends\ntwo coins (channel coin + added coin). The OMN-203 gate only checked\n`length > 0`, so a single proof pair passed for a two-input splice and both\nparties signed a TxPoW that can never be validated on chain.\n\nShared by `finalizeSplice` and the coordination pre-sign gate so both reject\nthe same shapes before a leaf is spent."
         },
         "FinalizeSpliceOptions": {
           "kind": "interface",
@@ -16180,6 +16259,90 @@
         "ApplyOraclePolicyOptions": {
           "kind": "interface",
           "signature": "export interface ApplyOraclePolicyOptions"
+        }
+      }
+    },
+    "@totemsdk/proof-anchor": {
+      "symbols": {
+        "DEFAULT_FINALITY": {
+          "kind": "const",
+          "signature": "DEFAULT_FINALITY: FinalityPolicy = { minConfirmations: 3, timeoutMs: 5 * 60_000, reorgWindowBlocks: 20, }"
+        },
+        "PROOF_ANCHOR_BAND": {
+          "kind": "const",
+          "signature": "PROOF_ANCHOR_BAND = { id: 'proof-anchor', coinClass: 'proof-anchor', from: 0, to: 0, } as const"
+        },
+        "PROOF_ANCHOR_PORT": {
+          "kind": "const",
+          "signature": "PROOF_ANCHOR_PORT = 0",
+          "doc": "Dedicated proof-anchor coin class. See docs/STATE-PORT-REGISTRY.md."
+        },
+        "AnchorCheck": {
+          "kind": "interface",
+          "signature": "export interface AnchorCheck"
+        },
+        "AnchorCreateOptions": {
+          "kind": "interface",
+          "signature": "export interface AnchorCreateOptions"
+        },
+        "AnchorError": {
+          "kind": "interface",
+          "signature": "export interface AnchorError"
+        },
+        "AnchorIntent": {
+          "kind": "interface",
+          "signature": "export interface AnchorIntent"
+        },
+        "AnchorJournal": {
+          "kind": "interface",
+          "signature": "export interface AnchorJournal",
+          "doc": "Durable journal contract. The first adapter implements this over"
+        },
+        "AnchorProvider": {
+          "kind": "interface",
+          "signature": "export interface AnchorProvider",
+          "doc": "Hosted (Integritas) and native-node adapters implement this. The adapter may\nuse"
+        },
+        "AnchorProviderCapabilities": {
+          "kind": "interface",
+          "signature": "export interface AnchorProviderCapabilities"
+        },
+        "AnchorRecord": {
+          "kind": "interface",
+          "signature": "export interface AnchorRecord"
+        },
+        "AnchorServiceOptions": {
+          "kind": "interface",
+          "signature": "export interface AnchorServiceOptions"
+        },
+        "AnchorStatus": {
+          "kind": "type",
+          "signature": "export type AnchorStatus = 'draft' | 'submitted' | 'confirmed' | 'failed' | 'reorged'"
+        },
+        "AnchorSubmission": {
+          "kind": "interface",
+          "signature": "export interface AnchorSubmission"
+        },
+        "AnchorVerification": {
+          "kind": "interface",
+          "signature": "export interface AnchorVerification"
+        },
+        "FinalityPolicy": {
+          "kind": "interface",
+          "signature": "export interface FinalityPolicy"
+        },
+        "createAnchorIntent": {
+          "kind": "function",
+          "signature": "createAnchorIntent(proof: SignedProof, provider: string, options?: AnchorCreateOptions): AnchorIntent"
+        },
+        "createMemoryAnchorJournal": {
+          "kind": "function",
+          "signature": "createMemoryAnchorJournal(now?: () => number): AnchorJournal"
+        },
+        "AnchorService": {
+          "kind": "class",
+          "signature": "export class AnchorService",
+          "doc": "Proof anchor lifecycle. Chain access is entirely delegated to the injected\nprovider; the service only enforces journal state transitions."
         }
       }
     },

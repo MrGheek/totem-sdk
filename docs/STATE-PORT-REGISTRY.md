@@ -29,7 +29,8 @@ The release workflow runs the ownership gate before publishing.
 | `legacy` | 0–99 | legacy scripts, statechain | general/legacy state ports |
 | `proof-anchor` | 0–0 | native proof-anchor adapter | one commitment port on a dedicated anchor coin class; `proof`/`proofgraph` stay chain-neutral; never composed with legacy/statechain or Omnia scripts |
 | `omnia-control` | 100–119 | `omnia*` | 100 settlement, 101 sequence, 102 commitment, 103 escape |
-| `omnia-programs` | 120–183 | `omnia` (`program.ts`) | counter 120–122, meter 130–133, HTLC 140–144, vault 150–152, treasury 160–164, membership 170–172, asset 180–183 |
+| `omnia-programs` | 120–183 | `omnia` (`program.ts`) | counter 120–122, meter 130–133, HTLC 140–144, vault 150–152, treasury 160–164, membership 170–172, asset 180–183, registry root 145 |
+| `omnia-composition` | 184–199 | `omnia` (composition planner) | composition/analysis ports (190–192 in use) |
 | `omnia-share` | 128–255 | `omnia-factory`, `vtxo` | per-party shares, base 128 → **max 128 parties** |
 
 ## Package assignment

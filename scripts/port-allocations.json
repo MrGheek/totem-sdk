@@ -234,6 +234,27 @@
       "file": "packages/omnia/src/program.ts"
     },
     {
+      "coinClass": "channel",
+      "port": 190,
+      "symbol": "COMPOSITION_READING_PORT",
+      "package": "@totemsdk/omnia",
+      "file": "packages/omnia/src/composition-planner.ts"
+    },
+    {
+      "coinClass": "channel",
+      "port": 191,
+      "symbol": "COMPOSITION_OBSERVATION_PORT",
+      "package": "@totemsdk/omnia",
+      "file": "packages/omnia/src/composition-planner.ts"
+    },
+    {
+      "coinClass": "channel",
+      "port": 192,
+      "symbol": "COMPOSITION_CAP_PORT",
+      "package": "@totemsdk/omnia",
+      "file": "packages/omnia/src/composition-planner.ts"
+    },
+    {
       "coinClass": "factory",
       "port": 103,
       "symbol": "FACTORY_ESCAPE_PORT",
@@ -260,6 +281,13 @@
       "symbol": "FACTORY_BALANCE_ROOT_PORT",
       "package": "@totemsdk/omnia-factory",
       "file": "packages/omnia-factory/src/script.ts"
+    },
+    {
+      "coinClass": "proof-anchor",
+      "port": 0,
+      "symbol": "PROOF_ANCHOR_PORT",
+      "package": "@totemsdk/proof-anchor",
+      "file": "packages/proof-anchor/src/types.ts"
     },
     {
       "coinClass": "vtxo",
