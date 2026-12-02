@@ -13,8 +13,8 @@
       "id": "proof-anchor",
       "from": 0,
       "to": 0,
-      "owner": "proof / native anchor",
-      "notes": "single commitment state port on a dedicated proof-anchor coin class; never composed with legacy/statechain or Omnia scripts"
+      "owner": "native proof-anchor adapter",
+      "notes": "single commitment state port on a dedicated proof-anchor coin class; proof and proofgraph are chain-neutral and do not own ports; never composed with legacy/statechain or Omnia scripts"
     },
     {
       "id": "omnia-control",
@@ -39,12 +39,6 @@
     }
   ],
   "packages": {
-    "proof": {
-      "coinClass": "proof-anchor",
-      "bands": [
-        "proof-anchor"
-      ]
-    },
     "statechain": {
       "coinClass": "statechain",
       "bands": [

@@ -27,7 +27,7 @@ The release workflow runs the ownership gate before publishing.
 | Id | Range | Owner | Notes |
 |---|---|---|---|
 | `legacy` | 0–99 | legacy scripts, statechain | general/legacy state ports |
-| `proof-anchor` | 0–0 | `proof` / native anchor | one commitment port on a dedicated anchor coin class; never composed with legacy/statechain or Omnia scripts |
+| `proof-anchor` | 0–0 | native proof-anchor adapter | one commitment port on a dedicated anchor coin class; `proof`/`proofgraph` stay chain-neutral; never composed with legacy/statechain or Omnia scripts |
 | `omnia-control` | 100–119 | `omnia*` | 100 settlement, 101 sequence, 102 commitment, 103 escape |
 | `omnia-programs` | 120–183 | `omnia` (`program.ts`) | counter 120–122, meter 130–133, HTLC 140–144, vault 150–152, treasury 160–164, membership 170–172, asset 180–183 |
 | `omnia-share` | 128–255 | `omnia-factory`, `vtxo` | per-party shares, base 128 → **max 128 parties** |
@@ -36,7 +36,6 @@ The release workflow runs the ownership gate before publishing.
 
 | Package | Coin class | Bands |
 |---|---|---|
-| `proof` | proof-anchor | `proof-anchor` |
 | `statechain` | statechain | `legacy` |
 | `omnia` | channel | `omnia-control`, `omnia-programs` |
 | `omnia-factory` | factory | `omnia-control`, `omnia-share` |
@@ -48,6 +47,8 @@ The release workflow runs the ownership gate before publishing.
 |---|---|---|
 | `omnia-factory` | `FACTORY_BALANCE_PORT_BASE` | 128 |
 | `vtxo` | `POOL_SHARE_PORT_BASE` | 128 |
+
+`proof` and `proofgraph` do not own a port band: they are pure proof-envelope and local graph packages. A future native `proof-node` adapter (or the TAUX bridge today) owns `proof-anchor`.
 
 The participant/holder cap is the port space itself:
 
