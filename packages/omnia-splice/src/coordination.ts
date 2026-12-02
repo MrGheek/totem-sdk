@@ -52,6 +52,12 @@ export interface SpliceApprovalRequest {
   spliceId: string;
   proposer: string;
   params: SpliceParams;
+  /** R2-SPL-5: the local party the decision is taken for. */
+  localPartyId: string;
+  /** R2-SPL-5: the local entitlement before the splice, in channel units. */
+  localBalanceBefore: bigint;
+  /** R2-SPL-5: the local entitlement the proposal asks us to sign. */
+  localBalanceAfter: bigint;
 }
 export type SpliceApproval = (request: SpliceApprovalRequest) => Promise<boolean>;
 
@@ -258,7 +264,8 @@ export function createSpliceCoordination(deps: SpliceCoordinationDeps): SpliceCo
 
   // OMN-201/R2-SPL-7: serialise handling per *channel*, not per spliceId. Two
   // different proposals for one channel could otherwise quiesce/un-quiesce it
-  // concurrently, each believing it was the only splice in flight.
+  // concurrently, each believing it was the only splice in flight. The proposal,
+  // accept (proposer-side finalize) and finalized paths all take this lock.
   const spliceLocks = new Map<string, Promise<unknown>>();
   const withChannelSpliceLock = async <T>(lockKey: string, fn: () => Promise<T>): Promise<T> => {
     const previous = spliceLocks.get(lockKey) ?? Promise.resolve();
@@ -340,26 +347,47 @@ export function createSpliceCoordination(deps: SpliceCoordinationDeps): SpliceCo
       verify,
     );
 
-    if (!ctx.policy.autoAccept) {
+    // OMN-157/R2-SPL-5: a reduction of the local entitlement needs an informed
+    // decision — and `policy.autoAccept` is not one. It covers the routine case
+    // (a splice that leaves us at least as well off), not consent to hand part
+    // of the local balance to a peer. Without this, autoAccept plus any
+    // `authorize` callback the coordination supplied itself was enough for a
+    // peer to take an arbitrary part of the local balance.
+    const localBefore = channel.balances[localPartyId] ?? 0n;
+    const localAfter = proposal.params.newBalances[localPartyId] ?? 0n;
+    const reducesLocalBalance = localAfter < localBefore;
+
+    if (!ctx.policy.autoAccept || reducesLocalBalance) {
       const approved = approval
         ? await approval({
             channelId: proposal.channelId,
             spliceId: proposal.spliceId,
             proposer: proposal.proposerPublicKeyDigest,
             params: proposal.params,
+            localPartyId,
+            localBalanceBefore: localBefore,
+            localBalanceAfter: localAfter,
           })
         : false;
-      if (!approved) throw new Error('splice acceptance rejected: approval required');
+      if (!approved) {
+        throw new Error(
+          reducesLocalBalance
+            ? `splice acceptance rejected: the proposal reduces the local balance `
+              + `(${localBefore} -> ${localAfter}) and requires explicit approval`
+            : 'splice acceptance rejected: approval required',
+        );
+      }
     }
 
     // OMN-203: prove we can publish before spending a WOTS leaf.
     assertPublishable(await resolveFinalizeOptions({ channel, proposal }));
 
-    // OMN-157: a local entitlement reduction needs the approval above to be
-    // presented to acceptSplice as the explicit authorization.
-    const localBefore = channel.balances[localPartyId] ?? 0n;
-    const localAfter = proposal.params.newBalances[localPartyId] ?? 0n;
-    const authorize = localAfter < localBefore ? async () => undefined : undefined;
+    // OMN-157/R2-SPL-5: `authorize` records the decision taken above — it is
+    // only supplied when the reduction was actually approved, never fabricated
+    // to satisfy `acceptSplice`'s gate.
+    const authorize = reducesLocalBalance
+      ? async () => undefined
+      : undefined;
 
     const previous = channel;
     const wasQuiesced = channel.status === 'quiesced';
@@ -436,12 +464,11 @@ export function createSpliceCoordination(deps: SpliceCoordinationDeps): SpliceCo
     await withChannelSpliceLock(`channel:${proposal.channelId}`, () => handleProposalOnce(ctx, proposal));
   };
 
-  const handleAccept = async (ctx: CoordinationContext): Promise<void> => {
-    const acceptance = ctx.message.payload as SpliceAcceptance;
-    const record = await ctx.store.getProposal(ctx.correlationId);
-    if (!record) throw new Error(`no stored splice proposal for ${ctx.correlationId}`);
-    const proposal = record.payload as SpliceProposal;
-
+  const handleAcceptOnce = async (
+    ctx: CoordinationContext,
+    acceptance: SpliceAcceptance,
+    proposal: SpliceProposal,
+  ): Promise<void> => {
     const channel = channels.get(proposal.channelId);
     if (!channel) throw new Error(`splice acceptance for unknown channel ${proposal.channelId}`);
 
@@ -476,6 +503,24 @@ export function createSpliceCoordination(deps: SpliceCoordinationDeps): SpliceCo
       txId: spliced.spliceFundingTxId,
       channel: spliced,
     });
+  };
+
+  /**
+   * R2-SPL-7: the accept path mutates the same channel object the proposal path
+   * quiesces, so it takes the same per-channel lock. Two accepted splices for
+   * one channel would otherwise both pass the quiesce gate on the same
+   * predecessor snapshot, both publish, and the second would overwrite the
+   * first's successor.
+   */
+  const handleAccept = async (ctx: CoordinationContext): Promise<void> => {
+    const acceptance = ctx.message.payload as SpliceAcceptance;
+    const record = await ctx.store.getProposal(ctx.correlationId);
+    if (!record) throw new Error(`no stored splice proposal for ${ctx.correlationId}`);
+    const proposal = record.payload as SpliceProposal;
+    await withChannelSpliceLock(
+      `channel:${proposal.channelId}`,
+      () => handleAcceptOnce(ctx, acceptance, proposal),
+    );
   };
 
   /**

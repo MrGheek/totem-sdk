@@ -10,6 +10,7 @@ import {
   type LiquidityPosition,
 } from '@totemsdk/liquidity-bond';
 import type { PoolNAV } from './types.js';
+import { feeRecordCounts } from './fees.js';
 
 /**
  * Position statuses that no longer represent live capital. A written-off
@@ -63,12 +64,14 @@ export function computePoolNAV(
     totalAvailable += pos.availableAmount ?? 0n;
   }
 
-  // OMN-187: only verified records accrue. Manual adjustments are stored by
-  // `recordPoolFee` as unverified unless an adjustment verifier confirmed them,
-  // and the internal claim/compound reductions are written verified because
-  // they consume a settled payout that a live verifier registered.
+  // OMN-187/R2-POOL-6: only verified records accrue. Manual adjustments are
+  // stored by `recordPoolFee` as unverified unless an adjustment verifier
+  // confirmed them, and the internal claim/compound reductions are written
+  // verified because they consume a settled payout that a live verifier
+  // registered. `computeUnclaimedFees` uses the same predicate, so NAV and the
+  // claimable balance can never disagree about one record.
   const accruedFees = records
-    .filter((r) => r.verified === true)
+    .filter(feeRecordCounts)
     .reduce((sum, r) => sum + (r.lpFeeAmount ?? 0n), 0n);
   const nav = totalCommitted + accruedFees;
 

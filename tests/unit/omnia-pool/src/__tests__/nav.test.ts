@@ -17,6 +17,7 @@ import {
 } from '@totemsdk/liquidity-bond';
 import {
   computePoolNAV,
+  computeUnclaimedFees,
   createOmniaPool,
   depositToPool,
   recordPoolFee,
@@ -140,6 +141,59 @@ describe('omnia-pool NAV (OMN-187)', () => {
     // 50 bps of 50000 atoms credited to the LP.
     expect(computePoolNAV(manifest, accepted.registry).accruedFees).toBe(250n);
     expect(computePoolNAV(manifest, accepted.registry).nav).toBe(100250n);
+  });
+
+  // R2-POOL-6: OMN-187 fixed NAV's trust model but not the claimable balance.
+  // `sumLpFeesForPosition` only filters *earnable* sources by `verified`, so an
+  // unverified manual adjustment was still offered for claim against a settled
+  // payout (NAV 0, claimable 250) — the same record, two answers.
+  it('R2-POOL-6: an unverified manual adjustment is neither NAV nor claimable', async () => {
+    const { manifest, registry } = await withPool();
+    const { position, state } = await deposit(manifest, registry);
+
+    const { registry: feeReg } = await recordPoolFee(
+      { pool: manifest, position, grossAmount: '50000', source: 'manual-adjustment' },
+      state,
+    );
+
+    expect(computePoolNAV(manifest, feeReg).accruedFees).toBe(0n);
+    expect(computeUnclaimedFees(position, feeReg)).toBe(0n);
+
+    // A record attached directly (bypassing the recorder) has no verifier
+    // either, and must not become entitlement.
+    const forged = recordLiquidityFee({
+      positionId: position.positionId,
+      poolId: manifest.poolId,
+      feeAsset: manifest.asset,
+      grossFeeAmount: 100000n,
+      lpFeeAmount: 100000n,
+      operatorFeeAmount: 0n,
+      source: 'manual-adjustment',
+    });
+    const forgedReg = attachLiquidityFeeRecord(feeReg, forged);
+    expect(computeUnclaimedFees(position, forgedReg)).toBe(0n);
+    expect(computePoolNAV(manifest, forgedReg).accruedFees).toBe(0n);
+  });
+
+  it('R2-POOL-6: a verified adjustment is both NAV and claimable', async () => {
+    const { manifest, registry } = await withPool();
+    const { position, state } = await deposit(manifest, registry);
+
+    const { registry: feeReg } = await recordPoolFee(
+      {
+        pool: manifest,
+        position,
+        grossAmount: '50000',
+        source: 'manual-adjustment',
+        adjustmentProof: { authorisation: 'op-1' },
+        adjustmentVerifier: { verifyAdjustment: () => ({ valid: true }) },
+      },
+      state,
+    );
+
+    // The two numbers are now the same number.
+    expect(computePoolNAV(manifest, feeReg).accruedFees).toBe(250n);
+    expect(computeUnclaimedFees(position, feeReg)).toBe(250n);
   });
 
   it('still counts verified earnable fees', async () => {

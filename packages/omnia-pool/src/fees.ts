@@ -9,7 +9,6 @@ import {
   consumeSettledFeePayout,
   isEarnableSource,
   recordLiquidityFee,
-  sumLpFeesForPosition,
   verifyLiquidityFeeRecord,
   type FeeSource,
   type LiquidityBondRegistryState,
@@ -64,13 +63,16 @@ function assertRegisteredPool(
  * OMN-187: a manual adjustment counts only when a live verifier confirms the
  * supplied proof. The caller cannot make an adjustment verified by asserting it.
  */
-async function verifyManualAdjustment(params: RecordPoolFeeParams): Promise<boolean> {
+async function verifyManualAdjustment(
+  params: RecordPoolFeeParams,
+  position: LiquidityPosition,
+): Promise<boolean> {
   if (params.adjustmentProof === undefined) return false;
   const verifier = params.adjustmentVerifier;
   if (!verifier || typeof verifier.verifyAdjustment !== 'function') return false;
   const verdict = await verifier.verifyAdjustment({
-    positionId: params.position.positionId,
-    poolId: params.pool.poolId,
+    positionId: position.positionId,
+    poolId: position.poolId,
     amount: BigInt(params.grossAmount),
     proof: params.adjustmentProof,
   });
@@ -99,11 +101,15 @@ export async function recordPoolFee(
   if (!registered) {
     throw new Error(`recordPoolFee: pool ${params.pool.poolId} is not registered`);
   }
+  // R2-POOL-7: the registry position is authoritative. The record (and the
+  // verifier input) is built from it, so a caller cannot attach fees to a
+  // position whose pool, amount or status it does not actually hold.
+  const position = resolveRegisteredPosition(registry, params.position, 'recordPoolFee');
   const pool = assertRegisteredPool(registered, params.pool);
-  if (params.position.poolId !== pool.poolId) {
+  if (position.poolId !== pool.poolId) {
     throw new Error(
-      `recordPoolFee: position ${params.position.positionId} belongs to pool `
-      + `${params.position.poolId}, not ${pool.poolId}`,
+      `recordPoolFee: position ${position.positionId} belongs to pool `
+      + `${position.poolId}, not ${pool.poolId}`,
     );
   }
 
@@ -114,7 +120,7 @@ export async function recordPoolFee(
   const { lp, operator } = splitFee(gross, lpBps, operatorBps);
 
   const recorded = recordLiquidityFee({
-    positionId: params.position.positionId,
+    positionId: position.positionId,
     poolId: pool.poolId,
     feeAsset: pool.asset,
     grossFeeAmount: gross,
@@ -127,11 +133,11 @@ export async function recordPoolFee(
 
   let feeRecord = recorded;
   if (params.source === 'manual-adjustment') {
-    feeRecord = { ...recorded, verified: await verifyManualAdjustment(params) };
+    feeRecord = { ...recorded, verified: await verifyManualAdjustment(params, position) };
   } else if (isEarnableSource(recorded.source)) {
     const check = await verifyLiquidityFeeRecord({
       record: recorded,
-      position: params.position,
+      position,
       feeProofVerifier: params.feeProofVerifier,
     });
     feeRecord = { ...recorded, verified: check.ok === true };
@@ -142,14 +148,38 @@ export async function recordPoolFee(
 }
 
 /**
+ * R2-POOL-6: the single trust model for a fee record, shared by NAV and by the
+ * LP entitlement.
+ *
+ * `sumLpFeesForPosition` only filters *earnable* sources by `verified`, so a
+ * `manual-adjustment` record counted toward the entitlement even when no
+ * adjustment verifier confirmed it. NAV dropped it, which let a position report
+ * `nav: 0, accruedFees: 0` while `computeUnclaimedFees` offered the same record
+ * for claim against a settled payout — two answers for one number.
+ *
+ * Only a record that a verifier confirmed accrues; the internal claim/compound
+ * reductions are written with `verified: true` after they consume a
+ * verifier-backed settled payout, so they still net the entitlement down.
+ */
+export function feeRecordCounts(record: LiquidityFeeRecord): boolean {
+  return record.verified === true;
+}
+
+/**
  * Compute the total unclaimed LP fee entitlement for a position.
+ *
+ * R2-POOL-6: uses the same predicate as `computePoolNAV` — an unverified record
+ * (including an unverified manual adjustment) is audit data, not an entitlement.
  */
 export function computeUnclaimedFees(
   position: LiquidityPosition,
   registry: LiquidityBondRegistryState,
 ): bigint {
   const records = registry.feeRecords[position.positionId] ?? [];
-  return sumLpFeesForPosition(records, position.positionId);
+  return records
+    .filter((r) => r.positionId === position.positionId)
+    .filter(feeRecordCounts)
+    .reduce((sum, r) => sum + (r.lpFeeAmount ?? 0n), 0n);
 }
 
 /**

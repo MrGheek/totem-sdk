@@ -23,7 +23,7 @@ import type {
 import type { WotsLeaseProvider } from '@totemsdk/wots-lease';
 import { createSpliceCoordination } from '../coordination.js';
 import type { SpliceCoordinationDeps } from '../coordination.js';
-import { quiesceChannel, proposeSpliceIn } from '../index.js';
+import { quiesceChannel, proposeSpliceIn, acceptSplice } from '../index.js';
 import { SpliceProposalReplayError } from '../errors.js';
 import type {
   SpliceLeaseProvider,
@@ -591,6 +591,198 @@ describe('R2-SPL-7 per-channel splice lock', () => {
 
     release();
     await Promise.allSettled([a, b]);
+  });
+
+  it('serialises the proposer-side finalize per channel (one publication)', async () => {
+    // R2-SPL-7: the accept path also mutates the channel object. Two accepted
+    // splices for one channel used to pass the quiesce gate on the same
+    // predecessor snapshot and both publish; the second then overwrote the
+    // first's successor.
+    const ch = makeChannel();
+    const alice = makeLeaseProvider(PKD_ALICE);
+    const q = await quiesceChannel(ch, alice.lp);
+    const proposalA = await proposeSpliceIn(q, NEW_COIN_ID, 500n, alice.lp, undefined, SPLICE_COIN_ADDRESS);
+    const proposalB = await proposeSpliceIn(q, NEW_COIN_ID, 400n, alice.lp, undefined, SPLICE_COIN_ADDRESS);
+
+    const bob = makeLeaseProvider(PKD_BOB);
+    const acceptanceA = await acceptSplice(q, proposalA, bob.lp, { verifySignature: mockVerify });
+    const acceptanceB = await acceptSplice(q, proposalB, bob.lp, { verifySignature: mockVerify });
+
+    let broadcasts = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const broadcast = jest.fn(async () => {
+      broadcasts += 1;
+      await gate;
+      return { txpowid: '0x' + '77'.repeat(32) };
+    });
+
+    const channels = new Map<string, OmniaChannel | QuiescedChannel>([[q.channelId, q]]);
+    const splice = createSpliceCoordination({
+      channels,
+      leaseProvider: alice.lp,
+      verifySignature: mockVerify,
+      finalizeOptions: {
+        mineDifficulty: MAX_HASH,
+        verifySignature: mockVerify,
+        broadcast,
+        chainProvider: successorObserver(ch),
+      },
+      proofProvider: proofs,
+    });
+    const store = createOmniaCoordination({}).store;
+    await store.putProposal({
+      correlationId: proposalA.spliceId,
+      kind: 'SPLICE_PROPOSAL',
+      channelId: q.channelId,
+      payload: proposalA,
+      state: 'pending',
+      createdAt: Date.now(),
+      expiresAt: Date.now() + 60_000,
+      peers: [],
+    });
+    await store.putProposal({
+      correlationId: proposalB.spliceId,
+      kind: 'SPLICE_PROPOSAL',
+      channelId: q.channelId,
+      payload: proposalB,
+      state: 'pending',
+      createdAt: Date.now(),
+      expiresAt: Date.now() + 60_000,
+      peers: [],
+    });
+
+    const acceptContext = (acceptance: SpliceAcceptance): CoordinationContext => ({
+      ...directContext(proposalA, store, []),
+      correlationId: acceptance.spliceId,
+      message: {
+        type: 'SPLICE_ACCEPT',
+        channelId: q.channelId,
+        correlationId: acceptance.spliceId,
+        nonce: 2,
+        payload: acceptance,
+      },
+    } as CoordinationContext);
+
+    const first = splice.handlers.SPLICE_ACCEPT!(acceptContext(acceptanceA));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const second = splice.handlers.SPLICE_ACCEPT!(acceptContext(acceptanceB));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+
+    // Without the lock the second finalize reaches broadcast while the first is
+    // still gated, i.e. two transactions for one predecessor coin.
+    expect(broadcasts).toBe(1);
+
+    release();
+    const [firstResult, secondResult] = await Promise.allSettled([first, second]);
+    expect(firstResult.status).toBe('fulfilled');
+    // The second no longer sees a quiesced channel: it must refuse, not publish.
+    expect(secondResult.status).toBe('rejected');
+    expect(broadcasts).toBe(1);
+    expect((channels.get(q.channelId) as OmniaChannel).status).not.toBe('spliced');
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// R2-SPL-5 — autoAccept is not consent to an economic reduction.
+//
+// The acceptor used to synthesise a no-op `authorize` callback whenever the
+// local balance fell, so `policy.autoAccept` (plus the acceptor's own callback)
+// satisfied OMN-157: a peer could move any part of the local balance to itself.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('R2-SPL-5 autoAccept does not authorize a balance reduction', () => {
+  beforeEach(() => {
+    _resetChannelWatermarks();
+  });
+
+  async function reducingProposal() {
+    const alice = makeLeaseProvider(PKD_ALICE);
+    const q = await quiesceChannel(makeChannel(), alice.lp);
+    // Bob holds 400; the proposal leaves him 100 and gives the rest to alice.
+    const proposal = await proposeSpliceIn(
+      q,
+      NEW_COIN_ID,
+      500n,
+      alice.lp,
+      { alice: 1400n, bob: 100n },
+      SPLICE_COIN_ADDRESS,
+    );
+    return { q, proposal };
+  }
+
+  it('refuses to sign a reduction under autoAccept with no approval callback', async () => {
+    const { q, proposal } = await reducingProposal();
+    const bob = makeLeaseProvider(PKD_BOB);
+    const channels = new Map<string, OmniaChannel | QuiescedChannel>([[q.channelId, q]]);
+    const splice = createSpliceCoordination({
+      channels,
+      leaseProvider: bob.lp,
+      verifySignature: mockVerify,
+      requireBroadcast: false,
+    });
+
+    const sent: Array<{ type: string; payload: unknown }> = [];
+    const ctx = { ...directContext(proposal, createOmniaCoordination({}).store, sent) };
+
+    // autoAccept is true in `directContext`, and there is no approval callback.
+    await expect(splice.handlers.SPLICE_PROPOSAL!(ctx))
+      .rejects.toThrow(/reduces the local balance/);
+
+    expect(bob.wotsLease.reserveKeyUse).not.toHaveBeenCalled();
+    expect(sent).toHaveLength(0);
+    expect((channels.get(q.channelId) as OmniaChannel).status).toBe('quiesced');
+  });
+
+  it('signs the reduction once an approval decision is recorded', async () => {
+    const { q, proposal } = await reducingProposal();
+    const bob = makeLeaseProvider(PKD_BOB);
+    const requests: Array<Record<string, unknown>> = [];
+    const splice = createSpliceCoordination({
+      channels: new Map<string, OmniaChannel | QuiescedChannel>([[q.channelId, q]]),
+      leaseProvider: bob.lp,
+      verifySignature: mockVerify,
+      requireBroadcast: false,
+      approval: async (request) => {
+        requests.push(request as unknown as Record<string, unknown>);
+        return true;
+      },
+    });
+
+    const sent: Array<{ type: string; payload: unknown }> = [];
+    await splice.handlers.SPLICE_PROPOSAL!(directContext(proposal, createOmniaCoordination({}).store, sent));
+
+    // The decision is presented with the numbers it would cost us.
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.localPartyId).toBe('bob');
+    expect(requests[0]!.localBalanceBefore).toBe(400n);
+    expect(requests[0]!.localBalanceAfter).toBe(100n);
+    expect(sent[0]!.type).toBe('SPLICE_ACCEPT');
+    expect(bob.wotsLease.reserveKeyUse).toHaveBeenCalledTimes(1);
+  });
+
+  it('still auto-accepts a splice that does not reduce the local balance', async () => {
+    const alice = makeLeaseProvider(PKD_ALICE);
+    const q = await quiesceChannel(makeChannel(), alice.lp);
+    // Bob 400 -> 600: no reduction, no approval needed (the routine path).
+    const proposal = await proposeSpliceIn(q, NEW_COIN_ID, 500n, alice.lp, undefined, SPLICE_COIN_ADDRESS);
+    expect(proposal.params.newBalances.bob!).toBeGreaterThan(400n);
+
+    const bob = makeLeaseProvider(PKD_BOB);
+    const splice = createSpliceCoordination({
+      channels: new Map<string, OmniaChannel | QuiescedChannel>([[q.channelId, q]]),
+      leaseProvider: bob.lp,
+      verifySignature: mockVerify,
+      requireBroadcast: false,
+      approval: async () => {
+        throw new Error('approval must not be consulted for a non-reducing splice');
+      },
+    });
+
+    const sent: Array<{ type: string; payload: unknown }> = [];
+    await splice.handlers.SPLICE_PROPOSAL!(directContext(proposal, createOmniaCoordination({}).store, sent));
+    expect(sent[0]!.type).toBe('SPLICE_ACCEPT');
+    expect(bob.wotsLease.reserveKeyUse).toHaveBeenCalledTimes(1);
   });
 });
 

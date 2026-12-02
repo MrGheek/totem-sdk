@@ -35,6 +35,44 @@ export function spliceAmountToRaw(
 }
 
 /**
+ * OMN-156 / R2-SPL-4: the amount shape a splice may declare, independent of the
+ * channel it runs on.
+ *
+ * A withdrawal (and therefore a `withdrawAddress`) belongs to a splice *out*:
+ * `buildSpliceTx` only emits the withdrawal output for `type === 'splice_out'`,
+ * so a `splice_in` that carries a positive `withdrawAmount` would fund a payout
+ * the draft never creates. The value simply disappears from the successor coin
+ * while every conservation identity still balances — and an acceptor that
+ * validates with the same (type-blind) rule co-signs the burn.
+ *
+ * Shared by the builder and by the acceptor's `validateProposalParams` so both
+ * sides reject the same shapes.
+ *
+ * @throws {Error} when an amount is negative, when a `splice_in` declares a
+ *                  withdrawal, or when a positive withdrawal names no address.
+ */
+export function assertSpliceAmountShape(params: SpliceParams): void {
+  const withdrawAmount = params.withdrawAmount ?? 0n;
+  const additionalAmount = params.additionalAmount ?? 0n;
+  if (withdrawAmount < 0n || additionalAmount < 0n) {
+    throw new Error('splice amounts must be non-negative');
+  }
+  if (withdrawAmount > 0n) {
+    // R2-SPL-4: the builder creates the withdrawal output only for splice_out.
+    if (params.type !== 'splice_out') {
+      throw new Error(
+        `a ${params.type} cannot withdraw ${withdrawAmount}: withdrawAmount and withdrawAddress `
+        + 'are splice-out fields (a splice-in withdrawal would be dropped by the builder '
+        + 'and burn the value)',
+      );
+    }
+    if (!params.withdrawAddress) {
+      throw new Error('splice-out with a positive withdrawAmount requires withdrawAddress');
+    }
+  }
+}
+
+/**
  * Build a validated SpliceTxDraft from channel + splice params.
  *
  * For splice-in:
@@ -68,16 +106,14 @@ export function buildSpliceTx(
   // (tokenScale 0) are unchanged.
   const toRaw = (amount: bigint): bigint => spliceAmountToRaw(channel, amount);
 
-  // OMN-156/OMN-160: every amount is non-negative and a positive withdrawal
-  // must name an address, otherwise the output would be silently dropped.
+  // OMN-156/OMN-160/R2-SPL-4: every amount is non-negative, a withdrawal is
+  // splice-out-only and a positive withdrawal must name an address.
   if (params.newTotalValue < 0n) {
     throw new SpliceInsufficientFundsError(channel.totalValue, params.newTotalValue);
   }
+  assertSpliceAmountShape(params);
   const withdrawAmount = params.withdrawAmount ?? 0n;
   const additionalAmount = params.additionalAmount ?? 0n;
-  if (withdrawAmount < 0n || additionalAmount < 0n) {
-    throw new Error('splice amounts must be non-negative');
-  }
   for (const [partyId, amount] of Object.entries(params.newBalances)) {
     if (amount < 0n) throw new Error(`splice balance for ${partyId} must be non-negative`);
   }
@@ -90,9 +126,6 @@ export function buildSpliceTx(
     const totalOutflow = withdrawAmount + extraSum;
     if (totalOutflow > channel.totalValue) {
       throw new SpliceInsufficientFundsError(channel.totalValue, totalOutflow);
-    }
-    if (withdrawAmount > 0n && !params.withdrawAddress) {
-      throw new Error('splice-out with a positive withdrawAmount requires withdrawAddress');
     }
   }
 

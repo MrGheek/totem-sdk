@@ -45,10 +45,40 @@ function allocateTypeMatchesPurpose(type: AllocationType, purpose: LiquidityPurp
   return map[type]?.includes(purpose) ?? true;
 }
 
-async function persistChannelSnapshot(ctx: OmniaPoolAllocationContext | undefined, channel: unknown): Promise<void> {
-  if (ctx?.saveChannelSnapshot && channel && typeof channel === 'object') {
-    await ctx.saveChannelSnapshot(channel as never);
+/**
+ * R2-POOL-8: a channel-backed allocation has no durable record without a
+ * snapshot writer. `persistChannelSnapshot` used to skip silently when
+ * `ctx.saveChannelSnapshot` was absent, so the channel was created, the position
+ * was moved into `allocated`, and a restart left capital committed to a channel
+ * nothing could reload. OMN-213 fixed the store helper; the gate belongs before
+ * the backend runs, not after it.
+ */
+/** R2-POOL-8: the execution context shape a channel allocation requires. */
+type ChannelSnapshotContext = OmniaPoolAllocationContext & {
+  saveChannelSnapshot: (channel: never) => Promise<void> | void;
+};
+
+function assertChannelSnapshotPersistence(
+  ctx: OmniaPoolAllocationContext | undefined,
+  operation: string,
+): asserts ctx is ChannelSnapshotContext {
+  if (typeof ctx?.saveChannelSnapshot !== 'function') {
+    throw new Error(
+      `${operation}: a channel allocation requires a channel snapshot writer `
+      + '(ctx.saveChannelSnapshot) before the channel is created',
+    );
   }
+}
+
+async function persistChannelSnapshot(
+  ctx: ChannelSnapshotContext,
+  channel: unknown,
+  operation: string,
+): Promise<void> {
+  if (!channel || typeof channel !== 'object') {
+    throw new Error(`${operation}: the execution port returned no channel to persist`);
+  }
+  await ctx.saveChannelSnapshot(channel as never);
 }
 
 /**
@@ -205,10 +235,13 @@ export async function allocatePositionCapital(
       if (!params.ctx?.omnia) {
         throw new Error('omnia execution port required for channel allocation');
       }
+      // R2-POOL-8: refuse before the channel exists rather than persisting
+      // nothing afterwards.
+      assertChannelSnapshotPersistence(params.ctx, 'allocatePositionCapital');
       const channel = await params.ctx.omnia.createChannel(params.target.params);
       assertDeployedChannelAmount(channel, amount);
       await verifyChannelForCoSign(params.ctx, channel, position.poolId, params.anchorRoot);
-      await persistChannelSnapshot(params.ctx, channel);
+      await persistChannelSnapshot(params.ctx, channel, 'allocatePositionCapital');
       execution = channel;
       break;
     }
@@ -345,19 +378,23 @@ export function releaseAllocation(
   params: ReleaseAllocationParams,
   registry: LiquidityBondRegistryState,
 ): { allocation: LiquidityAllocation; position: LiquidityPosition; registry: LiquidityBondRegistryState; recovered: boolean } {
+  // R2-POOL-7: the registry record is authoritative. Releasing against a
+  // caller-built position let the caller set `effectiveAmount`/`reservedAmount`
+  // and have the *released* position written back over the registry entry.
+  const position = resolveRegisteredPosition(registry, params.position, 'releaseAllocation');
   const recovery = params.recovery;
   const recovered = isVerifiedRecovery(recovery)
     && recovery.recoveredAmount >= params.allocation.amount;
   if (!recovered) {
     const settling = markAllocationSettling(params.allocation);
     const allocations = { ...registry.allocations };
-    const list = allocations[params.position.positionId] ?? [];
-    allocations[params.position.positionId] = list.map((a) =>
+    const list = allocations[position.positionId] ?? [];
+    allocations[position.positionId] = list.map((a) =>
       a.allocationId === settling.allocationId ? settling : a,
     );
     return {
       allocation: settling,
-      position: params.position,
+      position,
       registry: { ...registry, allocations },
       recovered: false,
     };
@@ -366,7 +403,7 @@ export function releaseAllocation(
   const released = releaseLiquidityAllocation(params.allocation);
   // OMN-152: settling allocations still consume capital until recovery is
   // confirmed; only the allocation being released disappears.
-  const remaining = (registry.allocations[params.position.positionId] ?? []).filter(
+  const remaining = (registry.allocations[position.positionId] ?? []).filter(
     (a) => a.allocationId !== released.allocationId
       && (a.status === 'active' || a.status === 'settling'),
   );
@@ -374,13 +411,13 @@ export function releaseAllocation(
   // active+settling list dropped parked capital from `allocatedAmount` and made
   // it withdrawable while it was still settling. Sum the list we built.
   const newAllocated = remaining.reduce((sum, allocation) => sum + allocation.amount, 0n);
-  const total = params.position.effectiveAmount ?? params.position.amount;
-  const reserved = params.position.reservedAmount ?? 0n;
+  const total = position.effectiveAmount ?? position.amount;
+  const reserved = position.reservedAmount ?? 0n;
   const allocatedAmount = newAllocated > total ? total : newAllocated;
   const availableAmount = total > allocatedAmount + reserved ? total - allocatedAmount - reserved : 0n;
 
   const updatedPosition: LiquidityPosition = {
-    ...params.position,
+    ...position,
     allocatedAmount,
     reservedAmount: reserved,
     availableAmount,
@@ -391,8 +428,8 @@ export function releaseAllocation(
   };
 
   const allocations = { ...registry.allocations };
-  const list = allocations[params.position.positionId] ?? [];
-  allocations[params.position.positionId] = list.map((a) =>
+  const list = allocations[position.positionId] ?? [];
+  allocations[position.positionId] = list.map((a) =>
     a.allocationId === released.allocationId ? released : a,
   );
 
@@ -498,18 +535,22 @@ export function quiescePosition(
   position: LiquidityPosition,
   registry: LiquidityBondRegistryState,
 ): { position: LiquidityPosition; registry: LiquidityBondRegistryState } {
+  // R2-POOL-7: quiescing writes the position back with `availableAmount` derived
+  // from its own capital, so a caller-inflated `effectiveAmount` would mark
+  // liquidity available that the registry never held.
+  const authoritative = resolveRegisteredPosition(registry, position, 'quiescePosition');
   const allocations = { ...registry.allocations };
-  const list = (allocations[position.positionId] ?? []).map((a) =>
+  const list = (allocations[authoritative.positionId] ?? []).map((a) =>
     a.status === 'active' ? markAllocationDepleted(a) : a,
   );
-  allocations[position.positionId] = list;
+  allocations[authoritative.positionId] = list;
 
   const updatedPosition: LiquidityPosition = {
-    ...position,
+    ...authoritative,
     status: 'quiescing',
     allocatedAmount: 0n,
     reservedAmount: 0n,
-    availableAmount: position.effectiveAmount ?? position.amount,
+    availableAmount: authoritative.effectiveAmount ?? authoritative.amount,
     updatedAt: Date.now(),
   };
 

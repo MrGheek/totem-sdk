@@ -21,6 +21,8 @@ import {
   confirmAllocationRecovery,
   rebalancePoolCapital,
   recordPoolFee,
+  quiescePosition,
+  computeUnclaimedFees,
   claimFees,
   compoundFees,
   computePoolNAV,
@@ -238,7 +240,8 @@ describe('omnia-pool', () => {
         allocationType: 'channel-capital',
         purpose: 'omnia-channel-capital',
         target: { type: 'channel', params: { localAmount: 20000n, remoteAmount: 20000n } as never },
-        ctx: { omnia: port },
+        // R2-POOL-8: a channel allocation requires a snapshot writer.
+        ctx: { omnia: port, saveChannelSnapshot: jest.fn() },
       },
       state,
     );
@@ -278,7 +281,8 @@ describe('omnia-pool', () => {
           allocationType: 'channel-capital',
           purpose: 'omnia-channel-capital',
           target: { type: 'channel', params: { localAmount: 20000n, remoteAmount: 20000n } as never },
-          ctx: { omnia: port },
+          // R2-POOL-8: a channel allocation requires a snapshot writer.
+          ctx: { omnia: port, saveChannelSnapshot: jest.fn() },
         },
         state,
       ),
@@ -810,7 +814,7 @@ describe('omnia-pool', () => {
       { pool: manifest, lpAddress: lp, amount: '100000', purpose: 'community-liquidity' },
       reg,
     );
-    const { allocation, registry: allocReg } = await allocatePositionCapital(
+    const { allocation, position: allocPos, registry: allocReg } = await allocatePositionCapital(
       {
         position,
         amount: '50000',
@@ -829,7 +833,9 @@ describe('omnia-pool', () => {
         amount: '30000',
         ctx: { vtxo: port, recoveryVerifier: { verifyRecovery: () => ({ valid: true }) } },
       },
-      position,
+      // R2-POOL-7: releaseAllocation resolves this from the registry, so it must
+      // be the post-allocation record, not the deposit snapshot.
+      allocPos,
       allocReg,
     );
 
@@ -1290,6 +1296,178 @@ describe('registry-authoritative mutating primitives', () => {
         payoutRef: { payoutId: 'p-inflated', nonce: 'n', kind: 'vtxo-mint' },
       }),
     ).toThrow(/disagrees with the registry \(availableAmount\)/);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// R2-POOL-7 — OMN-191 only covered four primitives.
+//
+// `releaseAllocation`, `quiescePosition` and `recordPoolFee` still sized their
+// accounting from the caller's position object (and wrote it back over the
+// registry record), so a caller could release, quiesce or attach fees to a
+// position whose capital the registry never held.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('R2-POOL-7 registry-authoritative release, quiesce and fee recording', () => {
+  async function deposited() {
+    const { manifest, registry: reg } = createOmniaPool(basePoolParams(), registry);
+    const { position, state } = await makeDeposit(
+      { pool: manifest, lpAddress: lp, amount: '100000', purpose: 'omnia-channel-capital' },
+      reg,
+    );
+    return { manifest, position, state };
+  }
+
+  it('releaseAllocation rejects a caller position that disagrees with the registry', async () => {
+    const { position, state } = await deposited();
+    const { allocation, position: allocPos, registry: allocReg } = await allocatePositionCapital(
+      {
+        position,
+        amount: '60000',
+        allocationType: 'channel-capital',
+        purpose: 'omnia-channel-capital',
+        target: { type: 'reserve', purpose: 'hold' },
+      },
+      state,
+    );
+
+    // Inflating effectiveAmount made the *released* position available for more
+    // than the registry holds; its record was then written over the registry.
+    const inflated = { ...allocPos, effectiveAmount: 500000n };
+    expect(() => releaseAllocation({ allocation, position: inflated }, allocReg))
+      .toThrow(/releaseAllocation: caller position disagrees with the registry \(effectiveAmount\)/);
+
+    // A caller copy the registry has never seen is refused outright.
+    expect(() => releaseAllocation({ allocation, position: { ...allocPos, positionId: 'pos-ghost' } }, allocReg))
+      .toThrow(/not in the registry/);
+  });
+
+  it('quiescePosition rejects a caller position that disagrees with the registry', async () => {
+    const { position, state } = await deposited();
+
+    const inflated = { ...position, amount: position.amount + 1n };
+    expect(() => quiescePosition(inflated, state))
+      .toThrow(/quiescePosition: caller position disagrees with the registry \(amount\)/);
+
+    // The registry copy still works and is what gets written back.
+    const quiesced = quiescePosition(position, state);
+    expect(quiesced.position.status).toBe('quiescing');
+    expect(quiesced.position.availableAmount).toBe(position.amount);
+  });
+
+  it('recordPoolFee rejects a caller position that disagrees with the registry', async () => {
+    const { manifest, position, state } = await deposited();
+
+    await expect(
+      recordPoolFee(
+        {
+          pool: manifest,
+          position: { ...position, amount: position.amount + 1n },
+          grossAmount: '10000',
+          source: 'route-fee',
+          earnProof: { htlcId: 'h-1' },
+          feeProofVerifier: passFeeProofVerifier,
+        },
+        state,
+      ),
+    ).rejects.toThrow(/recordPoolFee: caller position disagrees with the registry \(amount\)/);
+  });
+
+  it('recordPoolFee attributes the record to the registry position', async () => {
+    const { manifest, position, state } = await deposited();
+    const { feeRecord, registry: feeReg } = await recordPoolFee(
+      {
+        pool: manifest,
+        position,
+        grossAmount: '10000',
+        source: 'route-fee',
+        earnProof: { htlcId: 'h-1' },
+        feeProofVerifier: passFeeProofVerifier,
+      },
+      state,
+    );
+    expect(feeRecord.positionId).toBe(position.positionId);
+    expect(feeRecord.poolId).toBe(state.positions[position.positionId]!.poolId);
+    expect(feeReg.feeRecords[position.positionId]).toHaveLength(1);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// R2-POOL-8 — an allocate path must not skip its own durability.
+//
+// OMN-213 fixed the snapshot helper, but `allocatePositionCapital` still called
+// it only when `ctx.saveChannelSnapshot` happened to exist: the channel was
+// created, the position moved to `allocated`, and a restart left capital
+// committed to a channel nobody could reload.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('R2-POOL-8 channel allocation requires a snapshot writer', () => {
+  function channelPort(channel: unknown): OmniaExecutionPort {
+    return {
+      createChannel: jest.fn().mockResolvedValue(channel),
+      updateState: jest.fn(),
+      addHTLC: jest.fn(),
+      fulfillHTLC: jest.fn(),
+      proposeSettlement: jest.fn(),
+      verifyStateForCoSign: jest.fn().mockResolvedValue({ valid: true, errors: [] }),
+      closeChannel: jest.fn(),
+    } as unknown as OmniaExecutionPort;
+  }
+
+  async function deposited() {
+    const { manifest, registry: reg } = createOmniaPool(basePoolParams(), registry);
+    const { position, state } = await makeDeposit(
+      { pool: manifest, lpAddress: lp, amount: '100000', purpose: 'omnia-channel-capital' },
+      reg,
+    );
+    return { position, state };
+  }
+
+  it('refuses to create the channel when no snapshot writer is configured', async () => {
+    const { position, state } = await deposited();
+    const channel = { channelId: 'ch-alloc', totalValue: 40000n };
+    const port = channelPort(channel);
+
+    await expect(
+      allocatePositionCapital(
+        {
+          position,
+          amount: '40000',
+          allocationType: 'channel-capital',
+          purpose: 'omnia-channel-capital',
+          target: { type: 'channel', params: { localAmount: 20000n, remoteAmount: 20000n } as never },
+          ctx: { omnia: port },
+        },
+        state,
+      ),
+    ).rejects.toThrow(/requires a channel snapshot writer/);
+
+    // Before the fix the channel was created and silently never persisted.
+    expect(port.createChannel).not.toHaveBeenCalled();
+    expect(state.allocations[position.positionId]).toBeUndefined();
+    expect(state.positions[position.positionId]!.allocatedAmount ?? 0n).toBe(0n);
+  });
+
+  it('persists the channel snapshot for a successful allocation', async () => {
+    const { position, state } = await deposited();
+    const channel = { channelId: 'ch-alloc', totalValue: 40000n };
+    const port = channelPort(channel);
+    const saveChannelSnapshot = jest.fn(async () => {});
+
+    const result = await allocatePositionCapital(
+      {
+        position,
+        amount: '40000',
+        allocationType: 'channel-capital',
+        purpose: 'omnia-channel-capital',
+        target: { type: 'channel', params: { localAmount: 20000n, remoteAmount: 20000n } as never },
+        ctx: { omnia: port, saveChannelSnapshot },
+      },
+      state,
+    );
+
+    expect(saveChannelSnapshot).toHaveBeenCalledWith(channel);
+    expect(result.position.allocatedAmount).toBe(40000n);
   });
 });
 });

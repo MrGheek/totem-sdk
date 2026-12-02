@@ -6,12 +6,14 @@ import type { SigningIndices, WotsLeaseProvider } from '@totemsdk/wots-lease';
 import {
   quiesceChannel,
   buildSpliceTx,
+  buildSpliceProposal,
   computeSpliceTxDigest,
   spliceDraftToMinimaBytes,
   proposeSpliceIn,
   proposeSpliceOut,
   acceptSplice,
   finalizeSplice,
+  validateSpliceProposal,
   PendingHTLCError,
   SpliceChannelStatusError,
   SpliceBalanceConservationError,
@@ -1229,5 +1231,97 @@ describe('Full splice lifecycle', () => {
     });
     expect(ch.status).toBe(originalStatus);
     expect(ch.fundingCoinId).toBe(originalCoinId);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// R2-SPL-4 — withdrawAmount is a splice-out field.
+//
+// The OMN-156 guard lived inside `if (params.type === 'splice_out')`, while the
+// acceptor's input/output identity added `withdrawAmount` to the outputs for
+// *any* type. A splice_in that declared a withdrawal therefore balanced on
+// paper, passed `validateSpliceProposal`, and produced a draft with no payout
+// output at all: the successor coin was smaller and the value was burned.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('R2-SPL-4 withdrawal is splice-out only', () => {
+  beforeEach(() => { _resetChannelWatermarks(); });
+
+  /** The auditor's probe: add 500 and "withdraw" 500 in one splice_in. */
+  function burningSpliceInParams(): SpliceParams {
+    return {
+      type: 'splice_in',
+      newTotalValue: 1000n, // 1000 existing + 500 added - 500 "withdrawn"
+      newBalances: { alice: 600n, bob: 400n },
+      additionalCoinId: NEW_COIN_ID,
+      additionalAmount: 500n,
+      additionalCoinAddress: NEW_COIN_ADDR,
+      withdrawAmount: 500n,
+      withdrawAddress: EXTRA_ADDRESS,
+    };
+  }
+
+  it('refuses to build a splice-in draft that declares a withdrawal', async () => {
+    const q = await quiesce(makeChannel());
+    const params = burningSpliceInParams();
+
+    // Before the fix this produced a draft spending 1500 and paying out 1000,
+    // with no output at EXTRA_ADDRESS.
+    expect(() => buildSpliceTx(q as OmniaChannel, params)).toThrow(/cannot withdraw/);
+    expect(() => buildSpliceProposal(q, params, PKD_ALICE)).toThrow(/cannot withdraw/);
+  });
+
+  it('the acceptor rejects a splice-in proposal that declares a withdrawal', async () => {
+    const q = await quiesce(makeChannel());
+    const params = burningSpliceInParams();
+
+    // The draft the *old* builder produced for these params: a splice_in never
+    // emitted the withdrawal output, so the bytes are identical to the same
+    // splice without a withdrawal. Building them that way keeps the fixture
+    // reproducible now that the builder refuses the shape outright.
+    const draft = buildSpliceTx(q as OmniaChannel, {
+      ...params,
+      withdrawAmount: undefined,
+      withdrawAddress: undefined,
+    });
+
+    const proposal = {
+      spliceId: '0x' + '5a'.repeat(16),
+      channelId: q.channelId,
+      params,
+      spliceTxHex: Buffer.from(spliceDraftToMinimaBytes(draft)).toString('hex'),
+      spliceTxDraft: draft,
+      proposerPublicKeyDigest: PKD_ALICE,
+      proposerSignature: new Uint8Array([1]),
+    };
+
+    // Before the fix this returned the party ids: the params balanced, the draft
+    // bound to them, and 500 of the channel's value was burned.
+    expect(() => validateSpliceProposal(q, proposal as never, PKD_BOB, () => true))
+      .toThrow(/cannot withdraw/);
+  });
+
+  it('still builds a genuine splice-out withdrawal', async () => {
+    const q = await quiesce(makeChannel());
+
+    const draft = buildSpliceTx(q as OmniaChannel, {
+      type: 'splice_out',
+      newTotalValue: 600n,
+      newBalances: { alice: 360n, bob: 240n },
+      withdrawAmount: 400n,
+      withdrawAddress: EXTRA_ADDRESS,
+    });
+
+    expect(draft.outputs.some((o) => o.address === EXTRA_ADDRESS && o.amount === 400n)).toBe(true);
+  });
+
+  it('still requires an address for a positive splice-out withdrawal', async () => {
+    const q = await quiesce(makeChannel());
+    expect(() => buildSpliceTx(q as OmniaChannel, {
+      type: 'splice_out',
+      newTotalValue: 600n,
+      newBalances: { alice: 360n, bob: 240n },
+      withdrawAmount: 400n,
+    })).toThrow(/requires withdrawAddress/);
   });
 });

@@ -6,7 +6,7 @@ import type {
   SpliceLeaseProvider,
   QuiescedChannel,
 } from './types.js';
-import { buildSpliceTx, computeSpliceTxDigest, spliceDraftToMinimaBytes } from './splice-tx.js';
+import { buildSpliceTx, computeSpliceTxDigest, spliceDraftToMinimaBytes, assertSpliceAmountShape } from './splice-tx.js';
 import {
   PendingHTLCError,
   SpliceChannelStatusError,
@@ -93,9 +93,10 @@ function validateProposalParams(
   }
   const withdrawAmount = params.withdrawAmount ?? 0n;
   const additionalAmount = params.additionalAmount ?? 0n;
-  if (withdrawAmount < 0n || additionalAmount < 0n) {
-    throw new Error('Proposal integrity check failed: splice amounts must be non-negative');
-  }
+  // R2-SPL-4: withdrawAmount is a splice-out field. Validating it only against
+  // the input/output identity let a splice_in declare a withdrawal that the
+  // builder never pays out, so the acceptor co-signed a burn of its own share.
+  assertSpliceAmountShape(params);
   for (const extra of params.extraOutputs ?? []) {
     if (extra.amount < 0n) {
       throw new Error('Proposal integrity check failed: extra output amounts must be non-negative');
@@ -517,7 +518,14 @@ export function validateSpliceProposal(
 }
 
 export interface AcceptSpliceOptions {
-  /** OMN-023: explicit spending authorization for an economic reduction. */
+  /**
+   * OMN-023: explicit spending authorization for an economic reduction.
+   *
+   * R2-SPL-5: this callback *is* the consent record. The caller must only pass
+   * one after a real decision — `acceptSplice` cannot tell a no-op from an
+   * approval, so a coordinator that fabricates one (for example because it
+   * auto-accepts proposals) re-opens the OMN-157 bypass.
+   */
   authorize?: (request: {
     channel: OmniaChannel | QuiescedChannel;
     proposal: SpliceProposal;
@@ -544,6 +552,8 @@ export async function acceptSplice(
   );
 
   // OMN-157: a reduction of the local entitlement needs an informed decision.
+  // R2-SPL-5: the guard is only as good as the callback the caller passes; the
+  // coordination layer supplies it solely after an approval decision.
   const localBefore = channel.balances[localPartyId] ?? 0n;
   const localAfter = proposal.params.newBalances[localPartyId] ?? 0n;
   if (localAfter < localBefore && !options.authorize) {

@@ -2,7 +2,13 @@ export {
   quiesceChannel,
   type QuiesceOptions
 } from './quiesce.js';
-export { buildSpliceTx, spliceDraftToMinimaBytes, computeSpliceTxDigest, spliceAmountToRaw } from './splice-tx.js';
+export {
+  buildSpliceTx,
+  spliceDraftToMinimaBytes,
+  computeSpliceTxDigest,
+  spliceAmountToRaw,
+  assertSpliceAmountShape,
+} from './splice-tx.js';
 export {
   proposeSpliceIn,
   proposeSpliceOut,
