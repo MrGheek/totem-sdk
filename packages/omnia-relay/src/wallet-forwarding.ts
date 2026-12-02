@@ -167,7 +167,10 @@ export function createWalletForwarding(options: WalletForwardingOptions): Wallet
           inHtlcId: htlc.htlcId,
           hashlock: instruction.hashlock,
           envelope: instruction.envelope,
-          timeoutBlock: htlc.timeoutBlock,
+          // R2-RTR-5: do NOT pass the incoming timeout as the onward deadline —
+          // that value can never be strictly earlier, so it made every forward of
+          // an unstamped route throw. The forwarder derives the latest deadline
+          // that still satisfies the contest-window gap.
         })
         .catch((error: unknown) => {
           options.onError?.({

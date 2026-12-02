@@ -50,6 +50,9 @@ export interface HtlcLinkJournal {
    * Atomically check uniqueness and write the intent. A journal that offers
    * this makes forwarding admission atomic; without it the forwarder falls back
    * to check-then-record, which races under concurrency.
+   *
+   * R2-RTR-4: an implementation must treat a `failed` link as a tombstone, not
+   * an existing obligation, so a transient failure can be retried.
    */
   reserve?(link: HtlcLink): Promise<ForwardReservation> | ForwardReservation;
   remove(hashlock: string): Promise<void> | void;
@@ -66,6 +69,9 @@ export interface HtlcLinkJournal {
  * Reserve a forward atomically when the journal supports it, and fall back to
  * the legacy check-then-record when it does not. The fallback is deliberately
  * not presented as atomic.
+ *
+ * R2-RTR-4: a `failed` tombstone holds no outgoing obligation, so it never
+ * refuses a retry — a transient failure must not block the hashlock forever.
  */
 async function reserveForward(
   journal: HtlcLinkJournal,
@@ -74,12 +80,16 @@ async function reserveForward(
   if (journal.reserve) return journal.reserve(intent);
 
   const byHashlock = await journal.get(intent.hashlock);
-  if (byHashlock) return { ok: false, reason: 'hashlock', existing: byHashlock };
+  if (byHashlock && !isFailedLink(byHashlock)) {
+    return { ok: false, reason: 'hashlock', existing: byHashlock };
+  }
   const byIncoming = await journal.getByIncoming?.({
     inChannelId: intent.inChannelId,
     inHtlcId: intent.inHtlcId,
   });
-  if (byIncoming) return { ok: false, reason: 'incoming', existing: byIncoming };
+  if (byIncoming && !isFailedLink(byIncoming)) {
+    return { ok: false, reason: 'incoming', existing: byIncoming };
+  }
   await journal.record(intent);
   return { ok: true, link: intent };
 }
@@ -166,7 +176,15 @@ export interface ForwardIncomingParams {
   hashlock: string;
   /** The opaque routing envelope carried with the incoming HTLC. */
   envelope: string;
-  /** Absolute timeout (block) for the outgoing HTLC (envelope may override). */
+  /**
+   * Absolute timeout (block) for the outgoing HTLC when the envelope carries
+   * none. Must be strictly earlier than the incoming HTLC's timeout by both
+   * contest windows plus the recovery margin.
+   *
+   * R2-RTR-5: omit it rather than passing the incoming timeout (which can never
+   * satisfy the rule). With no explicit value the forwarder derives the latest
+   * deadline that does.
+   */
   timeoutBlock?: bigint;
   /**
    * OMN-085: required when the incoming and outgoing channels carry different
@@ -199,8 +217,11 @@ export interface HtlcLink {
    * OMN-006: `preimage-revealed` is written before fulfilling the incoming
    * HTLC; `backward-sent` once the preimage update has been sent. A link is not
    * removed while `preimage-revealed` — recovery must retry the backward send.
+   * R2-RTR-4: `failed` is terminal. A forward that never produced a signed
+   * outgoing HTLC leaves a tombstone instead of a live `intent`, so the
+   * hashlock is not blocked forever. See {@link isFailedLink}.
    */
-  status?: 'intent' | 'pending-delivery' | 'active' | 'preimage-revealed' | 'backward-sent';
+  status?: 'intent' | 'pending-delivery' | 'active' | 'preimage-revealed' | 'backward-sent' | 'failed';
   /**
    * OMN-086: deterministic id of the signed outgoing proposal. Stable across
    * retransmissions, so a peer can deduplicate the same delivery attempt.
@@ -221,6 +242,23 @@ export interface HtlcLink {
   preimage?: string;
   /** OMN-006: deterministic nonce so a retried backward send is deduplicated. */
   backwardNonce?: number;
+  /** R2-RTR-4: when the forward was abandoned before signing the outgoing HTLC. */
+  failedAt?: number;
+  /** R2-RTR-4: why the outgoing lock could not be produced (diagnostics only). */
+  failureReason?: string;
+}
+
+/**
+ * R2-RTR-4: a `failed` link is a tombstone, not an obligation.
+ *
+ * A forward reserves its intent *before* signing the outgoing HTLC (CAN-008), so
+ * a failure in `addHTLC` used to leave an intent that every later attempt read as
+ * "duplicate forward for hashlock" — the hashlock was refused forever even
+ * though nothing was ever locked. A terminal failure can be re-reserved and
+ * dropped by recovery; it must never be treated as a live association.
+ */
+export function isFailedLink(link: Pick<HtlcLink, 'status'>): boolean {
+  return link.status === 'failed';
 }
 
 /** The signed state update the forwarder delivers to the next hop. */
@@ -283,6 +321,42 @@ export function createMultiHopForwarder(options: MultiHopForwarderOptions): Mult
       if (hasSelf && hasVia) return channel;
     }
     return undefined;
+  };
+
+  /**
+   * R2-RTR-4: abandon a reservation whose outgoing HTLC was never produced.
+   *
+   * The intent is journaled before signing (CAN-008), so a transient `addHTLC`
+   * failure used to leave a live-looking intent that refused every later attempt
+   * for the same hashlock ("duplicate forward"), even though nothing was locked.
+   * The link is re-written as a terminal `failed` tombstone: it can be
+   * re-reserved, recovery drops it, and no outgoing obligation existed.
+   *
+   * "Proven pre-signing" is checked rather than assumed: if the outgoing channel
+   * already carries a pending HTLC for this hashlock, the lock exists and
+   * recovery must complete the link instead (CAN-008).
+   */
+  const abandonReservation = async (intent: HtlcLink, error: unknown): Promise<void> => {
+    const reason = error instanceof Error ? error.message : String(error);
+    const outChannel = options.channels.get(intent.outChannelId);
+    const lockedOutward = outChannel?.pendingHTLCs.some(
+      (h) => h.status === 'pending' && h.hashlock.toLowerCase() === intent.hashlock.toLowerCase(),
+    ) ?? false;
+    if (lockedOutward) return;
+
+    links.delete(intent.hashlock);
+    const failed: HtlcLink = {
+      ...intent,
+      status: 'failed',
+      failedAt: Date.now(),
+      failureReason: reason,
+    };
+    try {
+      await options.linkJournal.record(failed);
+    } catch {
+      // Never mask the forward failure. A tombstone that cannot be written
+      // leaves the intent, which `recover()` already drops as unsigned (CAN-008).
+    }
   };
 
   const forwardIncoming = async (params: ForwardIncomingParams): Promise<ForwardIncomingResult> => {
@@ -355,21 +429,36 @@ export function createMultiHopForwarder(options: MultiHopForwarderOptions): Mult
     const outChannel = findChannelTo(next.via, next.channelId);
     if (!outChannel) throw new Error(`no channel to next hop ${next.via}`);
 
-    const timeoutBlock = next.timeoutBlock ?? params.timeoutBlock ?? 0n;
+    // OMN-153: leave room to claim on both channels, not merely one block.
+    const margin = BigInt(Math.max(0, Math.trunc(options.recoveryMarginBlocks ?? 1)));
+    const requiredGap = BigInt(
+      channelContestDelay(inChannel) + channelContestDelay(outChannel),
+    ) + margin;
+
+    // R2-RTR-5: when the envelope names no onward deadline, the old fallback was
+    // the *incoming* timeout (the wallet forwarded `htlc.timeoutBlock`), which can
+    // never be strictly earlier — so every forward of an unstamped route threw.
+    // Derive the latest deadline that still satisfies the gap rule instead. A
+    // sender that stamps per-hop deadlines still wins, and a route too tight for
+    // the contest windows fails closed below.
+    const explicitTimeout = next.timeoutBlock ?? params.timeoutBlock;
+    const derivedTimeout = inHtlc.timeoutBlock > requiredGap
+      ? inHtlc.timeoutBlock - requiredGap
+      : 0n;
+    const timeoutBlock = explicitTimeout ?? derivedTimeout;
     if (timeoutBlock <= 0n) {
-      throw new Error('outgoing timeout must be a positive block height');
+      throw new Error(
+        explicitTimeout !== undefined
+          ? 'outgoing timeout must be a positive block height'
+          : `route expiry ${inHtlc.timeoutBlock} is too tight to derive an outgoing timeout: `
+            + `${requiredGap} blocks are required by the channel contest windows`,
+      );
     }
     if (timeoutBlock >= inHtlc.timeoutBlock) {
       throw new Error(
         `outgoing timeout ${timeoutBlock} must be earlier than incoming timeout ${inHtlc.timeoutBlock}`,
       );
     }
-    // OMN-153: leave room to claim on both channels, not merely one block.
-    const requiredGap = BigInt(
-      channelContestDelay(inChannel)
-      + channelContestDelay(outChannel)
-      + Math.max(0, Math.trunc(options.recoveryMarginBlocks ?? 1)),
-    );
     if (inHtlc.timeoutBlock - timeoutBlock < requiredGap) {
       throw new Error(
         `outgoing timeout ${timeoutBlock} leaves ${inHtlc.timeoutBlock - timeoutBlock} blocks; `
@@ -448,18 +537,35 @@ export function createMultiHopForwarder(options: MultiHopForwarderOptions): Mult
       );
     }
 
-    const result = await addHTLC(
-      outChannel,
-      {
-        amount: next.amount,
-        hashlock: params.hashlock,
-        timeoutBlock,
-        direction: 'offered',
-        counterpartPublicKeyDigest: next.via,
-      },
-      options.leaseProvider,
-      options.signer,
-    );
+    let result: Awaited<ReturnType<typeof addHTLC>>;
+    try {
+      result = await addHTLC(
+        outChannel,
+        {
+          amount: next.amount,
+          hashlock: params.hashlock,
+          timeoutBlock,
+          direction: 'offered',
+          counterpartPublicKeyDigest: next.via,
+        },
+        options.leaseProvider,
+        options.signer,
+      );
+    } catch (error) {
+      await abandonReservation(intent, error);
+      throw error;
+    }
+    if (result.error) {
+      // `addHTLC` returns a guard refusal instead of throwing. Nothing was
+      // signed and `partialState` is empty, so this is a pre-signing failure too:
+      // abandoning the reservation keeps the hashlock retryable, and refusing
+      // here stops an empty state update being delivered as a forward.
+      const refusal = new Error(
+        `outgoing HTLC for hashlock ${params.hashlock} was refused: ${result.error}`,
+      );
+      await abandonReservation(intent, refusal);
+      throw refusal;
+    }
     options.channels.set(result.channel.channelId, result.channel);
 
     const messageNonce = Date.now();
@@ -589,6 +695,13 @@ export function createMultiHopForwarder(options: MultiHopForwarderOptions): Mult
     for (const link of journaled) {
       const inChannel = options.channels.get(link.inChannelId);
       const inHtlc = inChannel?.pendingHTLCs.find((h) => h.htlcId === link.inHtlcId);
+      // R2-RTR-4: a `failed` tombstone never carried an outgoing HTLC, so it has
+      // no obligation to reconcile. Drop it: the caller may retry the forward.
+      if (isFailedLink(link)) {
+        links.delete(link.hashlock);
+        await options.linkJournal.remove(link.hashlock);
+        continue;
+      }
       // CAN-009: only the INCOMING side decides whether the association is still
       // needed. An outgoing HTLC being fulfilled means "reveal the preimage to
       // the incoming side", not "settled backwards".

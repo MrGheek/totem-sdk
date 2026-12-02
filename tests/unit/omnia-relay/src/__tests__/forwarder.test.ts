@@ -664,10 +664,11 @@ describe('mid-route failure (RFC-035 §9)', () => {
     expect(sendMessage).not.toHaveBeenCalled();
     expect(channels.get(outChannel.channelId)?.pendingHTLCs).toHaveLength(0);
 
-    // Only a recoverable intent is left behind, and recovery drops it because
-    // no outgoing HTLC was ever signed.
+    // Only a terminal failure record is left behind (R2-RTR-4): no outgoing HTLC
+    // was ever signed, so the hashlock stays retryable instead of being refused
+    // as a duplicate forever. Recovery drops the tombstone.
     const intent = await journal.get(hashlock);
-    expect(intent?.status).toBe('intent');
+    expect(intent?.status).toBe('failed');
     expect(intent?.outHtlcId).toBe('');
     expect(await forwarder.recover()).toEqual([]);
     expect(await journal.get(hashlock)).toBeUndefined();
@@ -1131,5 +1132,216 @@ describe('cross-token forwarding', () => {
     const { forward } = await setup({ outTokenId: '0x00' });
     const result = await forward();
     expect(result.status).toBe('forwarded');
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// R2-RTR-4 — a forward that never signed an outgoing HTLC must not block the
+// hashlock forever. The intent is journaled before signing (CAN-008), so a
+// transient addHTLC failure used to leave it looking like a live association.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('R2-RTR-4 a failed forward does not block the hashlock', () => {
+  async function setup() {
+    const sendMessage = jest.fn(async (_m: unknown) => {});
+    const swarm = swarmWithPeer(sendMessage);
+    const inChannel = makeChannel(A, I, { first: 500n, second: 500n });
+    // I holds only 10n on the outgoing channel, so the first addHTLC is refused
+    // before any signature is produced.
+    const outChannel = makeChannel(I, B, { first: 10n, second: 990n });
+    const lp = lease();
+    const sg = signer(I);
+    const { hash: hashlock } = HTLCHelper.generateSecret();
+    const incoming = await addHTLC(
+      inChannel,
+      { amount: 100n, hashlock, timeoutBlock: 110n, direction: 'received', counterpartPublicKeyDigest: A },
+      lp,
+      sg,
+    );
+    const channels = new Map([
+      [inChannel.channelId, incoming.channel],
+      [outChannel.channelId, outChannel],
+    ]);
+    const journal = memoryJournal();
+    const forwarder = createMultiHopForwarder({
+      channels,
+      leaseProvider: lp,
+      signer: sg,
+      swarm,
+      codec: createCleartextRoutingCodec(),
+      chainProvider: chainProviderAt(10n),
+      linkJournal: journal,
+    });
+    const envelope = createCleartextRoutingCodec().build([hop(outChannel.channelId, I, B, 90n)]);
+    const forward = () => forwarder.forwardIncoming({
+      inChannelId: inChannel.channelId,
+      inHtlcId: incoming.htlcId,
+      hashlock,
+      envelope,
+      timeoutBlock: 100n,
+    });
+    const fundOutChannel = () => {
+      channels.set(outChannel.channelId, {
+        ...outChannel,
+        balances: { first: 500n, second: 500n },
+      });
+    };
+    return {
+      forwarder,
+      forward,
+      journal,
+      hashlock,
+      channels,
+      inChannel,
+      inHtlcId: incoming.htlcId,
+      outChannel,
+      fundOutChannel,
+      sendMessage,
+    };
+  }
+
+  test('records a terminal failure instead of a live intent', async () => {
+    const { forward, journal, hashlock, channels, outChannel, sendMessage } = await setup();
+
+    await expect(forward()).rejects.toThrow(/Insufficient balance/);
+
+    const link = await journal.get(hashlock);
+    expect(link?.status).toBe('failed');
+    expect(link?.outHtlcId).toBe('');
+    expect(link?.failedAt).toBeGreaterThan(0);
+    expect(link?.failureReason).toMatch(/Insufficient balance/);
+    // Nothing was locked and nothing was delivered.
+    expect(channels.get(outChannel.channelId)!.pendingHTLCs).toHaveLength(0);
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  test('the same hashlock can be forwarded once the outgoing lock succeeds', async () => {
+    const { forward, journal, hashlock, channels, outChannel, fundOutChannel } = await setup();
+    await expect(forward()).rejects.toThrow(/Insufficient balance/);
+
+    fundOutChannel();
+    const result = await forward();
+
+    expect(result.status).toBe('forwarded');
+    expect(channels.get(outChannel.channelId)!.pendingHTLCs).toHaveLength(1);
+    expect((await journal.get(hashlock))?.status).toBe('active');
+  });
+
+  test('a restart clears the tombstone and admits the forward again', async () => {
+    const { forward, journal, hashlock, channels, inChannel, inHtlcId, outChannel, fundOutChannel } = await setup();
+    await expect(forward()).rejects.toThrow(/Insufficient balance/);
+
+    fundOutChannel();
+    const restarted = createMultiHopForwarder({
+      channels,
+      leaseProvider: lease(),
+      signer: signer(I),
+      swarm: swarmWithPeer(jest.fn(async () => {})),
+      codec: createCleartextRoutingCodec(),
+      chainProvider: chainProviderAt(10n),
+      linkJournal: journal,
+    });
+
+    // A terminal failure holds no obligation: recovery removes it rather than
+    // handing the caller a link to reveal or time out.
+    expect(await restarted.recover()).toEqual([]);
+    expect(await journal.get(hashlock)).toBeUndefined();
+
+    const retried = await restarted.forwardIncoming({
+      inChannelId: inChannel.channelId,
+      inHtlcId,
+      hashlock,
+      envelope: createCleartextRoutingCodec().build([hop(outChannel.channelId, I, B, 90n)]),
+      timeoutBlock: 100n,
+    });
+    expect(retried.status).toBe('forwarded');
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// R2-RTR-5 — an unstamped route still needs a strictly earlier onward deadline.
+// The old fallback was the incoming timeout itself (the wallet forwarded
+// `htlc.timeoutBlock`), which the gap rule can never accept, so every forward of
+// a route without per-hop deadlines threw.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('R2-RTR-5 onward timeouts are derived, not copied', () => {
+  async function setup(options: {
+    inTimeout: bigint;
+    inContest: number;
+    outContest: number;
+  }) {
+    const swarm = swarmWithPeer(jest.fn(async (_m: unknown) => {}));
+    const inChannel = { ...makeChannel(A, I, { first: 500n, second: 500n }), contestDelayBlocks: options.inContest };
+    const outChannel = { ...makeChannel(I, B, { first: 500n, second: 500n }), contestDelayBlocks: options.outContest };
+    const lp = lease();
+    const sg = signer(I);
+    const { hash: hashlock } = HTLCHelper.generateSecret();
+    const incoming = await addHTLC(
+      inChannel,
+      { amount: 100n, hashlock, timeoutBlock: options.inTimeout, direction: 'received', counterpartPublicKeyDigest: A },
+      lp,
+      sg,
+    );
+    const channels = new Map([
+      [inChannel.channelId, incoming.channel],
+      [outChannel.channelId, outChannel],
+    ]);
+    const forwarder = createMultiHopForwarder({
+      channels,
+      leaseProvider: lp,
+      signer: sg,
+      swarm,
+      codec: createCleartextRoutingCodec(),
+      chainProvider: chainProviderAt(10n),
+      linkJournal: memoryJournal(),
+    });
+    // No timeoutBlock on the hop: the sender did not stamp this route.
+    const envelope = createCleartextRoutingCodec().build([hop(outChannel.channelId, I, B, 90n)]);
+    const forward = (timeoutBlock?: bigint) => forwarder.forwardIncoming({
+      inChannelId: inChannel.channelId,
+      inHtlcId: incoming.htlcId,
+      hashlock,
+      envelope,
+      ...(timeoutBlock !== undefined ? { timeoutBlock } : {}),
+    });
+    return { forward, channels, inChannel, outChannel };
+  }
+
+  test('derives the latest safe deadline (incoming minus the recovery margin)', async () => {
+    const { forward, channels, outChannel } = await setup({ inTimeout: 110n, inContest: 0, outContest: 0 });
+
+    const result = await forward();
+
+    expect(result.status).toBe('forwarded');
+    const outgoing = channels.get(outChannel.channelId)!.pendingHTLCs[0]!;
+    // 110 - (0 + 0 + 1 margin)
+    expect(outgoing.timeoutBlock).toBe(109n);
+  });
+
+  test('subtracts both channel contest windows from the incoming deadline', async () => {
+    const { forward, channels, outChannel } = await setup({ inTimeout: 1000n, inContest: 256, outContest: 256 });
+
+    const result = await forward();
+
+    expect(result.status).toBe('forwarded');
+    const outgoing = channels.get(outChannel.channelId)!.pendingHTLCs[0]!;
+    // 1000 - (256 + 256 + 1 margin)
+    expect(outgoing.timeoutBlock).toBe(487n);
+    expect(outgoing.timeoutBlock < 1000n).toBe(true);
+  });
+
+  test('fails closed when the route expiry cannot cover the contest windows', async () => {
+    const { forward, channels, outChannel } = await setup({ inTimeout: 500n, inContest: 256, outContest: 256 });
+
+    await expect(forward()).rejects.toThrow(/too tight/);
+    expect(channels.get(outChannel.channelId)!.pendingHTLCs).toHaveLength(0);
+  });
+
+  test('still rejects a caller-supplied deadline that is not earlier', async () => {
+    const { forward, channels, outChannel } = await setup({ inTimeout: 110n, inContest: 0, outContest: 0 });
+
+    await expect(forward(110n)).rejects.toThrow(/earlier than incoming/);
+    expect(channels.get(outChannel.channelId)!.pendingHTLCs).toHaveLength(0);
   });
 });

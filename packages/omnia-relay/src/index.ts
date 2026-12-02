@@ -36,6 +36,7 @@ export {
   computeForwardMessageId,
   relaySwapQuotePayload,
   RELAY_SWAP_QUOTE_DOMAIN,
+  isFailedLink,
 } from './forwarder.js';
 export type {
   MultiHopForwarder,

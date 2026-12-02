@@ -37,6 +37,7 @@ const LINK_STATUSES = new Set<string>([
   'active',
   'preimage-revealed',
   'backward-sent',
+  'failed',
 ]);
 
 /** OMN-214: a stored entry must look like an HTLC link before it is trusted. */
@@ -137,6 +138,11 @@ export function createDurableHtlcLinkJournal(storage: StorageAdapter): DurableHt
      * OMN-084: check uniqueness and write the intent in one critical section.
      * Unlike `record`, this never upserts — an existing link means the
      * reservation is refused.
+     *
+     * R2-RTR-4: a `failed` link is a terminal tombstone from a forward that never
+     * signed an outgoing HTLC. It holds no obligation, so it is replaced rather
+     * than treated as a duplicate; otherwise one transient failure would block
+     * the hashlock forever.
      */
     reserve(link: HtlcLink): Promise<ForwardReservation> {
       return serialized(async () => {
@@ -145,18 +151,21 @@ export function createDurableHtlcLinkJournal(storage: StorageAdapter): DurableHt
           throw new Error('cannot journal an HTLC link without a hashlock');
         }
         const all = await readAll();
+        const live = all.filter(
+          (existing) => !(sameHashlock(existing.hashlock, hashlock) && existing.status === 'failed'),
+        );
 
-        const byHashlock = all.find((existing) => sameHashlock(existing.hashlock, hashlock));
+        const byHashlock = live.find((existing) => sameHashlock(existing.hashlock, hashlock));
         if (byHashlock) return { ok: false, reason: 'hashlock', existing: byHashlock };
 
-        const byIncoming = all.find(
+        const byIncoming = live.find(
           (existing) =>
             existing.inChannelId === link.inChannelId && existing.inHtlcId === link.inHtlcId,
         );
         if (byIncoming) return { ok: false, reason: 'incoming', existing: byIncoming };
 
         const reserved: HtlcLink = { ...link, hashlock };
-        await writeAll([...all, reserved]);
+        await writeAll([...live, reserved]);
         return { ok: true, link: reserved };
       });
     },

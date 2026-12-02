@@ -26,6 +26,8 @@ import {
   createSpliceCoordination,
   type SpliceCoordination,
   type SpliceLeaseProvider,
+  type SpliceFinalizeContext,
+  type SpliceSpendingProofs,
   type QuiescedChannel,
   type SplicedChannel,
 } from '@totemsdk/omnia-splice';
@@ -73,11 +75,22 @@ export interface WalletCoordinationOptions {
   /** Splice finalize options (broadcast / mineDifficulty). */
   spliceFinalizeOptions?: import('@totemsdk/omnia-splice').FinalizeSpliceOptions;
   /**
+   * OMN-203: per-splice coin/script spending proofs. A host with a splice
+   * broadcaster must supply these (or carry static proofs in
+   * {@link spliceFinalizeOptions}) or the splice layer refuses every
+   * SPLICE_ACCEPT before quiescing — the relay has no proof source of its own.
+   */
+  spliceProofProvider?: (
+    context: SpliceFinalizeContext,
+  ) => Promise<SpliceSpendingProofs> | SpliceSpendingProofs;
+  /**
    * OMN-203: require the acceptor to hold a usable splice broadcaster before it
-   * quiesces and signs. Defaults to true when {@link spliceFinalizeOptions}
-   * supplies a `broadcast` function (a configured broadcaster must work), and
-   * false otherwise — a wallet that only mines locally and returns the TxPoW has
-   * no broadcaster to require.
+   * quiesces and signs. Defaults to true: an acceptor that cannot publish (and
+   * carries no broadcaster) fails closed before signing rather than advancing a
+   * splice that no one published.
+   *
+   * Set false only for a host that deliberately mines locally and publishes the
+   * returned `spliceTxHex` itself (the mine-only finalize path).
    */
   spliceRequireBroadcast?: boolean;
   onSpliceFinalized?: (channel: SplicedChannel, peer: OmniaPeer) => void;
@@ -106,6 +119,31 @@ export function createWalletCoordination(options: WalletCoordinationOptions): Wa
 
   const approval = options.approval;
 
+  // R2-RTR-6: the relay composes the splice coordination but owns no proof
+  // source. Two misconfigurations used to make the OMN-203 publishability gate
+  // unsatisfiable or silently bypassed:
+  //   - a broadcaster with no proofs: every SPLICE_ACCEPT threw inside
+  //     `assertPublishable` (no `proofProvider`) after the consent prompt;
+  //   - no broadcaster: the relay defaulted `requireBroadcast` to false, so the
+  //     acceptor advanced a splice nobody published.
+  // Pass the proof provider through, default to requiring a broadcaster, and
+  // reject a broadcaster that can never be used at construction time.
+  const staticFinalize = typeof options.spliceFinalizeOptions === 'object'
+    ? options.spliceFinalizeOptions
+    : undefined;
+  const requireBroadcast = options.spliceRequireBroadcast ?? true;
+  if (
+    typeof staticFinalize?.broadcast === 'function'
+    && !options.spliceProofProvider
+    && !(staticFinalize.coinProofs?.length && staticFinalize.scriptProofs?.length)
+  ) {
+    throw new Error(
+      'splice coordination has a broadcaster but no spending proofs: supply '
+      + '`spliceProofProvider` (or static coinProofs/scriptProofs), otherwise every '
+      + 'SPLICE_ACCEPT is refused before quiescing',
+    );
+  }
+
   const splice = createSpliceCoordination({
     channels: options.channels,
     leaseProvider: spliceLease,
@@ -114,11 +152,8 @@ export function createWalletCoordination(options: WalletCoordinationOptions): Wa
     // R2-SPL-2: an acceptor must observe the successor itself; without a chain
     // provider the coordination layer refuses SPLICE_FINALIZED (fail closed).
     ...(options.chainProvider ? { chainProvider: options.chainProvider } : {}),
-    // OMN-203: this wallet has no broadcaster of its own. A host that configured
-    // one in `spliceFinalizeOptions` must have it usable; a wallet that only
-    // mines locally explicitly opts out of the publish requirement.
-    requireBroadcast: options.spliceRequireBroadcast
-      ?? typeof options.spliceFinalizeOptions?.broadcast === 'function',
+    ...(options.spliceProofProvider ? { proofProvider: options.spliceProofProvider } : {}),
+    requireBroadcast,
     approval: approval
       ? (req) =>
           approval({ kind: 'splice-accept', channelId: req.channelId, spliceId: req.spliceId, proposer: req.proposer, custody: options.custody })

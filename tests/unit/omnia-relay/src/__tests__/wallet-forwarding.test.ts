@@ -308,3 +308,25 @@ describe('R2-RTR-2 counterparty binding uses the transport identity', () => {
     ]);
   });
 });
+
+// R2-RTR-5: the wallet forwarded `htlc.timeoutBlock` as the onward deadline, so
+// an instruction whose envelope carried no per-hop timeout could never satisfy
+// the strictly-earlier rule and every such forward threw.
+describe('R2-RTR-5 the wallet does not reuse the incoming timeout', () => {
+  it('forwards an unstamped route with a strictly earlier deadline', async () => {
+    const { inChannel, outChannel, hashlock, channels, forwarding, errors } = await setup();
+    const remote = fakePeer();
+    forwarding.bindPeer(remote.peer);
+
+    // Same route, but no per-hop timeout stamped by the sender.
+    const unstamped = createCleartextRoutingCodec().build([hop(outChannel.channelId, I, B, 90n)]);
+    remote.deliver(stateUpdate(inChannel.channelId, { forward: { hashlock, envelope: unstamped } }));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(errors).toEqual([]);
+    const outgoing = channels.get(outChannel.channelId)?.pendingHTLCs[0];
+    // Incoming 110n, both contest windows 0 and the default 1-block margin.
+    expect(outgoing?.timeoutBlock).toBe(109n);
+    expect(outgoing!.timeoutBlock < 110n).toBe(true);
+  });
+});
