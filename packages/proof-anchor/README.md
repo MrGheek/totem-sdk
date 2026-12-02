@@ -51,4 +51,4 @@ import { createDurableAnchorJournal } from '@totemsdk/proof-anchor';
 const journal = createDurableAnchorJournal(new FileStore('.state/proof-anchor'));
 ```
 
-The journal stores intents, records, idempotency/proof/status indexes and worker leases. `saveRecord` is CAS-guarded so a confirmed anchor cannot be downgraded; `recover()` repairs indexes and expires stale leases. Exactly-once provider submission is the remaining P1 item.
+The journal stores intents, records, idempotency/proof/status indexes, submission claims and worker leases. `saveRecord` is CAS-guarded so a confirmed anchor cannot be downgraded. `submit()` records `submitting` before provider I/O; an expired claim is escalated to `ambiguous` by `recover()`, never retried blindly. `reconcile()` resolves it through `provider.checkIntent()`. End-to-end exactly-once therefore requires a provider with an idempotent/`checkIntent` implementation.

@@ -44,8 +44,46 @@ export function createMemoryAnchorJournal(now: () => number = Date.now): AnchorJ
       leases.set(candidate.anchorId, at + leaseMs);
       return candidate;
     },
+    async claimSubmission(anchorId, workerId, leaseMs, at = now()) {
+      const record = records.get(anchorId);
+      if (!record) return null;
+      if (record.status === 'confirmed') return null;
+      if (record.status === 'submitted' && record.txId) return null;
+      if (record.status === 'ambiguous') return null;
+      if ((leases.get(anchorId) ?? 0) > at) return null;
+      const next = {
+        ...record,
+        status: 'submitting' as const,
+        submissionWorker: workerId,
+        submissionLeaseUntil: at + leaseMs,
+        attempts: record.attempts + 1,
+      };
+      records.set(anchorId, next);
+      leases.set(anchorId, at + leaseMs);
+      return next;
+    },
     async release(anchorId) {
       leases.delete(anchorId);
+    },
+    async recover(at = now()) {
+      let expiredLeases = 0;
+      let ambiguous = 0;
+      for (const [anchorId, record] of records) {
+        const expiry = leases.get(anchorId) ?? 0;
+        if (expiry <= at && record.status === 'submitting') {
+          records.set(anchorId, {
+            ...record,
+            status: 'ambiguous',
+            error: { code: 'AMBIGUOUS_SUBMIT', message: 'submission lease expired before a tx was recorded' },
+          });
+          ambiguous += 1;
+        }
+        if (expiry <= at && expiry > 0) {
+          leases.delete(anchorId);
+          expiredLeases += 1;
+        }
+      }
+      return { records: records.size, repairedIndexes: 0, expiredLeases, ambiguous };
     },
   };
 }

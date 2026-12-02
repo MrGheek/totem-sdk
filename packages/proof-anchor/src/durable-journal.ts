@@ -39,13 +39,14 @@ export interface AnchorJournalRecovery {
   records: number;
   repairedIndexes: number;
   expiredLeases: number;
+  ambiguous: number;
 }
 
 export type DurableAnchorJournal = AnchorJournal & {
   recover(now?: number): Promise<AnchorJournalRecovery>;
 };
 
-const STATUSES: AnchorStatus[] = ['draft', 'submitted', 'confirmed', 'failed', 'reorged'];
+const STATUSES: AnchorStatus[] = ['draft', 'submitting', 'submitted', 'confirmed', 'failed', 'ambiguous', 'reorged'];
 
 function isCasStore(adapter: StorageAdapter): adapter is StorageAdapter & CasStore {
   return typeof (adapter as unknown as CasStore).conditionalUpdate === 'function';
@@ -177,6 +178,32 @@ export function createDurableAnchorJournal(
       }
       return null;
     },
+    async claimSubmission(anchorId, workerId, leaseMs, now = Date.now()) {
+      const previous = await readRecord(anchorId);
+      if (!previous) return null;
+      if (previous.status === 'confirmed') return null;
+      if (previous.status === 'submitted' && previous.txId) return null;
+      if (previous.status === 'submitting' || previous.status === 'ambiguous') return null;
+      if ((previous.submissionLeaseUntil ?? 0) > now) return null;
+      const next: AnchorRecord = {
+        ...previous,
+        status: 'submitting',
+        submissionWorker: workerId,
+        submissionLeaseUntil: now + leaseMs,
+        attempts: previous.attempts + 1,
+        error: undefined,
+      };
+      const result = await cas<AnchorRecord>(recordKey(anchorId), (current) => {
+        if (!current) return { abort: 'missing' };
+        const existing = validateRecord(current, recordKey(anchorId));
+        if (existing.status === 'submitting' || existing.status === 'ambiguous') return { abort: 'in-flight' };
+        if ((existing.submissionLeaseUntil ?? 0) > now) return { abort: 'leased' };
+        return { next };
+      });
+      if (!result.applied) return null;
+      await writeIndexes(next, previous);
+      return next;
+    },
     async release(anchorId) {
       await adapter.remove(leaseKey(anchorId));
     },
@@ -184,12 +211,24 @@ export function createDurableAnchorJournal(
       let records = 0;
       let repairedIndexes = 0;
       let expiredLeases = 0;
+      let ambiguous = 0;
       for (const key of await adapter.keys()) {
         if (!key.startsWith(`${namespace}record:`)) continue;
         const raw = await adapter.get<AnchorRecord>(key);
         if (!raw) continue;
-        const record = validateRecord(raw, key);
+        let record = validateRecord(raw, key);
         records += 1;
+        if (record.status === 'submitting' && (record.submissionLeaseUntil ?? 0) <= now) {
+          const next: AnchorRecord = {
+            ...record,
+            status: 'ambiguous',
+            error: { code: 'AMBIGUOUS_SUBMIT', message: 'submission lease expired before a tx was recorded' },
+          };
+          await cas<AnchorRecord>(recordKey(record.anchorId), () => ({ next }));
+          await writeIndexes(next, record);
+          record = next;
+          ambiguous += 1;
+        }
         const before = await adapter.get<string>(idemKey(record.idempotencyKey));
         if (!before) repairedIndexes += 1;
         await writeIndexes(record);
@@ -217,7 +256,7 @@ export function createDurableAnchorJournal(
           expiredLeases += 1;
         }
       }
-      return { records, repairedIndexes, expiredLeases };
+      return { records, repairedIndexes, expiredLeases, ambiguous };
     },
   };
 }

@@ -22,12 +22,16 @@ export class AnchorService {
   private readonly finality: FinalityPolicy;
   private readonly now: () => number;
   private readonly defaults: AnchorCreateOptions;
+  private readonly submissionLeaseMs: number;
+  private readonly workerId: string;
 
   constructor(options: AnchorServiceOptions) {
     this.provider = options.provider;
     this.journal = options.journal;
     this.finality = options.finality ?? DEFAULT_FINALITY;
     this.now = options.now ?? Date.now;
+    this.submissionLeaseMs = options.submissionLeaseMs ?? 30_000;
+    this.workerId = options.workerId ?? 'anchor-service';
     this.defaults = {
       chainId: options.chainId,
       port: options.port,
@@ -69,33 +73,102 @@ export class AnchorService {
   async submit(anchorId: string): Promise<AnchorRecord> {
     const record = await this.requireRecord(anchorId);
     if (record.status === 'confirmed') return record;
-    const intent = await this.requireIntent(anchorId);
     if (record.status === 'submitted' && record.txId) return record;
+    const intent = await this.requireIntent(anchorId);
+
+    // Persist the submitting claim before touching the provider. A crash after
+    // this point leaves an expiring lease, which recover() escalates to
+    // `ambiguous` rather than silently resubmitting.
+    const claimed = await this.journal.claimSubmission(
+      anchorId,
+      this.workerId,
+      this.submissionLeaseMs,
+      this.now(),
+    );
+    if (!claimed) {
+      const current = await this.requireRecord(anchorId);
+      if (current.status === 'confirmed' || (current.status === 'submitted' && current.txId)) return current;
+      if (current.status === 'submitting') {
+        throw new Error(`proof-anchor: submission already in progress for ${anchorId}`);
+      }
+      if (current.status === 'ambiguous') {
+        throw new Error(`proof-anchor: ambiguous submission for ${anchorId}; reconcile required`);
+      }
+      throw new Error(`proof-anchor: submission could not be claimed for ${anchorId}`);
+    }
 
     try {
       const submission = await this.provider.submit(intent);
       const submitted: AnchorRecord = {
-        ...record,
+        ...claimed,
         status: 'submitted',
         txId: submission.txId,
         submittedAt: submission.submittedAt,
-        attempts: record.attempts + 1,
+        submissionLeaseUntil: undefined,
+        submissionWorker: undefined,
         ...(submission.explorerUrl ? { explorerUrl: submission.explorerUrl } : {}),
         ...(submission.anchorRef ? { anchorRef: submission.anchorRef } : {}),
         error: undefined,
       };
       await this.journal.saveRecord(submitted);
+      await this.journal.release(anchorId);
       return submitted;
     } catch (error) {
+      // The provider may have accepted before failing. Never retry blindly.
+      const ambiguous: AnchorRecord = {
+        ...claimed,
+        status: 'ambiguous',
+        submissionLeaseUntil: undefined,
+        submissionWorker: undefined,
+        error: { code: 'AMBIGUOUS_SUBMIT', message: String((error as Error)?.message ?? error) },
+      };
+      await this.journal.saveRecord(ambiguous);
+      await this.journal.release(anchorId);
+      return ambiguous;
+    }
+  }
+
+  /**
+   * Resolve an ambiguous submission through a provider lookup. Without a
+   * provider checkIntent, the record stays ambiguous and must be reconciled by
+   * an operator; the service never auto-resubmits it.
+   */
+  async reconcile(anchorId: string): Promise<AnchorRecord> {
+    const record = await this.requireRecord(anchorId);
+    if (record.status !== 'ambiguous') return record;
+    if (!this.provider.checkIntent) {
+      throw new Error(`proof-anchor: provider ${this.provider.id} cannot resolve ambiguous submissions`);
+    }
+    const intent = await this.requireIntent(anchorId);
+    const check = await this.provider.checkIntent(intent);
+    if (!check) return record;
+    if (check.status === 'failed') {
       const failed: AnchorRecord = {
         ...record,
         status: 'failed',
-        attempts: record.attempts + 1,
-        error: { code: 'SUBMIT_FAILED', message: String((error as Error)?.message ?? error) },
+        error: check.error ?? { code: 'SUBMIT_FAILED', message: 'provider reports failure' },
       };
       await this.journal.saveRecord(failed);
       return failed;
     }
+    if (check.status === 'reorged') {
+      const reorged: AnchorRecord = { ...record, status: 'reorged' };
+      await this.journal.saveRecord(reorged);
+      return reorged;
+    }
+    if (check.status === 'pending' && !check.txId) return record;
+    const next: AnchorRecord = {
+      ...record,
+      status: check.status === 'confirmed' ? 'confirmed' : 'submitted',
+      ...(check.txId ? { txId: check.txId } : {}),
+      ...(check.block !== undefined ? { block: check.block } : {}),
+      ...(check.confirmations !== undefined ? { confirmations: check.confirmations } : {}),
+      ...(check.confirmedAt !== undefined ? { confirmedAt: check.confirmedAt } : {}),
+      ...(check.explorerUrl ? { explorerUrl: check.explorerUrl } : {}),
+      error: undefined,
+    };
+    await this.journal.saveRecord(next);
+    return next;
   }
 
   async check(anchorId: string): Promise<AnchorRecord> {

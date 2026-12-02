@@ -43,7 +43,10 @@ class FakeProvider implements AnchorProvider {
     native: false,
   };
   submitCalls = 0;
+  checkIntentCalls = 0;
   checkState: AnchorCheck['status'] = 'confirmed';
+  submitError?: string;
+  submitDelayMs = 0;
 
   constructor(id = 'fake') {
     this.id = id;
@@ -51,6 +54,10 @@ class FakeProvider implements AnchorProvider {
 
   async submit(_intent: unknown): Promise<AnchorSubmission> {
     this.submitCalls += 1;
+    if (this.submitDelayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, this.submitDelayMs));
+    }
+    if (this.submitError) throw new Error(this.submitError);
     return { txId: `tx-${this.id}-1`, submittedAt: 2_000 };
   }
 
@@ -59,6 +66,11 @@ class FakeProvider implements AnchorProvider {
     if (this.checkState === 'reorged') return { status: 'reorged', confirmations: 0 };
     if (this.checkState === 'failed') return { status: 'failed', error: { code: 'FAILED', message: 'failed' } };
     return { status: 'confirmed', txId: `tx-${this.id}-1`, block: 10, confirmations: 3, confirmedAt: 3_000 };
+  }
+
+  async checkIntent(_intent: unknown): Promise<AnchorCheck | null> {
+    this.checkIntentCalls += 1;
+    return this.check({ status: 'submitting' } as AnchorRecord);
   }
 
   async verify(record: AnchorRecord): Promise<AnchorVerification> {
@@ -223,5 +235,67 @@ describe('durable anchor journal', () => {
     expect(report.repairedIndexes).toBeGreaterThanOrEqual(1);
     expect(report.expiredLeases).toBeGreaterThanOrEqual(1);
     expect((await journal.getByIdempotencyKey(record.idempotencyKey))?.anchorId).toBe(record.anchorId);
+  });
+});
+
+
+describe('exactly-once submission outbox', () => {
+  it('allows only one concurrent submit to reach the provider', async () => {
+    const journal = createMemoryAnchorJournal();
+    const provider = new FakeProvider();
+    provider.submitDelayMs = 20;
+    const service = new AnchorService({ provider, journal });
+    const draft = await service.create(SIGNED);
+
+    const first = service.submit(draft.anchorId);
+    const second = service.submit(draft.anchorId);
+    const results = await Promise.allSettled([first, second]);
+    expect(results.some((result) => result.status === 'fulfilled')).toBe(true);
+    expect(provider.submitCalls).toBe(1);
+    expect((await journal.getRecord(draft.anchorId))?.status).toBe('submitted');
+  });
+
+  it('turns an unknown provider outcome into ambiguous, not a retry', async () => {
+    const journal = createMemoryAnchorJournal();
+    const provider = new FakeProvider();
+    provider.submitError = 'timeout after request was sent';
+    const service = new AnchorService({ provider, journal });
+    const draft = await service.create(SIGNED);
+
+    const ambiguous = await service.submit(draft.anchorId);
+    expect(ambiguous.status).toBe('ambiguous');
+    expect(ambiguous.error?.code).toBe('AMBIGUOUS_SUBMIT');
+    await expect(service.submit(draft.anchorId)).rejects.toThrow(/ambiguous/);
+    expect(provider.submitCalls).toBe(1);
+
+    provider.submitError = undefined;
+    const resolved = await service.reconcile(draft.anchorId);
+    expect(resolved.status).toBe('confirmed');
+    expect(provider.checkIntentCalls).toBe(1);
+    expect(provider.submitCalls).toBe(1);
+  });
+
+  it('recover() escalates an expired submitting lease to ambiguous', async () => {
+    const store = new MemoryStore();
+    const journal = createDurableAnchorJournal(store, { requireAckMode: 'volatile' });
+    const provider = new FakeProvider();
+    const service = new AnchorService({ provider, journal });
+    const draft = await service.create(SIGNED);
+    const current = await journal.getRecord(draft.anchorId);
+    await journal.saveRecord({
+      ...current!,
+      status: 'submitting',
+      submissionWorker: 'crashed-worker',
+      submissionLeaseUntil: 1,
+      attempts: 1,
+    });
+
+    const report = await journal.recover(100);
+    expect(report.ambiguous).toBe(1);
+    expect((await journal.getRecord(draft.anchorId))?.status).toBe('ambiguous');
+    await expect(service.submit(draft.anchorId)).rejects.toThrow(/ambiguous/);
+
+    const resolved = await service.reconcile(draft.anchorId);
+    expect(resolved.status).toBe('confirmed');
   });
 });
