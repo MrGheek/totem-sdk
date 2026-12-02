@@ -1,5 +1,5 @@
 import { bytesToHex, sha3_256, toNodeScript } from '@totemsdk/core';
-import type { ChannelParticipant, ChannelProgram, ChannelProgramBuildStateInput, OmniaChannel, OmniaTxDraft, StateValue, HTLCRecord, ProgramTransition } from './types.js';
+import type { ChannelParticipant, ChannelProgram, ChannelProgramBuildStateInput, ChannelProgramValidateTransitionInput, ChannelProgramValidationResult, OmniaChannel, OmniaTxDraft, StateValue, HTLCRecord, ProgramTransition } from './types.js';
 import { buildEltooScript } from './script.js';
 import { buildUpdateTx, computeOmniaTxDigest } from './transactions.js';
 import { registryRootStateVariables } from './registry-anchor.js';
@@ -67,9 +67,18 @@ function normalizeHex(value: string): string {
 function injectEltooScript(
   parties: ChannelParticipant[],
   additions: string[],
-  options: { domainId?: string } = {},
+  options: { domainId?: string; contestDelayBlocks?: number } = {},
 ): string {
-  return toNodeScript(buildEltooScript(parties, undefined, options).replace(ELTOO_INJECTION_ANCHOR, [ELTOO_INJECTION_ANCHOR, ...additions].join('\n')));
+  // R2-WIT-4: every injected program used to call `buildEltooScript(parties,
+  // undefined, …)`, discarding the caller's contest delay. The script then pinned
+  // the module default (256) while `channel.contestDelayBlocks` recorded the
+  // caller's value, so a channel opened with a longer window blocked unilateral
+  // close for the difference and a shorter one was silently ignored. The delay
+  // must come from the same option every other program reads.
+  return toNodeScript(
+    buildEltooScript(parties, options.contestDelayBlocks, options)
+      .replace(ELTOO_INJECTION_ANCHOR, [ELTOO_INJECTION_ANCHOR, ...additions].join('\n')),
+  );
 }
 
 export const DefaultEltooPaymentProgram: ChannelProgram = {
@@ -87,7 +96,7 @@ export const CounterProgram: ChannelProgram = {
   id: COUNTER_PROGRAM_ID,
   version: 1,
   buildScript(parties: ChannelParticipant[], options?: { contestDelayBlocks?: number; domainId?: string }): string {
-    const base = buildEltooScript(parties, undefined, { domainId: options?.domainId }).replace(ELTOO_INJECTION_ANCHOR, [
+    const base = buildEltooScript(parties, options?.contestDelayBlocks, { domainId: options?.domainId }).replace(ELTOO_INJECTION_ANCHOR, [
       'ASSERT bothsigned',
       'ASSERT sequence GT prevsequence',
       `LET COUNTER=STATE(${COUNTER_STATE_PORT})`,
@@ -168,7 +177,7 @@ export const MeterProgram: ChannelProgram = {
   id: METER_PROGRAM_ID,
   version: 1,
   buildScript(parties: ChannelParticipant[], options?: { contestDelayBlocks?: number; domainId?: string }): string {
-    const base = buildEltooScript(parties, undefined, { domainId: options?.domainId }).replace(ELTOO_INJECTION_ANCHOR, [
+    const base = buildEltooScript(parties, options?.contestDelayBlocks, { domainId: options?.domainId }).replace(ELTOO_INJECTION_ANCHOR, [
       'ASSERT bothsigned',
       'ASSERT sequence GT prevsequence',
       `LET READING=STATE(${METER_READING_PORT})`,
@@ -271,7 +280,7 @@ export const HTLCPaymentProgram: ChannelProgram = {
       `    ASSERT PREIMAGEHASH EQ STATE(${HTLC_HASHLOCK_PORT}) OR @BLOCK GTE TIMEOUTBLOCK OR PREVSTATE(${HTLC_CLAIMED_PORT}) EQ TRUE`,
       '    RETURN TRUE',
       'ENDIF',
-    ], { domainId: options?.domainId });
+    ], { domainId: options?.domainId, contestDelayBlocks: options?.contestDelayBlocks });
   },
   buildStateVariables({ previousState, transition }: ChannelProgramBuildStateInput): StateValue[] {
     if (!transition) return [
@@ -399,7 +408,7 @@ export const VaultProgram: ChannelProgram = {
       `IF LOCKEDVALUE LT PREVSTATE(${VAULT_LOCKED_VALUE_PORT}) THEN`,
       '    ASSERT SWEPT',
       'ENDIF',
-    ], { domainId: options?.domainId });
+    ], { domainId: options?.domainId, contestDelayBlocks: options?.contestDelayBlocks });
   },
   buildStateVariables({ previousState, transition }: ChannelProgramBuildStateInput): StateValue[] {
     if (!transition) return [
@@ -490,6 +499,31 @@ export const VaultProgram: ChannelProgram = {
   },
 };
 
+/**
+ * R2-WIT-3: the rules for replacing a treasury snapshot. `configure` and
+ * `rotate_snapshot` write the same ports (membership/tally hashes, cap, spent,
+ * outcome proof), so they must enforce the same rules. Otherwise the unguarded
+ * name is a free reset of the spend counter and cap.
+ */
+function validateTreasurySnapshotRotation(
+  previousState: ChannelProgramValidateTransitionInput['previousState'],
+  nextState: ChannelProgramValidateTransitionInput['nextState'],
+  label: 'configure' | 'rotate',
+): ChannelProgramValidationResult {
+  const spent = getStateBigInt(nextState, TREASURY_SPENT_PORT, 0n);
+  if (spent !== 0n) return { valid: false, error: `treasury ${label} must reset spent` };
+  const previousCap = getStateBigInt(previousState, TREASURY_SPEND_CAP_PORT, 0n);
+  const nextCap = getStateBigInt(nextState, TREASURY_SPEND_CAP_PORT, 0n);
+  if (nextCap < 0n) return { valid: false, error: 'treasury spend cap must be non-negative' };
+  if (nextCap > previousCap) {
+    const proof = getStateString(nextState, TREASURY_OUTCOME_PROOF_ID_PORT, '');
+    if (proof === '') {
+      return { valid: false, error: 'treasury cap increase requires an outcome proof' };
+    }
+  }
+  return { valid: true };
+}
+
 export const TreasuryProgram: ChannelProgram = {
   id: TREASURY_PROGRAM_ID,
   version: 1,
@@ -498,7 +532,7 @@ export const TreasuryProgram: ChannelProgram = {
       `LET SPENT=STATE(${TREASURY_SPENT_PORT})`,
       `LET CAP=STATE(${TREASURY_SPEND_CAP_PORT})`,
       'ASSERT SPENT LTE CAP',
-    ], { domainId: options?.domainId });
+    ], { domainId: options?.domainId, contestDelayBlocks: options?.contestDelayBlocks });
   },
   buildStateVariables({ previousState, transition }: ChannelProgramBuildStateInput): StateValue[] {
     if (!transition) return [
@@ -551,11 +585,26 @@ export const TreasuryProgram: ChannelProgram = {
     if (!transition) return { valid: true };
     switch (transition.action) {
       case 'configure': {
+        // R2-WIT-3: `configure` derived the same ports as `rotate_snapshot`
+        // (including resetting SPENT) but skipped every guard rotate applies, so
+        // it was a free snapshot rotation: the spend counter could be zeroed and
+        // the cap raised with no outcome proof, bounded only by the on-chain
+        // `SPENT LTE CAP` check. A rotation is a rotation whichever action name
+        // the transition carries, so both share one validator.
         const spendCap = getStateBigInt(nextState, TREASURY_SPEND_CAP_PORT, 0n);
-        const spent = getStateBigInt(nextState, TREASURY_SPENT_PORT, 0n);
         if (spendCap < 0n) return { valid: false, error: 'treasury spend cap must be non-negative' };
-        if (spent !== 0n) return { valid: false, error: 'treasury configure must reset spent' };
-        return { valid: true };
+        // Bind the written state to the declared action: a state must not claim a
+        // cap (or snapshot/proof) the transition did not ask for.
+        const requestedCap = BigInt(String(transition.inputs?.spendCap ?? 0n));
+        if (spendCap !== requestedCap) {
+          return { valid: false, error: 'treasury configure spend cap does not match the transition input' };
+        }
+        const requestedProof = String(transition.inputs?.outcomeProofId ?? '');
+        const storedProof = getStateString(nextState, TREASURY_OUTCOME_PROOF_ID_PORT, '');
+        if (storedProof !== requestedProof) {
+          return { valid: false, error: 'treasury configure outcome proof does not match the transition input' };
+        }
+        return validateTreasurySnapshotRotation(previousState, nextState, 'configure');
       }
       case 'spend': {
         const outcomeProof = getStateString(previousState, TREASURY_OUTCOME_PROOF_ID_PORT, '');
@@ -592,17 +641,7 @@ export const TreasuryProgram: ChannelProgram = {
         return { valid: true };
       }
       case 'rotate_snapshot': {
-        const spent = getStateBigInt(nextState, TREASURY_SPENT_PORT, 0n);
-        if (spent !== 0n) return { valid: false, error: 'treasury rotate must reset spent' };
-        const previousCap = getStateBigInt(previousState, TREASURY_SPEND_CAP_PORT, 0n);
-        const nextCap = getStateBigInt(nextState, TREASURY_SPEND_CAP_PORT, 0n);
-        if (nextCap > previousCap) {
-          const proof = getStateString(nextState, TREASURY_OUTCOME_PROOF_ID_PORT, '');
-          if (proof === '') {
-            return { valid: false, error: 'treasury cap increase requires an outcome proof' };
-          }
-        }
-        return { valid: true };
+        return validateTreasurySnapshotRotation(previousState, nextState, 'rotate');
       }
       default:
         return { valid: false, error: `unsupported treasury action: ${transition.action}` };
@@ -618,7 +657,7 @@ export const MembershipProgram: ChannelProgram = {
       `LET ROOT=STATE(${MEMBERSHIP_MEMBER_ROOT_PORT})`,
       `LET POOL=STATE(${MEMBERSHIP_DIVIDEND_POOL_PORT})`,
       'ASSERT POOL GTE 0',
-    ], { domainId: options?.domainId });
+    ], { domainId: options?.domainId, contestDelayBlocks: options?.contestDelayBlocks });
   },
   buildStateVariables({ previousState, transition }: ChannelProgramBuildStateInput): StateValue[] {
     if (!transition) return [
@@ -706,7 +745,7 @@ export const AssetProgram: ChannelProgram = {
       'ASSERT A GTE 0',
       'ASSERT B GTE 0',
       'ASSERT A + B EQ TOTAL',
-    ], { domainId: options?.domainId });
+    ], { domainId: options?.domainId, contestDelayBlocks: options?.contestDelayBlocks });
   },
   buildStateVariables({ previousState, transition }: ChannelProgramBuildStateInput): StateValue[] {
     if (!transition) return [

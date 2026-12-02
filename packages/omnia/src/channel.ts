@@ -20,6 +20,7 @@ import type {
 import { buildAndHashEltooScript, deriveChannelDomain, scriptAddress, ELTOO_CONTEST_DELAY_BLOCKS } from './script.js';
 import {
   buildFundingTx,
+  channelDomainId,
   computeOmniaTxDigest,
   minimaOutputCoinIdsForDraft,
   omniaDraftToCanonicalMinimaBytes,
@@ -32,7 +33,7 @@ import { coinAmountAtoms } from './units.js';
 import { serializeOmniaWitness } from './witness.js';
 import { assessCapacity, WOTS_CAPACITY_TOTAL, flatSigningIndex } from './capacity.js';
 import { signState, validateStateForCoSign, verifyStateSignature } from './sign.js';
-import { ChannelStatusError, SigningIndexMonotonicityError } from './errors.js';
+import { ChannelStatusError, ChannelFundingPublishedError, SigningIndexMonotonicityError } from './errors.js';
 import { mergeClosePackages, verifyClosePackage } from './close-package.js';
 import { computeProgramUpdateDigestHex, resolveChannelProgram } from './program.js';
 import { enforceUpdateGuards, releaseUpdateGuard } from './guards.js';
@@ -124,6 +125,12 @@ export interface FinalizeChannelOpeningOptions {
    * active. Default 1; 0 only for tests that never touch a chain.
    */
   minConfirmations?: number;
+  /**
+   * R2-CH-5: how long to wait for the funding output to appear after the
+   * broadcast before returning an `opening` channel. Default 60s; 0 skips the
+   * wait (tests and hosts that reconcile asynchronously).
+   */
+  fundingCoinWaitMs?: number;
 }
 
 /**
@@ -314,10 +321,20 @@ export async function finalizeChannelOpening(
     });
   }
 
-  // OMN-167: the bytes being broadcast must match the digest the witness signed.
-  if (Buffer.from(computeOmniaTxDigest(plan.fundingDraft)).toString('hex')
-    !== Buffer.from(plan.fundingDigest).toString('hex')) {
-    throw new Error('funding draft does not match the signed funding digest');
+  // OMN-167 / R2-WIT-2: the bytes being broadcast must be the bytes the witness
+  // signed. Both sides derive from `plan.fundingDraft`, so re-derive the
+  // canonical bytes and compare them to what will be submitted — a plan whose
+  // `fundingTxBytes` were swapped for a different transaction would otherwise
+  // pass the digest check below and broadcast something the wallet never signed.
+  {
+    const expectedBytes = omniaDraftToCanonicalMinimaBytes(plan.fundingDraft);
+    if (!plan.fundingTxBytes || Buffer.from(expectedBytes).toString('hex') !== Buffer.from(plan.fundingTxBytes).toString('hex')) {
+      throw new Error('funding transaction bytes do not match the funding draft that was signed');
+    }
+    if (Buffer.from(computeOmniaTxDigest(plan.fundingDraft)).toString('hex')
+      !== Buffer.from(plan.fundingDigest).toString('hex')) {
+      throw new Error('funding draft does not match the signed funding digest');
+    }
   }
 
   let fundingTxId: string;
@@ -339,48 +356,64 @@ export async function finalizeChannelOpening(
     fundingTxId = broadcast.txpowid ?? Buffer.from(mined.txpowId).toString('hex');
   }
 
-  let fundingOnChain = await chainProvider.getCoin(plan.outputCoinId);
-  if (!fundingOnChain) {
-    const deadline = Date.now() + FUNDING_COIN_WAIT_MS;
-    while (!fundingOnChain && Date.now() < deadline) {
-      await new Promise((r) => setTimeout(r, 1000));
-      fundingOnChain = await chainProvider.getCoin(plan.outputCoinId);
-    }
-  }
-  // OMN-063: the initiating side applies the same finality bar as the receiver.
-  // Submission is not confirmation; an unobserved depth keeps the channel in
-  // 'opening' so no value can move against unconfirmed funding.
-  let fundingConfirmed = false;
-  if (fundingOnChain && !fundingOnChain.spent) {
-    const required = opts.minConfirmations ?? 1;
-    if (required > 0) {
-      try {
-        const tip = await chainProvider.getTip();
-        const confirmations = confirmationsAt(fundingOnChain, tip.block);
-        fundingConfirmed = confirmations !== null && confirmations >= required;
-      } catch {
-        fundingConfirmed = false;
+  // R2-CH-5: from here on the funding transaction is published. Any failure is
+  // no longer "the opening failed and may be retried" — a retry would fund a
+  // second channel and orphan the first. Every post-broadcast throw is therefore
+  // classified as published (not retryable) with the tx id attached.
+  try {
+    const waitMs = opts.fundingCoinWaitMs ?? FUNDING_COIN_WAIT_MS;
+    let fundingOnChain = await chainProvider.getCoin(plan.outputCoinId);
+    if (!fundingOnChain && waitMs > 0) {
+      const deadline = Date.now() + waitMs;
+      while (!fundingOnChain && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 1000));
+        fundingOnChain = await chainProvider.getCoin(plan.outputCoinId);
       }
-    } else {
-      fundingConfirmed = true;
     }
-  }
-  const initialStatus = fundingConfirmed ? 'active' : 'opening';
+    // OMN-063: the initiating side applies the same finality bar as the receiver.
+    // Submission is not confirmation; an unobserved depth keeps the channel in
+    // 'opening' so no value can move against unconfirmed funding.
+    let fundingConfirmed = false;
+    if (fundingOnChain && !fundingOnChain.spent) {
+      const required = opts.minConfirmations ?? 1;
+      if (required > 0) {
+        try {
+          const tip = await chainProvider.getTip();
+          const confirmations = confirmationsAt(fundingOnChain, tip.block);
+          fundingConfirmed = confirmations !== null && confirmations >= required;
+        } catch {
+          fundingConfirmed = false;
+        }
+      } else {
+        fundingConfirmed = true;
+      }
+    }
+    const initialStatus = fundingConfirmed ? 'active' : 'opening';
 
-  const channel: OmniaChannel = {
-    ...plan.channel,
-    fundingTxId,
-    ...(initialState
-      ? { latestState: initialState, currentSequence: initialState.sequence, balances: initialState.balances }
-      : {}),
-    status: initialStatus,
-    updatedAt: Date.now(),
-  };
-  const proposal: ChannelProposal = {
-    ...plan.proposal,
-    fundingTxId,
-  };
-  return { channel, proposal, fundingTxId };
+    const channel: OmniaChannel = {
+      ...plan.channel,
+      fundingTxId,
+      ...(initialState
+        ? { latestState: initialState, currentSequence: initialState.sequence, balances: initialState.balances }
+        : {}),
+      status: initialStatus,
+      updatedAt: Date.now(),
+    };
+    const proposal: ChannelProposal = {
+      ...plan.proposal,
+      fundingTxId,
+    };
+    return { channel, proposal, fundingTxId };
+  } catch (error) {
+    if (error instanceof ChannelFundingPublishedError) throw error;
+    throw new ChannelFundingPublishedError(
+      fundingTxId,
+      `funding transaction ${fundingTxId} was broadcast but the opening could not be completed: `
+      + `${error instanceof Error ? error.message : String(error)}. `
+      + 'Do not retry the open: reconcile the published transaction first.',
+      error,
+    );
+  }
 }
 
 export async function createChannel(
@@ -682,6 +715,35 @@ export async function acceptChannel(
     }
     if (normalizeDigest(coin.tokenid) !== normalizeDigest(proposal.tokenId ?? '0x00')) {
       throw new Error(`Funding coin token ${coin.tokenid} does not match proposal token ${proposal.tokenId}`);
+    }
+    // R2-SIGN-4 / R2-CH-4 / R2-SPL-6 (OMN-160): the funding coin must *be* this
+    // channel's coin, not merely a coin that sits on an address derived from the
+    // same participants. The acceptor re-derived the v2 script above; the coin
+    // must prove it carries that script's immutable domain (STATE(103)) and that
+    // it is a funding output (STATE(101) = 0), not a continuation of some other
+    // channel state. Without this a sibling channel — or any coin at the same
+    // address — can be presented as "the" funding for a channel whose state the
+    // acceptor then co-signs.
+    const expectedDomain = channelDomainId({ channelId: proposal.channelId, fundingScript: script });
+    if (expectedDomain !== undefined) {
+      const coinDomain = coinStateValue(coin, STATE_DOMAIN_PORT);
+      if (coinDomain === null) {
+        throw new Error(
+          `Funding coin ${proposal.fundingCoinId} carries no channel domain state (STATE(103)); `
+          + 'a v2 channel coin must pin the domain it was funded for',
+        );
+      }
+      if (normalizeDigest(coinDomain) !== normalizeDigest(expectedDomain)) {
+        throw new Error(
+          `Funding coin ${proposal.fundingCoinId} carries domain ${coinDomain}, not this channel's ${expectedDomain}`,
+        );
+      }
+    }
+    const fundingSequence = coinStateValue(coin, STATE_SEQUENCE_PORT);
+    if (fundingSequence !== null && Number(fundingSequence) !== 0) {
+      throw new Error(
+        `Funding coin ${proposal.fundingCoinId} carries sequence ${fundingSequence}; a funding output must be sequence 0`,
+      );
     }
     // Confirmation depth: `mmrentry` is an MMR leaf index, not a block height.
     // `created` is the block the coin was mined in; a missing/invalid value is

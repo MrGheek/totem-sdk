@@ -12,6 +12,7 @@ jest.mock('../channel.js', () => ({
   signChannelProposal: jest.fn(async (proposal: unknown) => proposal),
 }));
 jest.mock('../settlement.js', () => ({
+  ...jest.requireActual('../settlement.js'),
   proposeSettlement: jest.fn(),
   markChannelClosing: jest.fn((c: unknown) => ({ ...(c as object), status: 'closing_mutual' })),
   markChannelClosed: jest.fn((c: unknown) => ({ ...(c as object), status: 'closed' })),
@@ -20,6 +21,8 @@ jest.mock('../settlement.js', () => ({
 import { attachCounterpartySignature, buildChannelOpening, finalizeChannelOpening, updateState } from '../channel.js';
 import { proposeSettlement, markChannelClosed } from '../settlement.js';
 import { createRelayOmniaOperations } from '../relay-client.js';
+import { buildSettlementTx, serializeTxDraft } from '../transactions.js';
+import { atomsToAmount } from '@totemsdk/core';
 import type { OmniaSwarm, OmniaPeer } from '../messaging-types.js';
 import type { OmniaChannel } from '../types.js';
 
@@ -33,7 +36,13 @@ const markChannelClosedMock = markChannelClosed as jest.Mock;
 const localParticipant = { partyId: 'p1', publicKeyDigest: 'aa', addressIndex: 0 };
 const signer = { publicKeyDigest: 'aa', sign: jest.fn() };
 const leaseProvider = { reserveKeyUse: jest.fn(), releaseReservation: jest.fn() };
-const chainProvider = { broadcastTxPoW: jest.fn(), getCoins: jest.fn() } as never;
+const chainProviderMocks = {
+  broadcastTxPoW: jest.fn(),
+  getCoins: jest.fn(),
+  getTransaction: jest.fn(async (): Promise<unknown> => null),
+  getTip: jest.fn(async () => ({ block: 100, hash: '0x64' })),
+};
+const chainProvider = chainProviderMocks as never;
 
 function fakeSwarm(respond?: (message: unknown) => unknown) {
   let handler: ((message: unknown) => void) | undefined;
@@ -172,23 +181,87 @@ describe('RelayOmniaOperations', () => {
     expect(updateStateMock).not.toHaveBeenCalled();
   });
 
-  it('settle proposes a mutual settlement and marks the channel closed', async () => {
-    const channels = new Map([['c1', channel()]]);
+  it('settle broadcasts, records a pending settlement and never marks the channel closed (R2-SET-6)', async () => {
+    const channels = new Map<string, OmniaChannel>([['c1', channel()]]);
+    const settlementDraft = buildSettlementTx(
+      channel({ fundingAddress: '0x' + '11'.repeat(32), fundingScript: 'RETURN TRUE' }),
+      {
+        sequence: 1,
+        balances: { p1: 5n, p2: 15n },
+        pendingHTLCs: [],
+        stateVariables: [],
+        transactionHex: '',
+        signatures: {},
+        signingIndices: {},
+      },
+      { p1: '0x' + 'a1'.repeat(32), p2: '0x' + 'b2'.repeat(32) },
+    );
     proposeSettlementMock.mockResolvedValue({
-      settlementPayload: { txpowId: 't1', balances: { p1: 5n, p2: 15n } },
+      settlementPayload: {
+        txpowId: 't1',
+        sequence: 1,
+        balances: { p1: 5n, p2: 15n },
+        settlementTxHex: serializeTxDraft(settlementDraft),
+      },
       partialState: {},
     });
     const { operations } = ops(channels);
 
-    const result = (await operations.settle!({ channelId: 'c1' })) as { settlementTxId: string };
+    const result = (await operations.settle!({
+      channelId: 'c1',
+      broadcastProofs: { coinProofs: [new Uint8Array([1])], scriptProofs: [new Uint8Array([2])] },
+    })) as { settlementTxId: string; confirmed: boolean; status: string };
 
     expect(proposeSettlementMock).toHaveBeenCalledTimes(1);
-    expect(markChannelClosedMock).toHaveBeenCalled();
-    expect(channels.get('c1')?.status).toBe('closed');
+    // R2-SET-6: a broadcast is not a closure (OMN-172 was only fixed in the host).
+    expect(markChannelClosedMock).not.toHaveBeenCalled();
+    expect(channels.get('c1')?.status).toBe('closing_mutual');
+    expect(channels.get('c1')?.mutualClose?.settlementTxpowId).toBe('t1');
     expect(result.settlementTxId).toBe('t1');
+    expect(result.confirmed).toBe(false);
   });
 
-  it('refuses to close a live channel and records a closing one (OMN-168)', async () => {
+  it('settle passes canonical settlement addresses, never the raw publicKeyDigest (R2-SET-5)', async () => {
+    const channels = new Map<string, OmniaChannel>([['c1', channel()]]);
+    proposeSettlementMock.mockResolvedValue({
+      settlementPayload: {
+        txpowId: 't1',
+        sequence: 1,
+        balances: { p1: 5n, p2: 15n },
+        settlementTxHex: '0x00',
+      },
+      partialState: {},
+    });
+    const { operations } = ops(channels);
+
+    await operations.settle!({
+      channelId: 'c1',
+      broadcastProofs: { coinProofs: [new Uint8Array([1])], scriptProofs: [new Uint8Array([2])] },
+    });
+
+    const opts = proposeSettlementMock.mock.calls[0][2] as { partyAddresses: Record<string, string> };
+    expect(opts.partyAddresses.p1).not.toBe('aa');
+    expect(opts.partyAddresses.p2).not.toBe('bb');
+    // The canonical helper derives a spendable WOTS address from the digest.
+    expect(opts.partyAddresses.p1).toMatch(/^Mx|^0x/);
+  });
+
+  it('settle fails closed without wallet broadcast proofs and leaves the channel untouched', async () => {
+    const channels = new Map<string, OmniaChannel>([['c1', channel()]]);
+    const { operations } = ops(channels);
+
+    const result = (await operations.settle!({ channelId: 'c1' })) as {
+      success: boolean;
+      errorCode: string;
+    };
+
+    expect(result.success).toBe(false);
+    expect(result.errorCode).toBe('BROADCAST_PROOFS_REQUIRED');
+    expect(proposeSettlementMock).not.toHaveBeenCalled();
+    expect(channels.get('c1')?.status).toBe('active');
+  });
+
+  it('refuses to close a live channel and keeps a closing one closing (OMN-168 / R2-SIGN-8)', async () => {
     const live = new Map([['c1', channel()]]);
     const { operations } = ops(live);
     const refused = (await operations.closeChannel!({ channelId: 'c1' })) as {
@@ -199,11 +272,90 @@ describe('RelayOmniaOperations', () => {
     expect(refused.errorCode).toBe('CHANNEL_LIVE');
     expect(live.get('c1')?.status).toBe('active');
 
-    const closing = new Map([['c1', channel({ status: 'closing_mutual' })]]);
-    const { operations: closingOps } = ops(closing);
-    const result = (await closingOps.closeChannel!({ channelId: 'c1' })) as { success: boolean };
-    expect(result.success).toBe(true);
-    expect(closing.get('c1')?.status).toBe('closed');
+    // R2-SIGN-8: a unilateral close belongs to its own state machine; locally
+    // marking it closed strands the in-flight close and its funds.
+    const unilateral = new Map<string, OmniaChannel>([['c1', channel({ status: 'closing_unilateral' })]]);
+    const { operations: unilateralOps } = ops(unilateral);
+    const stranded = (await unilateralOps.closeChannel!({ channelId: 'c1' })) as {
+      success: boolean;
+      errorCode: string;
+    };
+    expect(stranded.success).toBe(false);
+    expect(stranded.errorCode).toBe('UNILATERAL_CLOSE_IN_PROGRESS');
+    expect(unilateral.get('c1')?.status).toBe('closing_unilateral');
+  });
+
+  it('closes a cooperative channel only once the signed settlement is confirmed (R2-SET-6)', async () => {
+    const settlementDraft = buildSettlementTx(
+      channel({ fundingAddress: '0x' + '11'.repeat(32), fundingScript: 'RETURN TRUE' }),
+      {
+        sequence: 1,
+        balances: { p1: 5n, p2: 15n },
+        pendingHTLCs: [],
+        stateVariables: [],
+        transactionHex: '',
+        signatures: {},
+        signingIndices: {},
+      },
+      { p1: '0x' + 'a1'.repeat(32), p2: '0x' + 'b2'.repeat(32) },
+    );
+    const settlementHex = serializeTxDraft(settlementDraft);
+    const closing = channel({
+      status: 'closing_mutual',
+      mutualClose: {
+        channelId: 'c1',
+        sequence: 1,
+        settlementTxHex: settlementHex,
+        settlementTxpowId: 't1',
+        status: 'broadcast',
+      },
+    });
+    const channels = new Map<string, OmniaChannel>([['c1', closing]]);
+    const { operations } = ops(channels);
+
+    // Not visible yet: the channel stays closing.
+    chainProviderMocks.getTransaction.mockResolvedValueOnce(null);
+    const unseen = (await operations.closeChannel!({ channelId: 'c1' })) as {
+      success: boolean;
+      errorCode: string;
+    };
+    expect(unseen.success).toBe(false);
+    expect(unseen.errorCode).toBe('SETTLEMENT_UNCONFIRMED');
+    expect(channels.get('c1')?.status).toBe('closing_mutual');
+
+    // A confirmed transaction that pays the wrong outputs is not the settlement.
+    chainProviderMocks.getTransaction.mockResolvedValueOnce({
+      txpowid: 't1',
+      block: 95,
+      inputs: [{ coinId: '0x' + '11'.repeat(32) }],
+      outputs: [{ address: '0x' + 'ff'.repeat(32), amount: atomsToAmount(20n), tokenId: '0x00' }],
+    });
+    const wrongOutputs = (await operations.closeChannel!({ channelId: 'c1' })) as {
+      success: boolean;
+      errorCode: string;
+    };
+    expect(wrongOutputs.success).toBe(false);
+    expect(wrongOutputs.errorCode).toBe('SETTLEMENT_UNCONFIRMED');
+
+    // The signed outputs, confirmed: now the channel closes.
+    chainProviderMocks.getTransaction.mockResolvedValueOnce({
+      txpowid: 't1',
+      block: 95,
+      inputs: [{ coinId: '0x' + '11'.repeat(32) }],
+      outputs: settlementDraft.outputs.map((output) => ({
+        address: output.address,
+        amount: atomsToAmount(output.amount),
+        tokenId: output.tokenId,
+      })),
+    });
+    chainProviderMocks.getTip.mockResolvedValueOnce({ block: 96, hash: '0x60' });
+    const closed = (await operations.closeChannel!({ channelId: 'c1' })) as {
+      success: boolean;
+      status: string;
+    };
+    expect(closed.success).toBe(true);
+    expect(channels.get('c1')?.status).toBe('closed');
+    expect(channels.get('c1')?.mutualClose?.status).toBe('confirmed');
   });
 
   it('throws on an unknown channel', async () => {

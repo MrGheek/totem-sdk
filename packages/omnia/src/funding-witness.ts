@@ -2,9 +2,11 @@ import { buildScriptProof, bytesToHex, hexToBytes } from '@totemsdk/core';
 import type { ChainStateProvider } from '@totemsdk/chain-provider';
 import type { WotsLeaseProvider } from '@totemsdk/wots-lease';
 import type { ChannelOpeningPlan } from './channel.js';
-import type { ChannelSigner } from './types.js';
+import type { ChannelSigner, OmniaTxDraft } from './types.js';
 import { serializeOmniaWitness } from './witness.js';
-import { computeOmniaTxDigest } from './transactions.js';
+import { computeOmniaTxDigest, omniaDraftToCanonicalMinimaBytes, toRawMinima } from './transactions.js';
+import { resolveChannelProgram } from './program.js';
+import { scriptAddress } from './script.js';
 
 export interface FundingWitnessBuilderInput {
   plan: ChannelOpeningPlan;
@@ -44,25 +46,146 @@ export interface WalletFundingWitnessBuilderOptions {
   purpose?: string;
 }
 
+function normalizeHex(value: string): string {
+  return String(value).replace(/^0x/i, '').toLowerCase();
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+/**
+ * R2-WIT-2: recompute the channel script from the channel's own terms.
+ *
+ * The old builder compared `plan.fundingDigest` with the digest of
+ * `plan.fundingDraft` — both fields of the same dApp-supplied object — so the
+ * check proved nothing, and it was skipped entirely when `fundingDraft` was
+ * absent. A dApp could hand the wallet a plan whose funding transaction paid an
+ * arbitrary address. The wallet can rebuild the script from the participants,
+ * contest delay and channel id it is being asked to fund; the address it signs
+ * for must be that script's address.
+ */
+function assertPlanScriptMatchesChannelTerms(plan: ChannelOpeningPlan, signerDigest: string): void {
+  const { channel } = plan;
+  if (channel.parties.length !== 2) {
+    throw new Error('funding plan must contain exactly two channel participants');
+  }
+  if (!channel.parties.some((party) => normalizeHex(party.publicKeyDigest) === normalizeHex(signerDigest))) {
+    throw new Error('funding plan channel does not include this wallet as a participant');
+  }
+  const program = resolveChannelProgram({ id: channel.programId, version: channel.programVersion });
+  let expectedScripts: string[];
+  try {
+    expectedScripts = [
+      program.buildScript(channel.parties, {
+        contestDelayBlocks: channel.contestDelayBlocks,
+        domainId: channel.channelId,
+      }),
+      // A legacy v1 channel has no domain pin; the address check below still has
+      // to be the script address the plan claims.
+      program.buildScript(channel.parties, { contestDelayBlocks: channel.contestDelayBlocks }),
+    ];
+  } catch (error) {
+    throw new Error(
+      `funding plan channel terms cannot be rebuilt: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  if (!plan.fundingScript) throw new Error('funding plan has no channel script');
+  const address = scriptAddress(plan.fundingScript);
+  const expected = expectedScripts.map((script) => scriptAddress(script));
+  if (!expected.includes(address)) {
+    throw new Error('funding plan address does not derive from the channel terms');
+  }
+  if (normalizeHex(address) !== normalizeHex(plan.fundingAddress)) {
+    throw new Error('funding plan fundingAddress does not match its funding script');
+  }
+}
+
+/**
+ * R2-WIT-2: the draft the wallet signs must be the channel funding it was
+ * promised: one input (the wallet's coin), one channel output for the channel
+ * total, and change only back to the funding coin's own address.
+ */
+function assertFundingDraftShape(plan: ChannelOpeningPlan): OmniaTxDraft {
+  const draft = plan.fundingDraft;
+  if (!draft) throw new Error('funding plan has no funding draft to sign');
+  if (draft.type !== 'funding') throw new Error(`funding plan draft is a '${draft.type}' transaction`);
+  if (draft.inputs.length !== 1) {
+    throw new Error(`funding draft must spend exactly one coin, got ${draft.inputs.length}`);
+  }
+  const input = draft.inputs[0];
+  if (normalizeHex(input.coinId) !== normalizeHex(plan.inputCoinId)) {
+    throw new Error('funding draft does not spend the wallet funding coin');
+  }
+  const { channel } = plan;
+  const expectedTotal = toRawMinima(channel.totalValue, channel.tokenScale ?? 0);
+  const tokenId = channel.tokenId ?? '0x00';
+  const channelOutputs = draft.outputs.filter(
+    (output) => normalizeHex(output.address) === normalizeHex(plan.fundingAddress),
+  );
+  if (channelOutputs.length !== 1) {
+    throw new Error('funding draft must create exactly one channel output');
+  }
+  const channelOutput = channelOutputs[0];
+  if (channelOutput.amount !== expectedTotal) {
+    throw new Error(
+      `funding draft channel output is ${channelOutput.amount.toString()} atoms, expected ${expectedTotal.toString()}`,
+    );
+  }
+  if (normalizeHex(channelOutput.tokenId) !== normalizeHex(tokenId)) {
+    throw new Error('funding draft channel output pays the wrong token');
+  }
+  if (!input.address) throw new Error('funding draft input has no address');
+  let outputTotal = 0n;
+  for (const output of draft.outputs) {
+    outputTotal += output.amount;
+    if (output === channelOutput) continue;
+    // Change is the only other permitted output, and it must return to the coin
+    // that funded the draft — never to an address the dApp chose.
+    if (normalizeHex(output.address) !== normalizeHex(input.address)) {
+      throw new Error('funding draft creates an output to an address that is not the funding coin owner');
+    }
+  }
+  if (outputTotal !== input.amount) {
+    throw new Error('funding draft does not conserve its input value');
+  }
+  return draft;
+}
+
 /**
  * Reference wallet funding-witness builder.
  *
  * The wallet signs the exact funding digest produced by `buildChannelOpening`
  * and supplies the coin proof + address script. The lease is committed on
  * success and burned on failure, so a failed open never reuses a WOTS leaf.
+ *
+ * R2-WIT-2: every field the wallet trusts is re-derived here — the channel
+ * script from the channel terms, the transaction shape from the channel total,
+ * and the broadcast bytes from the draft the digest covers. Nothing is checked
+ * against itself.
  */
 export function createWalletFundingWitnessBuilder(
   options: WalletFundingWitnessBuilderOptions,
 ): FundingWitnessBuilder {
   return {
     async build({ plan }) {
-      // OMN-167: sign only a digest the plan's own draft derives.
-      if (plan.fundingDraft) {
-        const expected = Buffer.from(computeOmniaTxDigest(plan.fundingDraft)).toString('hex');
-        if (expected !== Buffer.from(plan.fundingDigest).toString('hex')) {
-          throw new Error('funding plan digest does not match its draft');
-        }
+      assertPlanScriptMatchesChannelTerms(plan, options.signer.publicKeyDigest);
+      const draft = assertFundingDraftShape(plan);
+      // The bytes that will be broadcast must be the bytes the digest covers.
+      // `finalizeChannelOpening` submits `plan.fundingTxBytes`; if those bytes
+      // differ from the (verified) draft, the wallet would sign one transaction
+      // and broadcast another.
+      const draftBytes = omniaDraftToCanonicalMinimaBytes(draft);
+      if (!plan.fundingTxBytes || !sameBytes(draftBytes, plan.fundingTxBytes)) {
+        throw new Error('funding plan transaction bytes do not match its funding draft');
       }
+      const expectedDigest = Buffer.from(computeOmniaTxDigest(draft)).toString('hex');
+      if (expectedDigest !== Buffer.from(plan.fundingDigest).toString('hex')) {
+        throw new Error('funding plan digest does not match its funding draft');
+      }
+
       const purpose = options.purpose ?? 'channel-funding';
       const reservation = await options.leaseProvider.reserveKeyUse({
         treeId: `omnia-channel-${plan.channel.channelId}`,
@@ -75,6 +198,11 @@ export function createWalletFundingWitnessBuilder(
           options.proofs.getCoinProof(plan.inputCoinId, reservation.leaseToken),
           options.proofs.getFundingScript(plan.inputCoinId),
         ]);
+        // The change output returns to this script's address: prove the script
+        // the provider returned really is the funding coin's owner script.
+        if (normalizeHex(scriptAddress(fundingScript)) !== normalizeHex(draft.inputs[0].address)) {
+          throw new Error('funding script does not belong to the funding coin');
+        }
 
         const signature = await options.signer.sign(plan.fundingDigest, reservation.indices);
         await options.leaseProvider.commitKeyUse(reservation.reservationId, bytesToHex(plan.fundingDigest));

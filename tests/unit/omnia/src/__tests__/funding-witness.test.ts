@@ -1,20 +1,54 @@
 import {
+  buildChannelOpening,
   createWalletFundingWitnessBuilder,
   type ChannelOpeningPlan,
   type ChannelSigner,
   type FundingProofProvider,
 } from '../index';
 import { createRelayOmniaOperations } from '../relay-client';
+import { scriptAddress } from '../script';
+import { atomsToAmount } from '@totemsdk/core';
 import type { WotsLeaseProvider } from '@totemsdk/wots-lease';
+import type { ChannelParticipant } from '../types';
 
-const DIGEST = new Uint8Array(32).fill(7);
+const ALICE_PKD = 'aabbccddaabbccddaabbccddaabbccddaabbccddaabbccddaabbccddaabbccdd';
+const BOB_PKD = '1122334411223344112233441122334411223344112233441122334411223344';
 
-function fakePlan(): ChannelOpeningPlan {
-  return {
-    channel: { channelId: '0xchannel' },
-    fundingDigest: DIGEST,
-    inputCoinId: '0xcoin',
-  } as unknown as ChannelOpeningPlan;
+const alice: ChannelParticipant = { partyId: 'alice', publicKeyDigest: ALICE_PKD, addressIndex: 0 };
+const bob: ChannelParticipant = { partyId: 'bob', publicKeyDigest: BOB_PKD, addressIndex: 1 };
+
+const FUNDING_COIN_ID = '0x' + 'cc'.repeat(32);
+/** The wallet's own coin script (unrelated to the channel script). */
+const FUNDING_COIN_SCRIPT = 'RETURN TRUE';
+const FUNDING_COIN_ADDRESS = scriptAddress(FUNDING_COIN_SCRIPT);
+
+/**
+ * A real opening plan built from the channel terms. The witness builder
+ * re-derives the script, draft and transaction bytes from these fields, so the
+ * fixture has to be self-consistent (R2-WIT-2).
+ */
+async function realPlan(): Promise<ChannelOpeningPlan> {
+  const chainProvider = {
+    getCoin: async (coinId: string) => (coinId === FUNDING_COIN_ID
+      ? {
+        coinid: coinId,
+        amount: atomsToAmount(20n),
+        address: FUNDING_COIN_ADDRESS,
+        tokenid: '0x00',
+        spent: false,
+      }
+      : null),
+  };
+  return buildChannelOpening(
+    {
+      localParty: alice,
+      remoteParty: bob,
+      localAmount: 10n,
+      remoteAmount: 10n,
+      fundingCoinId: FUNDING_COIN_ID,
+    },
+    chainProvider as never,
+  );
 }
 
 function fakeLeaseProvider() {
@@ -45,22 +79,23 @@ function fakeLeaseProvider() {
   return { provider, reservations, commits, commitBindings, burns };
 }
 
-function fakeProofs(): FundingProofProvider {
+function fakeProofs(script: string): FundingProofProvider {
   return {
     async getCoinProof() {
       return new Uint8Array([1, 2, 3]);
     },
     async getFundingScript() {
-      return 'RETURN TRUE';
+      return script;
     },
   };
 }
 
 describe('wallet funding witness builder', () => {
   test('signs the funding digest, commits the lease and returns witness bytes', async () => {
+    const plan = await realPlan();
     const signed: Uint8Array[] = [];
     const signer: ChannelSigner = {
-      publicKeyDigest: '0xsigner',
+      publicKeyDigest: ALICE_PKD,
       async sign(payload) {
         signed.push(payload);
         return new Uint8Array([9, 9, 9]);
@@ -70,28 +105,30 @@ describe('wallet funding witness builder', () => {
     const builder = createWalletFundingWitnessBuilder({
       signer,
       leaseProvider: lease.provider,
-      proofs: fakeProofs(),
+      proofs: fakeProofs(FUNDING_COIN_SCRIPT),
     });
 
     const result = await builder.build({
-      plan: fakePlan(),
-      fundingCoinId: '0xcoin',
+      plan,
+      fundingCoinId: plan.inputCoinId,
       localAmount: 10n,
       remoteAmount: 10n,
     });
 
     expect(signed).toHaveLength(1);
-    expect(Buffer.from(signed[0]).equals(Buffer.from(DIGEST))).toBe(true);
+    expect(Buffer.from(signed[0]).equals(Buffer.from(plan.fundingDigest))).toBe(true);
     expect(lease.commits).toEqual(['res-1']);
-    expect(lease.commitBindings).toEqual([Buffer.from(DIGEST).toString('hex')]);
+    expect(lease.commitBindings[0].toLowerCase())
+      .toBe(Buffer.from(plan.fundingDigest).toString('hex'));
     expect(lease.burns).toEqual([]);
     expect(result.fundingWitnessBytes.length).toBeGreaterThan(0);
   });
 
   test('passes the lease token to the coin-proof provider', async () => {
+    const plan = await realPlan();
     const seen: Array<string | undefined> = [];
     const signer: ChannelSigner = {
-      publicKeyDigest: '0xsigner',
+      publicKeyDigest: ALICE_PKD,
       async sign() {
         return new Uint8Array([9]);
       },
@@ -106,14 +143,14 @@ describe('wallet funding witness builder', () => {
           return new Uint8Array([1]);
         },
         async getFundingScript() {
-          return 'RETURN TRUE';
+          return FUNDING_COIN_SCRIPT;
         },
       },
     });
 
     await builder.build({
-      plan: fakePlan(),
-      fundingCoinId: '0xcoin',
+      plan,
+      fundingCoinId: plan.inputCoinId,
       localAmount: 10n,
       remoteAmount: 10n,
     });
@@ -122,8 +159,9 @@ describe('wallet funding witness builder', () => {
   });
 
   test('burns the lease when signing fails', async () => {
+    const plan = await realPlan();
     const signer: ChannelSigner = {
-      publicKeyDigest: '0xsigner',
+      publicKeyDigest: ALICE_PKD,
       async sign() {
         throw new Error('signing rejected');
       },
@@ -132,13 +170,13 @@ describe('wallet funding witness builder', () => {
     const builder = createWalletFundingWitnessBuilder({
       signer,
       leaseProvider: lease.provider,
-      proofs: fakeProofs(),
+      proofs: fakeProofs(FUNDING_COIN_SCRIPT),
     });
 
     await expect(
       builder.build({
-        plan: fakePlan(),
-        fundingCoinId: '0xcoin',
+        plan,
+        fundingCoinId: plan.inputCoinId,
         localAmount: 10n,
         remoteAmount: 10n,
       }),
@@ -146,6 +184,46 @@ describe('wallet funding witness builder', () => {
 
     expect(lease.commits).toEqual([]);
     expect(lease.burns).toEqual(['res-1']);
+  });
+
+  test('refuses a plan that pays the funding coin to a third party (R2-WIT-2)', async () => {
+    const plan = await realPlan();
+    const attacker = '0x' + 'ee'.repeat(32);
+    const tampered: ChannelOpeningPlan = {
+      ...plan,
+      fundingDraft: {
+        ...plan.fundingDraft,
+        outputs: plan.fundingDraft.outputs.map((output, index) => (
+          index === 0 ? { ...output, address: attacker } : output
+        )),
+      },
+    };
+    const builder = createWalletFundingWitnessBuilder({
+      signer: { publicKeyDigest: ALICE_PKD, sign: async () => new Uint8Array([9]) },
+      leaseProvider: fakeLeaseProvider().provider,
+      proofs: fakeProofs(FUNDING_COIN_SCRIPT),
+    });
+
+    await expect(builder.build({ plan: tampered, fundingCoinId: plan.inputCoinId, localAmount: 10n, remoteAmount: 10n }))
+      .rejects.toThrow(/does not spend the wallet funding coin|channel output/);
+  });
+
+  test('refuses a plan whose channel script is not derived from its terms (R2-WIT-2)', async () => {
+    const plan = await realPlan();
+    const otherScript = plan.fundingScript.replace('RETURN TRUE', 'RETURN FALSE');
+    const tampered: ChannelOpeningPlan = {
+      ...plan,
+      fundingScript: `${otherScript}\n;`,
+      fundingAddress: scriptAddress(`${otherScript}\n;`),
+    };
+    const builder = createWalletFundingWitnessBuilder({
+      signer: { publicKeyDigest: ALICE_PKD, sign: async () => new Uint8Array([9]) },
+      leaseProvider: fakeLeaseProvider().provider,
+      proofs: fakeProofs(FUNDING_COIN_SCRIPT),
+    });
+
+    await expect(builder.build({ plan: tampered, fundingCoinId: plan.inputCoinId, localAmount: 10n, remoteAmount: 10n }))
+      .rejects.toThrow(/does not derive from the channel terms/);
   });
 });
 

@@ -27,6 +27,7 @@ import {
 import type {
   OmniaChannel,
   ChannelProposal,
+  ChannelParticipant,
   SignedChannelState,
   ChannelSigner,
   SettlementPayload,
@@ -138,6 +139,20 @@ export interface OmniaIntegrationConfig {
     get<T>(key: string): Promise<T | null> | T | null;
     set<T>(key: string, value: T): Promise<void> | void;
   };
+  /**
+   * R2-CON-6: conditional (compare-and-set) store used to reserve
+   * `(channel, sequence)` for exactly one settlement digest. `@totemsdk/storage`
+   * `CasStore.conditionalUpdate` fits; the durable journal/adapters in that
+   * package provide it. Without it, conflicting settlements are still serialized
+   * inside one process but not across processes or restarts.
+   */
+  settlementCasStore?: import('@totemsdk/storage').CasStore;
+  /**
+   * R2-CON-6: require the durable CAS reservation above. When true and no
+   * `settlementCasStore` is configured, settlement signing fails closed instead
+   * of relying on the in-process lock.
+   */
+  requireDurableSettlementReplay?: boolean;
   /**
    * Factory coordination messages (FACTORY_PROPOSAL/ACCEPT, FACTORY_CLOSE_*).
    * The host supplies these handlers (it owns the factory SDK + lease bundles);
@@ -469,7 +484,47 @@ function sameAllocation(
     actualKeys[index] === key && actual[key] === expected[key]);
 }
 
+function sameHex(left: string | undefined, right: string | undefined): boolean {
+  if (left === undefined || right === undefined) return left === right;
+  return left.replace(/^0x/i, '').toLowerCase() === right.replace(/^0x/i, '').toLowerCase();
+}
+
+/**
+ * R2-CH-7: party identity is part of the opening terms.
+ *
+ * The idempotent-replay comparison checked amounts, script, coin and token but
+ * not the parties' transport identity, so a replayed CHANNEL_PROPOSAL for an
+ * existing channel could swap `transportPubkey` (or the settlement address) and
+ * still be accepted as "the same terms" — re-binding the local integration to a
+ * different transport identity. Every identity field that
+ * `channelProposalDigest()` signs is compared here.
+ */
+function sameParticipant(actual: ChannelParticipant | undefined, proposed: ChannelParticipant): boolean {
+  if (!actual) return false;
+  return actual.partyId === proposed.partyId
+    && sameHex(actual.publicKeyDigest, proposed.publicKeyDigest)
+    && actual.addressIndex === proposed.addressIndex
+    && sameHex(actual.settlementAddress, proposed.settlementAddress)
+    && sameHex(actual.transportPubkey, proposed.transportPubkey);
+}
+
 async function _handleChannelProposal(
+  peer: OmniaPeer,
+  msg: OmniaMessage,
+  store: ChannelStore,
+  config: OmniaIntegrationConfig,
+  bindPeer: boolean,
+): Promise<void> {
+  // R2-CON-10: the existing-channel check and the store write are separated by
+  // `await acceptChannel(...)`. Two concurrent proposals for one id both saw an
+  // empty store and both opened the channel; the second overwrote the first.
+  // Serialize the whole decision per channel id.
+  const proposedId = (msg.payload as { channelId?: unknown } | undefined)?.channelId;
+  const lockKey = typeof proposedId === 'string' && proposedId.length > 0 ? proposedId : msg.channelId;
+  return withChannelSerialization(config, lockKey, () => _handleChannelProposalLocked(peer, msg, store, config, bindPeer));
+}
+
+async function _handleChannelProposalLocked(
   peer: OmniaPeer,
   msg: OmniaMessage,
   store: ChannelStore,
@@ -496,8 +551,8 @@ async function _handleChannelProposal(
       const originalAllocation = existing.openingBalances
         ?? (existing.currentSequence === 0 ? existing.balances : existing.stateLog.find((entry) => entry.event === 'open')?.balances);
       const sameParties = existing.parties.length === 2
-        && existing.parties.some((party) => party.partyId === localPartyId)
-        && existing.parties.some((party) => party.partyId === remotePartyId);
+        && sameParticipant(existing.parties.find((party) => party.partyId === localPartyId), proposal.localParty)
+        && sameParticipant(existing.parties.find((party) => party.partyId === remotePartyId), proposal.remoteParty);
       const sameTerms = sameParties
         && existing.fundingCoinId === proposal.fundingCoinId
         && existing.fundingScript === proposal.fundingScript
@@ -578,6 +633,25 @@ async function _handleStateUpdate(
   store: ChannelStore,
   config: OmniaIntegrationConfig,
 ): Promise<void> {
+  // R2-SIGN-7 / R2-CON-7: the channel snapshot, the verification against it,
+  // the consent decision and the signing must all happen under one per-channel
+  // critical section. Previously the store read, `verifyStateForCoSign` and the
+  // policy ran before the serialization gate, so two concurrent deliveries both
+  // verified against the *same* pre-update snapshot and then both signed — either
+  // two co-signatures for one sequence (eltoo double-spend) or a WOTS leaf burned
+  // on a state the guard then rejected. The reply-cache lookup has to be inside
+  // the section too, otherwise two identical deliveries both miss the cache and
+  // each reserve a fresh pair of leaves.
+  return withChannelSerialization(config, msg.channelId, () =>
+    _handleStateUpdateSerialized(peer, msg, store, config));
+}
+
+async function _handleStateUpdateSerialized(
+  peer: OmniaPeer,
+  msg: OmniaMessage,
+  store: ChannelStore,
+  config: OmniaIntegrationConfig,
+): Promise<void> {
   const channel = store.get(msg.channelId);
   if (!channel) {
     _sendError(peer, msg.channelId, msg.nonce, `Unknown channel: ${msg.channelId}`);
@@ -589,7 +663,8 @@ async function _handleStateUpdate(
 
   // OMN-048: an identical retry gets the recorded reply; it must not reserve a
   // second pair of WOTS leaves for the same sequence and commitment.
-  const cachedReply = stateReplyCache(config).get(stateRequestKey(msg.channelId, signedState));
+  const requestKey = stateRequestKey(msg.channelId, signedState);
+  const cachedReply = stateReplyCache(config).get(requestKey);
   if (cachedReply) {
     await peer.sendMessage({
       type: 'ACK',
@@ -657,8 +732,6 @@ async function _handleStateUpdate(
   }
 
   if (config.leaseProvider) {
-    const requestKey = stateRequestKey(msg.channelId, signedState);
-    return await withChannelSerialization(config, msg.channelId, async () => {
     try {
       const partialState = await signState(
         channelForState,
@@ -732,9 +805,6 @@ async function _handleStateUpdate(
       _sendError(peer, msg.channelId, msg.nonce, `signState failed: ${String(err)}`);
       return;
     }
-    });
-  } else {
-    _sendAck(peer, msg.channelId, msg.nonce);
   }
 
   const updatedChannel: OmniaChannel = {
@@ -745,7 +815,7 @@ async function _handleStateUpdate(
     updatedAt: Date.now(),
   };
   store.set(msg.channelId, updatedChannel);
-
+  _sendAck(peer, msg.channelId, msg.nonce);
   config.onStateUpdated?.(updatedChannel, peer);
 }
 
@@ -879,14 +949,71 @@ async function _handleSettlementProposal(
   store: ChannelStore,
   config: OmniaIntegrationConfig,
 ): Promise<void> {
-  const channel = store.get(msg.channelId);
-
-  if (config.leaseProvider && !channel) {
+  if (!config.leaseProvider) {
+    config.onSettlementProposed?.(msg.payload, peer);
+    _sendAck(peer, msg.channelId, msg.nonce);
+    return;
+  }
+  if (!store.get(msg.channelId)) {
     _sendError(peer, msg.channelId, msg.nonce, `Unknown channel: ${msg.channelId}`);
     return;
   }
+  // R2-CON-6: the replay check, the sequence reservation and the signature were
+  // separate steps, so two conflicting settlements at one sequence could both
+  // pass the check and both be co-signed (two valid closes for one state). The
+  // whole decision runs under one per-channel lock, and the sequence is reserved
+  // with a compare-and-set write before the signer is invoked.
+  return withChannelSerialization(config, `settlement:${msg.channelId}`, () =>
+    _handleSettlementProposalLocked(peer, msg, store, config));
+}
 
-  if (config.leaseProvider && channel) {
+/**
+ * R2-CON-6: atomically claim `(channel, sequence)` for one settlement digest.
+ *
+ * The in-process lock above already prevents a concurrent double-sign inside one
+ * process. Cross-process (or cross-restart) atomicity needs a conditional store:
+ * `CasStore.conditionalUpdate` applies the claim only if the sequence is unused
+ * or already carries the same digest. When a durable guarantee is required and no
+ * CAS store is configured the request fails closed rather than signing.
+ */
+async function reserveSettlementSequence(
+  config: OmniaIntegrationConfig,
+  seqKey: string,
+  digest: string,
+): Promise<void> {
+  const store = config.settlementCasStore;
+  if (!store) {
+    if (config.requireDurableSettlementReplay) {
+      throw new Error(
+        'settlement signing requires a durable conditional (CAS) store; '
+        + 'configure settlementCasStore or drop requireDurableSettlementReplay',
+      );
+    }
+    return;
+  }
+  const result = await store.conditionalUpdate<{ digest: string }>(
+    `omnia:settlement-seq:${seqKey}`,
+    (current) => {
+      if (current === null || canonicalSettlementDigest(current.digest) === digest) {
+        return { next: { digest } };
+      }
+      return { abort: 'conflicting settlement for the same channel and sequence' };
+    },
+  );
+  if (!result.applied) {
+    throw new Error('conflicting settlement request for the same channel and sequence');
+  }
+}
+
+async function _handleSettlementProposalLocked(
+  peer: OmniaPeer,
+  msg: OmniaMessage,
+  store: ChannelStore,
+  config: OmniaIntegrationConfig,
+): Promise<void> {
+  const channel = store.get(msg.channelId);
+
+  if (channel) {
     const payload = msg.payload as Partial<SettlementSigningRequest> & { signRequest?: boolean };
     // Cooperative close: the initiator asks us to co-sign a specific settlement
     // draft (both signatures are required by the eltoo MULTISIG(2 …) branch).
@@ -917,6 +1044,10 @@ async function _handleSettlementProposal(
           });
           return;
         }
+
+        // R2-CON-6: claim the sequence before spending a leaf. Two conflicting
+        // settlements at one sequence would otherwise both be signed.
+        await reserveSettlementSequence(config, seqKey, digest);
 
         const coSig = await signSettlementRequest(
           channel,
@@ -999,6 +1130,10 @@ async function _handleSettlementProposal(
           });
           return;
         }
+        // R2-CON-6: claim this sequence for this digest before `proposeSettlement`
+        // reserves its leaf; a conflicting settlement at the same sequence is
+        // refused here rather than signed.
+        await reserveSettlementSequence(config, identity.seqKey, identity.digest);
       }
 
       const { settlementPayload, partialState } = await proposeSettlement(

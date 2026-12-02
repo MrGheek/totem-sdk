@@ -25,6 +25,52 @@ promoted to a qualified stable.
   validation (`ProgramCompositionV1`), manifests for all 8 built-in programs,
   and the meter→treasury→payment composition planner.
 
+### Fixed — audit round 2 (R2)
+
+- Settlement confirmation binds the observed transaction to the signed
+  settlement draft (outputs, amounts and token), not just to the update coin it
+  spends (R2-SET-4).
+- Cooperative close on the relay client no longer marks the channel closed on
+  broadcast: `settle()` requires the wallet's broadcast proofs, records a
+  pending settlement, and `closeChannel()` closes only against a confirmed,
+  output-matched settlement. A unilateral close in progress is never marked
+  closed locally (R2-SET-6, R2-SIGN-8). Relay settlement keeps passing canonical
+  spendable addresses, never the raw `publicKeyDigest` (R2-SET-5).
+- `createRelayOmniaClient` wires the wallet signer, lease provider, chain
+  provider and settlement address into the inbound integration, so the wallet
+  actually co-signs and enforces the proposal/settlement bindings (R2-SIGN-3).
+- `acceptChannel` reads the funding coin's `STATE(103)` domain and `STATE(101)`
+  sequence, so a coin from a sibling channel (or a continuation) cannot be
+  presented as the funding for a v2 channel (OMN-160 / R2-SIGN-4, R2-CH-4,
+  R2-SPL-6).
+- The local signing path runs the program validator before reserving a lease, and
+  `recordMeterReading` charges at the rate agreed in the channel state instead of
+  a caller-supplied price: a `unitPrice` argument that disagrees with `STATE(132)`
+  is now refused (R2-SIGN-5).
+- Inbound `STATE_UPDATE` and `SETTLEMENT_PROPOSAL` handlers read, verify,
+  police and sign inside one per-channel critical section; duplicate deliveries
+  are deduped under the same lock and conflicting settlements are refused with a
+  CAS sequence reservation (`CasStore.conditionalUpdate` from
+  `@totemsdk/storage`) (R2-SIGN-7, R2-CON-6, R2-CON-7).
+- Concurrent `CHANNEL_PROPOSAL`s for one channel id are serialized, and the
+  idempotent-replay comparison covers the parties' transport identity and
+  settlement addresses (R2-CON-10, R2-CH-7).
+- A single update can no longer claim a wholesale sequence jump: the advance is
+  bounded by `MAX_SEQUENCE_ADVANCE` (64 states per update) on both the signing
+  and the co-sign path (R2-CH-3).
+- A failure after the funding transaction is published raises
+  `ChannelFundingPublishedError` (`retryable: false`) instead of a retryable
+  opening failure (R2-CH-5).
+- The wallet funding-witness builder re-derives the channel script, the
+  transaction shape and the broadcast bytes from the channel terms instead of
+  comparing the plan's digest to the plan's own draft (R2-WIT-2).
+- Treasury `configure` applies the `rotate_snapshot` guards, so the spend cap
+  cannot be raised and the spend counter reset without an outcome proof
+  (R2-WIT-3).
+- Injected channel programs (counter, meter, HTLC, vault, treasury, membership,
+  asset) embed the caller's `contestDelayBlocks` instead of the module default
+  (R2-WIT-4).
+
 ## [5.0.1] - 2026-11-28
 
 ### Fixed

@@ -50,6 +50,7 @@
     "@totemsdk/core": "workspace:^",
     "@totemsdk/kissvm": "workspace:^",
     "@totemsdk/lookup-protocol": "workspace:^",
+    "@totemsdk/storage": "workspace:^",
     "@totemsdk/stream-transport": "workspace:^",
     "@totemsdk/tx-builder": "workspace:^",
     "@totemsdk/txpow": "workspace:^",

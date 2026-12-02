@@ -321,6 +321,20 @@ async function makeCompleteSignedState(
   );
 }
 
+/**
+ * R2-SET-4: the chain-shaped outputs of the settlement both parties signed.
+ * Confirmation compares the observed outputs against this draft, so fixtures
+ * must describe the real settlement, not an empty list.
+ */
+function settlementChainOutputs(state: SignedChannelState) {
+  const draft = deserializeTxDraft(state.closePackage!.settlement.txHex);
+  return draft.outputs.map((output) => ({
+    address: output.address,
+    amount: atomsToAmount(output.amount),
+    tokenId: output.tokenId,
+  }));
+}
+
 // ─────────────────────────────────────────────────
 // Test suite
 // ─────────────────────────────────────────────────
@@ -945,10 +959,21 @@ describe('@totemsdk/omnia — ChannelProgram', () => {
       buildStateVariables: () => [],
       validateTransition: () => ({ valid: false, error: 'blocked by program' }),
     });
-    const initial = makeTestChannel({ programId: 'rejecting-program', programVersion: 1 });
+    // The local signing path now runs the program validator too (R2-SIGN-5), so
+    // a program that rejects every transition cannot produce a signed state at
+    // all. The verifyState hook is exercised on a state signed under a normal
+    // program and then presented to a channel running the rejecting one.
+    const initial = makeTestChannel();
     const aliceSigner = makeMockSigner('alice', ALICE_PKD);
     const bobSigner = makeMockSigner('bob', BOB_PKD);
     const { signState, verifyState } = await import('../sign');
+
+    await expect(updateState(
+      makeTestChannel({ programId: 'rejecting-program', programVersion: 1 }),
+      { newBalances: { alice: 500n, bob: 500n } },
+      makeMockLeaseProvider() as any,
+      aliceSigner,
+    )).rejects.toThrow('program validation failed: blocked by program');
 
     const { signedState: aliceState } = await updateState(
       initial,
@@ -973,7 +998,10 @@ describe('@totemsdk/omnia — ChannelProgram', () => {
       closePackage: mergeClosePackages(aliceState.closePackage!, bobState.closePackage!),
     } as any;
 
-    const result = await verifyState(initial, complete);
+    const result = await verifyState(
+      { ...initial, programId: 'rejecting-program', programVersion: 1 },
+      complete,
+    );
     expect(result.valid).toBe(false);
     expect(result.errors).toEqual(expect.arrayContaining(['program validation failed: blocked by program']));
   });
@@ -1432,7 +1460,9 @@ describe('@totemsdk/omnia — ChannelProgram', () => {
         signingIndices: {},
       },
     });
-    const { signedState } = await applyProgramTransition(
+    // R2-SIGN-5: the local signing path runs the program validator, so the
+    // tampered transfer is refused before any lease is reserved.
+    await expect(applyProgramTransition(
       channel,
       {
         balances: { alice: 590n, bob: 410n },
@@ -1440,19 +1470,7 @@ describe('@totemsdk/omnia — ChannelProgram', () => {
       },
       makeMockLeaseProvider() as any,
       makeMockSigner('alice', ALICE_PKD),
-    );
-    const state = {
-      ...signedState,
-      signatures: { alice: new Uint8Array(1088), bob: new Uint8Array(1088) },
-      signingIndices: {
-        alice: { addressIndex: 0, l1: 1, l2: 0 },
-        bob: { addressIndex: 0, l1: 1, l2: 1 },
-      },
-    } as SignedChannelState;
-    const { verifyState } = await import('../sign');
-
-    expect((await verifyState(channel, state)).errors)
-      .toEqual(expect.arrayContaining(['program validation failed: meter balance transfer mismatch']));
+    )).rejects.toThrow('program validation failed: meter balance transfer mismatch');
   });
 
   it('resolves the built-in MeterProgram by id and version', () => {
@@ -2711,7 +2729,12 @@ describe('@totemsdk/omnia — unilateral close lifecycle', () => {
     expect(chainProvider.broadcastTxPoW).toHaveBeenCalledTimes(2);
 
     chainProvider.getTip.mockResolvedValueOnce({ block: started.contestDeadlineBlock + 1, hash: '0xconf' });
-    chainProvider.getTransaction.mockResolvedValueOnce({ txpowid: '0xsettle', block: 100, inputs: [{ coinId: UPDATE_COIN }], outputs: [] });
+    chainProvider.getTransaction.mockResolvedValueOnce({
+      txpowid: '0xsettle',
+      block: 100,
+      inputs: [{ coinId: UPDATE_COIN }],
+      outputs: settlementChainOutputs(signedState),
+    });
     const confirmed = await confirmUnilateralSettlement(finalized.channel, chainProvider as any, 1);
     expect(confirmed.status).toBe('closed');
     expect(confirmed.unilateralClose?.status).toBe('settlement_confirmed');
@@ -2809,41 +2832,72 @@ describe('@totemsdk/omnia — unilateral close lifecycle', () => {
   });
 
   it('rejects a settlement that does not spend the update coin or is in the tip block (OMN-140)', async () => {
-    const channel = makeTestChannel({
-      status: 'closing_unilateral',
-      unilateralClose: {
-        channelId: '0xdeadbeef00000001',
-        sequence: 1,
-        updateTxHex: '0x',
-        settlementTxHex: '0x',
-        contestStartBlock: 100,
-        contestDeadlineBlock: 400,
-        status: 'settlement_broadcast',
-        settlementTxpowId: '0xsettle',
-        updateCoinId: UPDATE_COIN,
-      } as any,
-    });
-    const provider = {
-      getTransaction: jest.fn(async () => ({
-        txpowid: '0xsettle', block: 100, inputs: [{ coinId: '0xother' }], outputs: [],
-      })),
-      getTip: jest.fn(async () => ({ block: 102, hash: '0x' })),
-    } as any;
+    const { channel: updatedChannel, signedState } = await makeCompleteSignedState(
+      makeTestChannel(),
+      { alice: 500n, bob: 500n },
+    );
+    const chainProvider = makeUnilateralProvider(updatedChannel.fundingAddress, signedState);
+    const started = await startUnilateralClose(
+      { ...updatedChannel, latestState: signedState },
+      chainProvider as any,
+      MOCK_BROADCAST_PROOFS,
+    );
+    chainProvider.getTip.mockResolvedValueOnce({ block: 101, hash: '0x65' });
+    const recorded = await recordUnilateralUpdateCoin(started.channel, UPDATE_COIN, chainProvider as any);
+    chainProvider.getTip.mockResolvedValueOnce({ block: started.contestDeadlineBlock, hash: '0xready' });
+    const broadcast = await finalizeUnilateralClose(recorded, chainProvider as any, MOCK_BROADCAST_PROOFS);
+    const outputs = settlementChainOutputs(signedState);
 
-    await expect(confirmUnilateralSettlement(channel, provider, 1))
+    chainProvider.getTip.mockResolvedValue({ block: started.contestDeadlineBlock + 1, hash: '0xconf' });
+    chainProvider.getTransaction.mockResolvedValue({
+      txpowid: '0xsettle', block: 100, inputs: [{ coinId: '0xother' }], outputs,
+    });
+    await expect(confirmUnilateralSettlement(broadcast.channel, chainProvider as any, 1))
       .rejects.toThrow(/does not spend update coin/);
 
-    provider.getTransaction.mockResolvedValue({
-      txpowid: '0xsettle', block: 102, inputs: [{ coinId: UPDATE_COIN }], outputs: [],
+    chainProvider.getTransaction.mockResolvedValue({
+      txpowid: '0xsettle', block: started.contestDeadlineBlock + 1, inputs: [{ coinId: UPDATE_COIN }], outputs,
     });
-    await expect(confirmUnilateralSettlement(channel, provider, 1))
+    await expect(confirmUnilateralSettlement(broadcast.channel, chainProvider as any, 1))
       .rejects.toThrow(/0 confirmation/);
 
-    provider.getTransaction.mockResolvedValue({
-      txpowid: '0xsettle', block: 101, inputs: [{ coinId: UPDATE_COIN }], outputs: [],
+    chainProvider.getTransaction.mockResolvedValue({
+      txpowid: '0xsettle', block: started.contestDeadlineBlock, inputs: [{ coinId: UPDATE_COIN }], outputs,
     });
-    const closed = await confirmUnilateralSettlement(channel, provider, 1);
+    const closed = await confirmUnilateralSettlement(broadcast.channel, chainProvider as any, 1);
     expect(closed.status).toBe('closed');
+  });
+
+  it('rejects a confirmed settlement whose outputs are not the signed settlement (R2-SET-4)', async () => {
+    const { channel: updatedChannel, signedState } = await makeCompleteSignedState(
+      makeTestChannel(),
+      { alice: 500n, bob: 500n },
+    );
+    const chainProvider = makeUnilateralProvider(updatedChannel.fundingAddress, signedState);
+    const started = await startUnilateralClose(
+      { ...updatedChannel, latestState: signedState },
+      chainProvider as any,
+      MOCK_BROADCAST_PROOFS,
+    );
+    chainProvider.getTip.mockResolvedValueOnce({ block: 101, hash: '0x65' });
+    const recorded = await recordUnilateralUpdateCoin(started.channel, UPDATE_COIN, chainProvider as any);
+    chainProvider.getTip.mockResolvedValueOnce({ block: started.contestDeadlineBlock, hash: '0xready' });
+    const broadcast = await finalizeUnilateralClose(recorded, chainProvider as any, MOCK_BROADCAST_PROOFS);
+
+    // Correct input, wrong payee: every output goes to one address. The old
+    // confirmation only checked the input and would have marked this closed.
+    const signed = signedState.closePackage!.settlement.txHex;
+    const total = deserializeTxDraft(signed).outputs.reduce((sum, output) => sum + output.amount, 0n);
+    chainProvider.getTip.mockResolvedValue({ block: started.contestDeadlineBlock + 2, hash: '0xconf' });
+    chainProvider.getTransaction.mockResolvedValue({
+      txpowid: '0xsettle',
+      block: started.contestDeadlineBlock,
+      inputs: [{ coinId: UPDATE_COIN }],
+      outputs: [{ address: '0x' + 'ee'.repeat(32), amount: atomsToAmount(total), tokenId: '0x00' }],
+    });
+
+    await expect(confirmUnilateralSettlement(broadcast.channel, chainProvider as any, 1))
+      .rejects.toThrow(/does not match the signed settlement/);
   });
 
   it('rejects an update coin whose transaction does not spend the channel coin (OMN-100)', async () => {
@@ -3118,7 +3172,7 @@ describe('@totemsdk/omnia — unilateral close lifecycle', () => {
     });
 
     it('finalizes after the contest window and confirms once the settlement is mined', async () => {
-      const { chainProvider, recorded } = await recordStep();
+      const { chainProvider, recorded, signedState } = await recordStep();
       const deadline = recorded.channel.unilateralClose!.contestDeadlineBlock;
 
       chainProvider.getTip.mockResolvedValue({ block: deadline, hash: '0xready' });
@@ -3140,7 +3194,7 @@ describe('@totemsdk/omnia — unilateral close lifecycle', () => {
         txpowid: '0xsettle',
         block: deadline,
         inputs: [{ coinId: UPDATE_COIN }],
-        outputs: [],
+        outputs: settlementChainOutputs(signedState),
       });
       chainProvider.getTip.mockResolvedValue({ block: deadline + 1, hash: '0xconf' });
       const confirmed = await advanceUnilateralClose(finalized.channel, chainProvider as any);
@@ -3313,7 +3367,10 @@ describe('@totemsdk/omnia — KISSVM validation', () => {
         sequence: 0,
         balances: { alice: 600n, bob: 400n },
         pendingHTLCs: [],
-        stateVariables: [programNumberState(METER_READING_PORT, 100n)],
+        stateVariables: [
+          programNumberState(METER_READING_PORT, 100n),
+          programNumberState(METER_UNIT_PRICE_PORT, 2n),
+        ],
         transactionHex: '',
         signatures: {},
         signingIndices: {},
@@ -3347,7 +3404,10 @@ describe('@totemsdk/omnia — KISSVM validation', () => {
         sequence: 0,
         balances: { alice: 600n, bob: 400n },
         pendingHTLCs: [],
-        stateVariables: [programNumberState(METER_READING_PORT, 100n)],
+        stateVariables: [
+          programNumberState(METER_READING_PORT, 100n),
+          programNumberState(METER_UNIT_PRICE_PORT, 2n),
+        ],
         transactionHex: '',
         signatures: {},
         signingIndices: {},
@@ -3532,9 +3592,12 @@ describe('@totemsdk/omnia — KISSVM validation', () => {
         signingIndices: {},
       },
     });
+    // R2-SIGN-5: a timeout before TIMEOUTBLOCK is refused at signing, so sign a
+    // state whose transition is valid at block 1000 and present it to the script
+    // at block 999 (the KISSVM gate is what is under test).
     const { signedState } = await applyProgramTransition(
       initial,
-      { transition: { action: 'timeout', inputs: { currentBlock: '999' } }, balances: { alice: 600n, bob: 400n } },
+      { transition: { action: 'timeout', inputs: { currentBlock: '1000' } }, balances: { alice: 600n, bob: 400n } },
       makeMockLeaseProvider() as any,
       makeMockSigner('alice', ALICE_PKD),
     );

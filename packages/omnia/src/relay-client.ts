@@ -24,11 +24,13 @@
  */
 
 import { HostedRelaySwarmImpl } from './relay.js';
-import { createOmniaIntegration } from './integration.js';
+import { createOmniaIntegration, type OmniaIntegrationConfig } from './integration.js';
 import { attachCounterpartySignature, buildChannelOpening, finalizeChannelOpening, signChannelProposal, updateState } from './channel.js';
-import { proposeSettlement, markChannelClosing, markChannelClosed } from './settlement.js';
+import { proposeSettlement, markChannelClosing, markChannelClosed, settlementOutputsMismatch } from './settlement.js';
 import { canonicalSettlementAddresses } from './addresses.js';
+import { confirmationsAt } from './chain-truth.js';
 import type { FundingWitnessBuilder } from './funding-witness.js';
+import type { OmniaWitnessProofs } from './witness.js';
 import type { OmniaSwarm, OmniaSwarmConfig } from './messaging-types.js';
 import type { ChannelParticipant, ChannelSigner, CreateChannelParams, OmniaChannel, SignedChannelState } from './types.js';
 import type { WotsLeaseProvider } from '@totemsdk/wots-lease';
@@ -314,17 +316,78 @@ export function createRelayOmniaOperations(
       const channelId = reqString(params, 'channelId');
       const channel = channels.get(channelId);
       if (!channel) throw new Error(`Channel ${channelId} not found`);
+      if (channel.status !== 'active' && channel.status !== 'closing_mutual') {
+        return {
+          success: false,
+          channelId,
+          error: `Channel is '${channel.status}', not settleable`,
+          errorCode: 'CHANNEL_NOT_ACTIVE',
+        };
+      }
+      // R2-SIGN-8: `settle()` could never close a live channel. It always passed
+      // the chain provider into `proposeSettlement()`, which then required
+      // broadcast proofs that the relay path never had — so every cooperative
+      // close threw before it broadcast anything. The witness material belongs to
+      // the wallet, so it is an explicit parameter; without it we fail closed and
+      // change nothing rather than flipping local status on an un-broadcast
+      // settlement.
+      const requestedProofs = params.broadcastProofs as Partial<OmniaWitnessProofs> | undefined;
+      if (!requestedProofs?.coinProofs?.length || !requestedProofs.scriptProofs?.length) {
+        return {
+          success: false,
+          channelId,
+          error:
+            'Cooperative close broadcasts a settlement and requires the wallet broadcast proofs '
+            + '(coinProofs + scriptProofs); the channel was not modified',
+          errorCode: 'BROADCAST_PROOFS_REQUIRED',
+        };
+      }
+      const broadcastProofs: OmniaWitnessProofs = {
+        coinProofs: requestedProofs.coinProofs,
+        scriptProofs: requestedProofs.scriptProofs,
+      };
       const closing = markChannelClosing(channel, 'mutual');
+      // Settlement addresses come only from the channel's own participants; a
+      // caller-supplied map (or the raw publicKeyDigest) is never used.
       const settlement = await proposeSettlement(closing, leaseProvider, {
         signer,
         chainProvider,
         partyAddresses: canonicalSettlementAddresses(closing.parties),
+        broadcastProofs,
       });
-      channels.set(channelId, markChannelClosed(closing));
+      const settlementTxpowId = settlement.settlementPayload.txpowId;
+      if (!settlementTxpowId) {
+        // R2-SET-6: no broadcast, no close. Keep the pre-settlement channel.
+        channels.set(channelId, channel);
+        return {
+          success: false,
+          channelId,
+          error: 'Settlement was signed but not broadcast; nothing was closed',
+          errorCode: 'SETTLEMENT_NOT_BROADCAST',
+        };
+      }
+      // R2-SET-6: a broadcast is not a closure (OMN-172 was only fixed in the
+      // host). Record the pending settlement and keep the channel
+      // `closing_mutual`; `closeChannel()` performs the final transition once the
+      // chain shows the *signed* settlement confirmed.
+      const pending: OmniaChannel = {
+        ...closing,
+        mutualClose: {
+          channelId,
+          sequence: settlement.settlementPayload.sequence,
+          settlementTxHex: settlement.settlementPayload.settlementTxHex,
+          settlementTxpowId,
+          status: 'broadcast',
+        },
+        updatedAt: Date.now(),
+      };
+      channels.set(channelId, pending);
       return {
         success: true,
         channelId,
-        settlementTxId: settlement.settlementPayload.txpowId,
+        status: pending.status,
+        confirmed: false,
+        settlementTxId: settlementTxpowId,
         finalBalances: Object.fromEntries(
           Object.entries(settlement.settlementPayload.balances).map(([key, value]) => [key, value.toString()]),
         ),
@@ -335,10 +398,12 @@ export function createRelayOmniaOperations(
       const channelId = reqString(params, 'channelId');
       const channel = channels.get(channelId);
       if (!channel) throw new Error(`Channel ${channelId} not found`);
-      // OMN-168: closing is not a local status flip. A live channel must be
-      // settled or unilaterally closed; this helper only records a channel that
-      // is already closing/closed.
-      if (channel.status === 'active' || channel.status === 'funding_pending') {
+      if (channel.status === 'closed') return { success: true, channelId, status: 'closed' };
+      // OMN-168 / R2-SIGN-8: closing is not a local status flip. A live channel
+      // must be settled or unilaterally closed; a channel already closing must
+      // finish its own close, never be marked closed here — that stranded the
+      // in-flight unilateral close and left the funds unclaimed.
+      if (channel.status === 'active' || channel.status === 'funding_pending' || channel.status === 'opening') {
         return {
           success: false,
           channelId,
@@ -346,12 +411,71 @@ export function createRelayOmniaOperations(
           errorCode: 'CHANNEL_LIVE',
         };
       }
-      if (channel.status !== 'closed') {
-        channels.set(channelId, markChannelClosed(channel));
+      if (channel.status === 'closing_unilateral' || channel.status === 'disputing') {
+        return {
+          success: false,
+          channelId,
+          error:
+            'A unilateral close is in progress: advance it with advanceUnilateralClose() until it confirms; '
+            + 'it cannot be closed locally',
+          errorCode: 'UNILATERAL_CLOSE_IN_PROGRESS',
+        };
       }
-      return { success: true, channelId };
+      if (channel.status !== 'closing_mutual') {
+        return {
+          success: false,
+          channelId,
+          error: `Channel status '${channel.status}' cannot be closed by this call`,
+          errorCode: 'NOT_CLOSEABLE',
+        };
+      }
+      const evidence = await confirmMutualClose(channel);
+      if (!evidence.ok) {
+        return {
+          success: false,
+          channelId,
+          error: `Cooperative settlement is not confirmed on chain: ${evidence.reason}`,
+          errorCode: 'SETTLEMENT_UNCONFIRMED',
+        };
+      }
+      channels.set(channelId, {
+        ...markChannelClosed(channel),
+        mutualClose: channel.mutualClose
+          ? { ...channel.mutualClose, status: 'confirmed', confirmedTxpowId: evidence.txpowId }
+          : undefined,
+      });
+      return { success: true, channelId, status: 'closed', settlementTxId: evidence.txpowId };
     },
   };
+
+  /**
+   * R2-SET-6: prove the broadcast settlement is on chain and is the settlement
+   * both parties signed before the channel may be marked closed.
+   */
+  async function confirmMutualClose(
+    channel: OmniaChannel,
+  ): Promise<{ ok: true; txpowId: string } | { ok: false; reason: string }> {
+    const close = channel.mutualClose;
+    if (!close?.settlementTxpowId) {
+      return { ok: false, reason: 'no settlement has been broadcast for this channel' };
+    }
+    if (typeof chainProvider.getTransaction !== 'function') {
+      return { ok: false, reason: 'the chain provider cannot look up transactions' };
+    }
+    const transaction = await chainProvider.getTransaction(close.settlementTxpowId);
+    if (!transaction) return { ok: false, reason: 'the settlement transaction is not visible' };
+    const mismatch = settlementOutputsMismatch(close.settlementTxHex, transaction);
+    if (mismatch) return { ok: false, reason: mismatch };
+    if (typeof transaction.block !== 'number') {
+      return { ok: false, reason: 'the node reports no block for the settlement' };
+    }
+    const tip = await chainProvider.getTip();
+    const confirmations = confirmationsAt({ created: transaction.block }, tip.block);
+    if (confirmations === null || confirmations < 1) {
+      return { ok: false, reason: 'the settlement is not yet confirmed' };
+    }
+    return { ok: true, txpowId: close.settlementTxpowId };
+  }
 }
 
 export interface RelayOmniaClientOptions extends RelayOmniaSwarmOptions {
@@ -372,6 +496,18 @@ export interface RelayOmniaClientOptions extends RelayOmniaSwarmOptions {
   chainProvider?: ChainStateProvider;
   /** Wallet-side funding witness builder; required for `openChannel`. */
   fundingWitnessBuilder?: FundingWitnessBuilder;
+  /**
+   * R2-SIGN-3: this wallet's own settlement address, used to verify an inbound
+   * proposal that records one for the local party. Defaults to
+   * `localParticipant.settlementAddress` when present.
+   */
+  localSettlementAddress?: string;
+  /**
+   * R2-SIGN-3: additional inbound integration configuration (co-sign policy,
+   * per-channel lock, settlement replay/CAS stores, chain height). The wallet's
+   * own `signer`/`leaseProvider`/`chainProvider` are wired in automatically.
+   */
+  integration?: Partial<OmniaIntegrationConfig>;
   /** Wire inbound CHANNEL_PROPOSAL/STATE_UPDATE/SETTLEMENT_PROPOSAL handling. Default true. */
   autoAccept?: boolean;
 }
@@ -443,7 +579,21 @@ export function createRelayOmniaClient(options: RelayOmniaClientOptions = {}): R
 
   let unsubscribe: (() => void) | undefined;
   if (options.autoAccept !== false) {
-    unsubscribe = createOmniaIntegration(swarm, channels, {});
+    // R2-SIGN-3: the inbound integration used to be built with `{}`. With no
+    // signer or lease provider it could only observe: the wallet never co-signed
+    // an inbound STATE_UPDATE, never verified a proposer binding and never
+    // enforced the settlement replay guard. Pass the wallet's own signing
+    // material (and any host configuration) so the inbound path is the same one
+    // the host uses.
+    const localSettlementAddress = options.localSettlementAddress
+      ?? options.localParticipant?.settlementAddress;
+    unsubscribe = createOmniaIntegration(swarm, channels, {
+      ...(options.signer ? { signer: options.signer } : {}),
+      ...(options.leaseProvider ? { leaseProvider: options.leaseProvider } : {}),
+      ...(options.chainProvider ? { chainProvider: options.chainProvider } : {}),
+      ...(localSettlementAddress ? { localSettlementAddress } : {}),
+      ...options.integration,
+    });
   }
 
   // Auto-build local channel operations when the wallet supplies signing material.

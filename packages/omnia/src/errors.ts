@@ -58,6 +58,50 @@ export class SigningIndexMonotonicityError extends Error {
   }
 }
 
+/**
+ * R2-CH-3: a proposed sequence is further ahead than one update may legitimately
+ * be. Co-signing only required `>`, so a peer could consume the channel's whole
+ * remaining sequence range (and its WOTS budget) with one message.
+ */
+export class SequenceJumpError extends Error {
+  constructor(
+    public readonly current: number,
+    public readonly proposed: number,
+    public readonly maxAdvance: number,
+  ) {
+    super(
+      `Sequence jump rejected: ${current} → ${proposed} advances ${proposed - current}, `
+      + `more than the ${maxAdvance} allowed for one update`,
+    );
+    this.name = 'SequenceJumpError';
+  }
+}
+
+/**
+ * R2-CH-5: the funding transaction was published but a later step failed. The
+ * channel may exist on chain, so a retry must not re-broadcast: this is an
+ * "unknown outcome" failure for the host to reconcile, not a retryable one.
+ */
+export class ChannelFundingPublishedError extends Error {
+  constructor(
+    public readonly fundingTxId: string,
+    message: string,
+    public readonly cause?: unknown,
+  ) {
+    super(message);
+    this.name = 'ChannelFundingPublishedError';
+  }
+
+  /** Marks the failure as not safely retryable. */
+  readonly published = true;
+  readonly retryable = false;
+}
+
+/** True when a failed opening already broadcast its funding transaction. */
+export function isChannelFundingPublished(error: unknown): error is ChannelFundingPublishedError {
+  return error instanceof ChannelFundingPublishedError;
+}
+
 export class ChannelStatusError extends Error {
   constructor(public readonly expected: string | string[], public readonly actual: string) {
     const exp = Array.isArray(expected) ? expected.join('|') : expected;

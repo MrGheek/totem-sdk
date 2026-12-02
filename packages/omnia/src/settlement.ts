@@ -91,6 +91,55 @@ export interface SettlementSigningRequest {
   partyAddresses: Record<string, string>;
 }
 
+/**
+ * R2-SET-4: bind an observed settlement transaction to the *signed* settlement
+ * draft, not just to its inputs.
+ *
+ * Confirmation used to check only that the transaction spent the recorded update
+ * coin. Any transaction that spent it counted as "the settlement", so the output
+ * side (who is paid, how much, in which token) was unbound: the party that
+ * broadcast the settlement could pay itself and the other party would still see
+ * the channel close as confirmed. Every output of the signed draft must appear in
+ * the observed transaction, exactly, and nothing else may appear.
+ *
+ * Returns `null` when they match, or a reason string.
+ */
+export function settlementOutputsMismatch(
+  settlementTxHex: string,
+  transaction: { outputs: Array<{ address: string; amount: string; tokenId?: string }> },
+): string | null {
+  let draft: OmniaTxDraft;
+  try {
+    draft = deserializeTxDraft(settlementTxHex);
+  } catch (error) {
+    return `signed settlement cannot be decoded: ${error instanceof Error ? error.message : String(error)}`;
+  }
+  const key = (output: { address: string; atoms: bigint; token: string }) =>
+    `${normalizeHex(output.address)}:${output.atoms.toString()}:${normalizeHex(output.token)}`;
+  const expected = draft.outputs.map((output) => ({
+    address: output.address,
+    atoms: output.amount,
+    token: output.tokenId,
+  }));
+  const observed = transaction.outputs.map((output) => ({
+    address: output.address,
+    atoms: coinAmountAtoms({ amount: output.amount }),
+    token: output.tokenId ?? '0x00',
+  }));
+  if (expected.length !== observed.length) {
+    return `transaction has ${observed.length} output(s), the signed settlement has ${expected.length}`;
+  }
+  const remaining = observed.map(key);
+  for (const output of expected) {
+    const match = remaining.indexOf(key(output));
+    if (match === -1) {
+      return `output ${output.atoms.toString()} atoms to ${output.address} in ${output.token} is not in the transaction`;
+    }
+    remaining.splice(match, 1);
+  }
+  return remaining.length === 0 ? null : 'transaction pays outputs the signed settlement does not';
+}
+
 function resolveSettlementState(channel: OmniaChannel): SignedChannelState {
   const current: SignedChannelState = channel.latestState ?? {
     sequence: channel.currentSequence,
@@ -785,6 +834,31 @@ export async function confirmUnilateralSettlement(
   if (!spendsUpdateCoin) {
     throw new Error(
       `Settlement ${closeState.settlementTxpowId} does not spend update coin ${closeState.updateCoinId}`,
+    );
+  }
+  // R2-SET-4: spending the right coin is not enough — the outputs must be the
+  // ones both parties signed. Otherwise the broadcaster can settle to itself and
+  // this function would still mark the channel closed.
+  const latest = channel.latestState;
+  if (!latest) throw new Error('Cannot confirm settlement: no signed state available');
+  if (latest.sequence !== closeState.sequence) {
+    throw new Error(
+      `Cannot confirm settlement: the close package is for sequence ${closeState.sequence}, `
+      + `latest signed state is ${latest.sequence}`,
+    );
+  }
+  const closePackageCheck = verifyClosePackage(channel, latest);
+  if (!closePackageCheck.valid) {
+    throw new Error(`Cannot confirm settlement: ${closePackageCheck.errors.join('; ')}`);
+  }
+  const signedSettlementHex = latest.closePackage!.settlement.txHex;
+  if (closeState.settlementTxHex && closeState.settlementTxHex !== signedSettlementHex) {
+    throw new Error('Cannot confirm settlement: the recorded settlement bytes are not the signed settlement');
+  }
+  const outputsMismatch = settlementOutputsMismatch(signedSettlementHex, transaction);
+  if (outputsMismatch) {
+    throw new Error(
+      `Settlement ${closeState.settlementTxpowId} does not match the signed settlement: ${outputsMismatch}`,
     );
   }
   if (minConfirmations > 0) {

@@ -35,6 +35,7 @@ export type {
   ChannelProgramValidateTransitionInput,
   ChannelProgramValidationResult,
   ProgramTransition,
+  MutualCloseState,
   partyId,
 } from './types.js';
 
@@ -47,8 +48,11 @@ export {
   DoubleSignError,
   BalanceConservationError,
   SequenceError,
+  SequenceJumpError,
   SigningIndexMonotonicityError,
   ChannelStatusError,
+  ChannelFundingPublishedError,
+  isChannelFundingPublished,
   SignerRefusalError,
   SignerOutcomeUnknownError,
 } from './errors.js';
@@ -89,6 +93,7 @@ export {
 
 export {
   WOTS_CAPACITY_TOTAL,
+  MAX_SEQUENCE_ADVANCE,
   CAPACITY_WARNING_APPROACHING,
   CAPACITY_WARNING_CRITICAL,
   CAPACITY_NEAR_EXHAUSTION,
@@ -357,6 +362,7 @@ export {
   markChannelClosed,
   recordUnilateralUpdateCoin,
   advanceUnilateralClose,
+  settlementOutputsMismatch,
 } from './settlement.js';
 export type {
   SettlementSigningRequest,

@@ -126,6 +126,22 @@ export interface SignedClosePackage {
   settlement: ClosePackageArtifact;
 }
 
+/**
+ * R2-SET-6 / R2-SIGN-8: state of a cooperative close that has been broadcast but
+ * not yet proven on chain. A broadcast is not a closure: the channel stays
+ * `closing_mutual` and only chain evidence of the signed settlement may move it
+ * to `closed`.
+ */
+export interface MutualCloseState {
+  channelId: string;
+  sequence: number;
+  /** Serialized settlement draft both parties signed. */
+  settlementTxHex: string;
+  settlementTxpowId?: string;
+  status: 'broadcast' | 'confirmed';
+  confirmedTxpowId?: string;
+}
+
 export interface UnilateralCloseState {
   channelId: string;
   sequence: number;
@@ -224,6 +240,8 @@ export interface OmniaChannel {
    */
   latestCoinId?: string;
   unilateralClose?: UnilateralCloseState;
+  /** R2-SET-6: cooperative settlement broadcast, awaiting chain confirmation. */
+  mutualClose?: MutualCloseState;
   createdAt: number;
   updatedAt: number;
 }

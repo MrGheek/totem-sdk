@@ -13,6 +13,7 @@ import type {
 import {
   BalanceConservationError,
   SequenceError,
+  SequenceJumpError,
   SignerOutcomeUnknownError,
   SignerRefusalError,
 } from './errors.js';
@@ -26,7 +27,7 @@ import {
   releaseUpdateGuard,
   sealUpdateGuard,
 } from './guards.js';
-import { flatSigningIndex } from './capacity.js';
+import { flatSigningIndex, MAX_SEQUENCE_ADVANCE } from './capacity.js';
 import { addClosePackageSignature, buildUnsignedClosePackage, verifyClosePackage, verifyPartialClosePackage } from './close-package.js';
 import { validateChannelStateWithKissvm } from './kissvm.js';
 import { buildProgramUpdateTx, computeProgramUpdateDigestHex, resolveChannelProgram } from './program.js';
@@ -145,6 +146,38 @@ export function buildStateUpdate(
   }
   const programTransition = canonicalizeProgramTransition(update.programTransition);
   const draft = buildProgramUpdateTx(channel, newSequence, newBalances, channel.pendingHTLCs, programTransition);
+  // R2-CH-3: bound a single message's sequence advance. `newSequence` comes from
+  // the caller (and, on the co-sign path, from the peer); without this one state
+  // could seal the channel's entire remaining sequence range.
+  const advance = newSequence - channel.currentSequence;
+  if (Number.isFinite(advance) && advance > MAX_SEQUENCE_ADVANCE) {
+    throw new SequenceJumpError(channel.currentSequence, newSequence, MAX_SEQUENCE_ADVANCE);
+  }
+  // R2-SIGN-5: the local signing path never ran the program validator, so a
+  // local caller could sign (and broadcast) a state the program's own rules
+  // forbid — a meter reading at a caller-chosen price, a vault release before
+  // its sequence, a treasury spend over its cap. The peer rejects it and the
+  // value is stranded behind an unusable state. Validate before the lease is
+  // reserved: nothing is signed for a state the program refuses.
+  const program = resolveChannelProgram({ id: channel.programId, version: channel.programVersion });
+  const programVerdict = program.validateTransition?.({
+    channel,
+    previousState: channel.latestState,
+    nextState: {
+      sequence: newSequence,
+      balances: newBalances,
+      pendingHTLCs: channel.pendingHTLCs,
+      stateVariables: draft.stateVariables,
+      transactionHex: '',
+      signatures: {},
+      signingIndices: {},
+      programTransition,
+    },
+    transition: programTransition,
+  });
+  if (programVerdict && !programVerdict.valid) {
+    throw new Error(`program validation failed: ${programVerdict.error ?? 'invalid transition'}`);
+  }
   const updateDigest = computeOmniaTxDigest(draft);
   const payloadHash = computeProgramUpdateDigestHex(
     channel,
@@ -718,6 +751,13 @@ export async function verifyState(
 
   if (state.sequence <= channel.currentSequence) {
     errors.push(`sequence ${state.sequence} not > current ${channel.currentSequence}`);
+  } else if (state.sequence - channel.currentSequence > MAX_SEQUENCE_ADVANCE) {
+    // R2-CH-3: a peer-chosen jump consumes the channel's remaining sequence
+    // range (and the WOTS budget that indexes it) in one message.
+    errors.push(
+      `sequence ${state.sequence} jumps ${state.sequence - channel.currentSequence} ahead of `
+      + `${channel.currentSequence}; at most ${MAX_SEQUENCE_ADVANCE} per update`,
+    );
   }
 
   const balanceSum = Object.values(state.balances).reduce((a, b) => a + b, 0n);
@@ -818,6 +858,12 @@ export function validateStateForCoSign(
   if (requireAdvance) {
     if (state.sequence <= channel.currentSequence) {
       errors.push(`sequence ${state.sequence} not > current ${channel.currentSequence}`);
+    } else if (state.sequence - channel.currentSequence > MAX_SEQUENCE_ADVANCE) {
+      // R2-CH-3: the co-signer is the party that pays for a peer-chosen jump.
+      errors.push(
+        `sequence ${state.sequence} jumps ${state.sequence - channel.currentSequence} ahead of `
+        + `${channel.currentSequence}; at most ${MAX_SEQUENCE_ADVANCE} per update`,
+      );
     }
   } else if (state.sequence < channel.currentSequence) {
     errors.push(`stale sequence ${state.sequence} is behind current ${channel.currentSequence}`);

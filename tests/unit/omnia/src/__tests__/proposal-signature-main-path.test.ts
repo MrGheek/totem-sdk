@@ -9,11 +9,11 @@
  * correctly signed one ACKed.
  */
 
-import { bytesToHex, createUnifiedChildTreeKey, serializeTreeSignature } from '@totemsdk/core';
+import { atomsToAmount, bytesToHex, createUnifiedChildTreeKey, serializeTreeSignature } from '@totemsdk/core';
 import { createInMemoryPair } from '@totemsdk/stream-transport';
 import { OmniaPeerImpl } from '../peer.js';
 import { bindPeerIntegration, type ChannelStore } from '../integration.js';
-import { buildEltooScript, scriptAddress } from '../script.js';
+import { buildEltooScript, deriveChannelDomain, scriptAddress } from '../script.js';
 import { signChannelProposal } from '../channel.js';
 import type { OmniaMessage } from '../messaging-types.js';
 import type { ChannelProposal, ChannelSigner } from '../types.js';
@@ -100,18 +100,26 @@ function makeProposal(channelId: string): ChannelProposal {
   };
 }
 
-function makeChainProvider(script: string) {
+function makeChainProvider(script: string, channelId: string) {
   const address = scriptAddress(script);
+  // R2-SIGN-4 / OMN-160: a v2 funding coin carries the channel domain it was
+  // funded for (STATE(103)) and sequence 0 (STATE(101)); the acceptor reads both.
+  const state = [
+    { port: 100, value: false },
+    { port: 101, value: '0' },
+    { port: 103, value: deriveChannelDomain(channelId) },
+  ];
   return {
     getCoin: async (coinId: string) =>
       coinId === '0x' + 'aa'.repeat(32)
         ? {
           coinId,
           address,
-          amount: 1000n,
+          amount: atomsToAmount(1000n),
           tokenid: '0x00',
           spent: false,
           created: '1',
+          state,
         }
         : null,
     getTip: async () => ({ block: 5, hash: '0x05' }),
@@ -133,7 +141,7 @@ async function deliver(
 
   bindPeerIntegration(peerA, store, {
     signer: acceptorSigner,
-    chainProvider: makeChainProvider(proposal.fundingScript),
+    chainProvider: makeChainProvider(proposal.fundingScript, proposal.channelId),
     ...overrides,
   });
 
