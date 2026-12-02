@@ -106,6 +106,21 @@ export function createDurableAnchorJournal(
     await adapter.set(statusKey(record.status, record.anchorId), record.anchorId);
   }
 
+  async function listByStatus(status: AnchorStatus, limit = 100): Promise<AnchorRecord[]> {
+    const prefix = `${namespace}status:${status}:`;
+    const keys = (await adapter.keys()).filter((key) => key.startsWith(prefix));
+    const records: AnchorRecord[] = [];
+    for (const key of keys) {
+      const anchorId = await adapter.get<string>(key);
+      if (!anchorId) continue;
+      const record = await readRecord(anchorId);
+      if (record && record.status === status) records.push(record);
+    }
+    return records
+      .sort((a, b) => (a.submittedAt ?? a.createdAt) - (b.submittedAt ?? b.createdAt))
+      .slice(0, limit);
+  }
+
   return {
     async saveIntent(intent) {
       await adapter.set(intentKey(intent.anchorId), intent);
@@ -149,23 +164,10 @@ export function createDurableAnchorJournal(
       const anchorId = await adapter.get<string>(idemKey(idempotencyKey));
       return anchorId ? readRecord(anchorId) : null;
     },
-    async listByStatus(status, limit = 100) {
-      const prefix = `${namespace}status:${status}:`;
-      const keys = (await adapter.keys()).filter((key) => key.startsWith(prefix));
-      const records: AnchorRecord[] = [];
-      for (const key of keys) {
-        const anchorId = await adapter.get<string>(key);
-        if (!anchorId) continue;
-        const record = await readRecord(anchorId);
-        if (record && record.status === status) records.push(record);
-      }
-      return records
-        .sort((a, b) => (a.submittedAt ?? a.createdAt) - (b.submittedAt ?? b.createdAt))
-        .slice(0, limit);
-    },
+    listByStatus,
     async claimNext(_workerId, leaseMs, now = Date.now()) {
       for (const status of ['draft', 'submitted'] as AnchorStatus[]) {
-        for (const record of await this.listByStatus(status, 100)) {
+        for (const record of await listByStatus(status, 100)) {
           const result = await cas<number>(leaseKey(record.anchorId), (current) => {
             if (current !== null && current > now) return { abort: 'leased' };
             return { next: now + leaseMs };
@@ -191,6 +193,21 @@ export function createDurableAnchorJournal(
         const before = await adapter.get<string>(idemKey(record.idempotencyKey));
         if (!before) repairedIndexes += 1;
         await writeIndexes(record);
+      }
+      const expectedStatusKeys = new Set<string>();
+      for (const key of await adapter.keys()) {
+        if (!key.startsWith(`${namespace}record:`)) continue;
+        const raw = await adapter.get<AnchorRecord>(key);
+        if (!raw) continue;
+        const record = validateRecord(raw, key);
+        expectedStatusKeys.add(statusKey(record.status, record.anchorId));
+      }
+      for (const key of await adapter.keys()) {
+        if (!key.startsWith(`${namespace}status:`)) continue;
+        if (!expectedStatusKeys.has(key)) {
+          await adapter.remove(key);
+          repairedIndexes += 1;
+        }
       }
       for (const key of await adapter.keys()) {
         if (!key.startsWith(`${namespace}lease:`)) continue;
