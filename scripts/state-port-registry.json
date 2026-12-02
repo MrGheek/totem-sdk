@@ -1,28 +1,94 @@
 {
   "version": 2,
-  "description": "State-port registry (RFC-048 §12.6). Ports are bytes 0–255. Bands may overlap across coin classes (ports are per-coin namespaces). No band is reserved for a node-level signature scheme: authorization is native KISSVM (SIGNEDBY/MULTISIG over the terms digest).",
+  "description": "State-port registry (RFC-048 \u00a712.6). Ports are bytes 0\u2013255. Bands may overlap across coin classes (ports are per-coin namespaces). No band is reserved for a node-level signature scheme: authorization is native KISSVM (SIGNEDBY/MULTISIG over the terms digest).",
   "bands": [
-    { "id": "legacy", "from": 0, "to": 99, "owner": "legacy scripts, statechain", "notes": "general/legacy state ports" },
-    { "id": "omnia-control", "from": 100, "to": 119, "owner": "omnia*", "notes": "channel/factory control (100 SETTLEMENT, 101 SEQUENCE, 102 COMMITMENT, 103 escape)" },
-    { "id": "omnia-programs", "from": 120, "to": 183, "owner": "omnia (program.ts)", "notes": "channel program ports (COUNTER 120-122, METER 130-133, HTLC 140-144, VAULT 150-152, TREASURY 160-164, MEMBERSHIP 170-172, ASSET 180-183)" },
-    { "id": "omnia-share", "from": 128, "to": 255, "owner": "omnia-factory, vtxo", "notes": "per-party share band, base 128 (POOL_SHARE_PORT_BASE / FACTORY_BALANCE_PORT_BASE); the cap is the 256-port space itself → max 128 parties" }
+    {
+      "id": "legacy",
+      "from": 0,
+      "to": 99,
+      "owner": "legacy scripts, statechain",
+      "notes": "general/legacy state ports"
+    },
+    {
+      "id": "proof-anchor",
+      "from": 0,
+      "to": 0,
+      "owner": "proof / native anchor",
+      "notes": "single commitment state port on a dedicated proof-anchor coin class; never composed with legacy/statechain or Omnia scripts"
+    },
+    {
+      "id": "omnia-control",
+      "from": 100,
+      "to": 119,
+      "owner": "omnia*",
+      "notes": "channel/factory control (100 SETTLEMENT, 101 SEQUENCE, 102 COMMITMENT, 103 escape)"
+    },
+    {
+      "id": "omnia-programs",
+      "from": 120,
+      "to": 183,
+      "owner": "omnia (program.ts)",
+      "notes": "channel program ports (COUNTER 120-122, METER 130-133, HTLC 140-144, VAULT 150-152, TREASURY 160-164, MEMBERSHIP 170-172, ASSET 180-183)"
+    },
+    {
+      "id": "omnia-share",
+      "from": 128,
+      "to": 255,
+      "owner": "omnia-factory, vtxo",
+      "notes": "per-party share band, base 128 (POOL_SHARE_PORT_BASE / FACTORY_BALANCE_PORT_BASE); the cap is the 256-port space itself \u2192 max 128 parties"
+    }
   ],
   "packages": {
-    "statechain": { "coinClass": "statechain", "bands": ["legacy"] },
-    "omnia": { "coinClass": "channel", "bands": ["omnia-control", "omnia-programs"] },
-    "omnia-factory": { "coinClass": "factory", "bands": ["omnia-control", "omnia-share"] },
-    "vtxo": { "coinClass": "vtxo", "bands": ["omnia-control", "omnia-share"] }
+    "proof": {
+      "coinClass": "proof-anchor",
+      "bands": [
+        "proof-anchor"
+      ]
+    },
+    "statechain": {
+      "coinClass": "statechain",
+      "bands": [
+        "legacy"
+      ]
+    },
+    "omnia": {
+      "coinClass": "channel",
+      "bands": [
+        "omnia-control",
+        "omnia-programs"
+      ]
+    },
+    "omnia-factory": {
+      "coinClass": "factory",
+      "bands": [
+        "omnia-control",
+        "omnia-share"
+      ]
+    },
+    "vtxo": {
+      "coinClass": "vtxo",
+      "bands": [
+        "omnia-control",
+        "omnia-share"
+      ]
+    }
   },
   "shareBases": {
-    "omnia-factory": { "export": "FACTORY_BALANCE_PORT_BASE", "expected": 128 },
-    "vtxo": { "export": "POOL_SHARE_PORT_BASE", "expected": 128 }
+    "omnia-factory": {
+      "export": "FACTORY_BALANCE_PORT_BASE",
+      "expected": 128
+    },
+    "vtxo": {
+      "export": "POOL_SHARE_PORT_BASE",
+      "expected": 128
+    }
   },
   "instructionBudget": {
     "kissvmMaxInstructions": 1024,
     "notes": "Every value-bearing script must stay within the KISSVM instruction budget. Authorization is a native SIGNEDBY/MULTISIG check (single-digit ops), so the budget is spent on state and payment conditions rather than on a signature verifier."
   },
   "rules": [
-    "R-PORT-1: No band is reserved for a node-level scheme; every port 0–255 may be claimed by a package band.",
+    "R-PORT-1: No band is reserved for a node-level scheme; every port 0\u2013255 may be claimed by a package band.",
     "R-PORT-2: Variable-length bands (party shares) MUST be allocated contiguously from their declared base.",
     "R-PORT-3: No STATE/PREVSTATE port may exceed 255, and no SAMESTATE range may address ports outside the declared bands.",
     "R-PORT-4: A composite transaction MUST publish a port-allocation table and pass the instruction-budget check."
