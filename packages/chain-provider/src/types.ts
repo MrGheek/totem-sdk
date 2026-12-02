@@ -9,6 +9,8 @@ export interface CoinsQuery {
   relevant?: boolean;
   coinId?: string;
   megammr?: boolean;
+  /** Match a coin state port/value (per-coin namespace). */
+  state?: Record<string, unknown>;
 }
 
 export interface Coin {
@@ -186,7 +188,19 @@ export interface ExportedCoin {
   data: string;
 }
 
-export interface ChainStateProvider {
+export interface StateAnchorPort {
+  /** Write a 32-byte commitment into a state port on a dedicated anchor coin. */
+  writeStateAnchor(params: {
+    hash: string;
+    port?: number;
+    address?: string;
+    amount?: string;
+  }): Promise<{ txId: string; coinId?: string }>;
+  /** Find the anchor coin carrying `hash` at `port`. */
+  readStateAnchor(params: { hash: string; port?: number }): Promise<Coin | null>;
+}
+
+export interface ChainStateProvider extends Partial<StateAnchorPort> {
   getCoins(query: CoinsQuery): Promise<Coin[]>;
   /**
    * Ownership material for an address (public key + address script). Required to
