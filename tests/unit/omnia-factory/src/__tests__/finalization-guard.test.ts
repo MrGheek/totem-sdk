@@ -233,10 +233,159 @@ describe('assertFactoryFinalized funding evidence (OMN-169)', () => {
     } as never;
 
     const read = await readFactoryFundingEvidence(observed, committed);
-    expect(read).toMatchObject({ coinId: FUNDING_COIN, amount: 200n, spent: false, confirmations: 3 });
+    // R2-FAC-7: depth is the canonical `tip - created` (100 - 98), not
+    // `tip - created + 1`.
+    expect(read).toMatchObject({ coinId: FUNDING_COIN, amount: 200n, spent: false, confirmations: 2 });
 
     const result = await assertFactoryFinalizedWithChain(known, committed, undefined, observed, { verify: () => true });
     expect(result.status).toBe('active');
     expect(result.fundingCoinId).toBe(FUNDING_COIN);
+  });
+});
+
+// ─── R2-FAC-7: the canonical confirmation depth ──────────────────────────────
+
+describe('R2-FAC-7: funding depth uses the canonical `tip - created`', () => {
+  const FUNDING_COIN = '0x' + '44'.repeat(32);
+
+  /** An opening whose funding coin the provider below reports at `created`. */
+  function activation() {
+    const known = base({
+      status: 'opening',
+      currentSequence: 0,
+      stateLog: [base().stateLog[0]!],
+      pendingCommitment: 'ab'.repeat(32),
+      pendingSignatures: {
+        alice: new Uint8Array(1088).fill(0x01),
+        bob: new Uint8Array(1088).fill(0x02),
+      },
+      fundingTxId: '0x' + '55'.repeat(32),
+      fundingCoinId: FUNDING_COIN,
+    });
+    const committed: ChannelFactory = {
+      ...known,
+      status: 'active',
+      currentSequence: 1,
+      pendingCommitment: undefined,
+      pendingSignatures: {},
+      stateLog: [
+        ...known.stateLog,
+        { sequence: 1, timestamp: 3, event: 'accept', allocations: { alice: 120n, bob: 80n }, virtualChannelIds: [] },
+      ],
+    };
+    return { known, committed };
+  }
+
+  function provider(created: string | number, block = 100) {
+    return {
+      getCoin: jest.fn(async () => ({
+        coinid: FUNDING_COIN,
+        amount: atomsToAmount(200n),
+        address: ADDRESS,
+        tokenid: '0x00',
+        spent: false,
+        created,
+      })),
+      getTip: jest.fn(async () => ({ block, hash: '0x' + '99'.repeat(32) })),
+    } as never;
+  }
+
+  it('reports zero confirmations for a coin mined in the tip block', async () => {
+    const { committed } = activation();
+    const read = await readFactoryFundingEvidence(provider('100'), committed);
+    // `tip - created + 1` reported 1 here: the creation block was counted as a
+    // confirmation, so a zero-confirmation coin activated.
+    expect(read?.confirmations).toBe(0);
+  });
+
+  it('refuses to activate a coin mined in the tip block at minConfirmations 1', async () => {
+    const { known, committed } = activation();
+    await expect(
+      assertFactoryFinalizedWithChain(known, committed, undefined, provider('100'), { verify: () => true }),
+    ).rejects.toThrow(/0 confirmations; 1 required/);
+  });
+
+  it('activates once the coin is one block deep', async () => {
+    const { known, committed } = activation();
+    const read = await readFactoryFundingEvidence(provider('99'), committed);
+    expect(read?.confirmations).toBe(1);
+    const activated = await assertFactoryFinalizedWithChain(
+      known, committed, undefined, provider('99'), { verify: () => true },
+    );
+    expect(activated.status).toBe('active');
+  });
+
+  it('treats an unmined coin (created 0) as zero depth, never as fully confirmed', async () => {
+    const { committed } = activation();
+    const read = await readFactoryFundingEvidence(provider(0), committed);
+    expect(read?.confirmations).toBe(0);
+  });
+});
+
+// ─── R2-FAC-8: the chain-verifying gate cannot be switched off ───────────────
+
+describe('R2-FAC-8: assertFactoryFinalizedWithChain refuses allowInMemory', () => {
+  const FUNDING_COIN = '0x' + '44'.repeat(32);
+
+  function activation() {
+    const known = base({
+      status: 'opening',
+      currentSequence: 0,
+      stateLog: [base().stateLog[0]!],
+      pendingCommitment: 'ab'.repeat(32),
+      pendingSignatures: {
+        alice: new Uint8Array(1088).fill(0x01),
+        bob: new Uint8Array(1088).fill(0x02),
+      },
+      fundingTxId: '0x' + '55'.repeat(32),
+      fundingCoinId: FUNDING_COIN,
+    });
+    const committed: ChannelFactory = {
+      ...known,
+      status: 'active',
+      currentSequence: 1,
+      pendingCommitment: undefined,
+      pendingSignatures: {},
+      stateLog: [
+        ...known.stateLog,
+        { sequence: 1, timestamp: 3, event: 'accept', allocations: { alice: 120n, bob: 80n }, virtualChannelIds: [] },
+      ],
+    };
+    return { known, committed };
+  }
+
+  const missingCoin = {
+    getCoin: jest.fn(async () => null),
+    getTip: jest.fn(async () => ({ block: 100, hash: '0x' + '99'.repeat(32) })),
+  } as never;
+
+  it('rejects the option instead of activating on a missing coin', async () => {
+    const { known, committed } = activation();
+    // A JavaScript caller (or `as any`) can still pass it: the refusal is at
+    // runtime, not only in the type.
+    await expect(assertFactoryFinalizedWithChain(
+      known,
+      committed,
+      undefined,
+      missingCoin,
+      { verify: () => true, allowInMemory: true } as never,
+    )).rejects.toThrow(/cannot honour allowInMemory/);
+  });
+
+  it('still fails closed without the option', async () => {
+    const { known, committed } = activation();
+    await expect(assertFactoryFinalizedWithChain(
+      known, committed, undefined, missingCoin, { verify: () => true },
+    )).rejects.toThrow(/without observed funding evidence/);
+  });
+
+  it('keeps the explicit in-memory mode on the non-chain variant', () => {
+    const { known, committed } = activation();
+    const activated = assertFactoryFinalized(known, committed, undefined, {
+      allowInMemory: true,
+      requireFundingEvidence: true,
+      verify: () => true,
+    });
+    expect(activated.status).toBe('active');
   });
 });

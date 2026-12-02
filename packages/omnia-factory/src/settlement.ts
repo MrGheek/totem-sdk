@@ -95,7 +95,9 @@ export function buildFactorySettlement(factory: ChannelFactory): FactorySettleme
       { port: 100, value: true, type: 'bool' as const },
       ...(factory.escapeBlock !== undefined ? [factoryEscapeStateVariable(factory.escapeBlock)] : []),
       factoryPartyRootStateVariable(computeFactoryPartyRoot(factory.participants)),
-      factoryBalanceRootStateVariable(computeFactoryBalanceRoot(factory.allocations)),
+      // R2-FAC-6: the balance root is committed over raw atoms, matching the
+      // factory coin's balance ports and the funding seed.
+      factoryBalanceRootStateVariable(computeFactoryBalanceRoot(factory.allocations, factory.tokenScale)),
     ],
   };
 

@@ -1,5 +1,6 @@
 import { computeScriptAddress } from '@totemsdk/core/scripts';
 import { sha3_256 } from '@totemsdk/core';
+import { toRawMinima } from '@totemsdk/omnia';
 import { MINIMA_DECIMALS, MMRTree, hexToBytes, bytesToHex, serializeMMRProof, createMMRDataLeafNode, toNodeScript, wotsAddressData, mxToHex } from '@totemsdk/core';
 import type { FactoryParticipant } from './types.js';
 
@@ -289,10 +290,23 @@ export function computeFactoryPartyRoot(participants: FactoryParticipant[]): str
   return '0x' + bytesToHex(sha3_256(new TextEncoder().encode('totemsdk/factory/party-root/v1|' + canonical))).toLowerCase();
 }
 
-/** OMN-060: deterministic balance root committed by STATE(112). */
-export function computeFactoryBalanceRoot(allocations: Record<string, bigint>): string {
+/**
+ * OMN-060 / R2-FAC-6: deterministic balance root committed by STATE(112).
+ *
+ * The root is computed over **raw atoms**, the same unit the per-party balance
+ * ports (STATE(128+k)) carry and the unit the covenant compares against the
+ * coin. Hashing scaled token units instead (the previous behaviour) produced a
+ * commitment that disagreed with the ports it is supposed to summarise: a
+ * coloured checkpoint could not validate against itself, and the OMN-207
+ * validator rejected every coloured factory. `tokenScale` must be the factory's
+ * own scale; the default 0 keeps native Minima byte-identical.
+ */
+export function computeFactoryBalanceRoot(
+  allocations: Record<string, bigint>,
+  tokenScale = 0,
+): string {
   const canonical = Object.entries(allocations)
-    .map(([partyId, amount]) => `${partyId}:${amount.toString()}`)
+    .map(([partyId, amount]) => `${partyId}:${toRawMinima(amount, tokenScale).toString()}`)
     .sort()
     .join('|');
   return '0x' + bytesToHex(sha3_256(new TextEncoder().encode('totemsdk/factory/balance-root/v1|' + canonical))).toLowerCase();
@@ -362,15 +376,23 @@ export interface FactoryScriptOptions {
  * Per-party allocation state variables (port base+k = party k's balance), seeded
  * into the factory funding output so the timeout escape can pay each party its
  * committed share.
+ *
+ * R2-FAC-5 (OMN-141): the covenant compares these ports against the **raw coin
+ * atoms** (`VERIFYOUT(k payout PREVSTATE(base+k))`, `share GT 0`,
+ * `@AMOUNT EQ share`), so the value must be `toRawMinima(contributionAmount,
+ * tokenScale)`. Seeding the scaled token amount (the previous behaviour) made a
+ * coloured factory's escape pay `10^scale` times the share — unpayable out of a
+ * coin holding raw atoms — so a coloured factory could never exit.
  */
 export function factoryBalanceStateVariables(
   participants: FactoryParticipant[],
+  tokenScale = 0,
 ): { port: number; value: bigint; type: 'number'; scale: number }[] {
   // OMN-034: these ports are used as exact payout amounts by the unilateral
   // escape script, so they must carry MiniNumber scale 44 like every coin amount.
   return participants.map((p, k) => ({
     port: FACTORY_BALANCE_PORT_BASE + k,
-    value: p.contributionAmount,
+    value: toRawMinima(p.contributionAmount, tokenScale),
     type: 'number' as const,
     scale: MINIMA_DECIMALS,
   }));

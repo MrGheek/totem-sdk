@@ -1,6 +1,6 @@
 import { sha3_256 } from '@totemsdk/core/wasm';
 import { concatBytes } from '@totemsdk/core/wasm';
-import { amountToAtoms, buildScriptProof, computeScriptAddress, coinAmountAtoms } from '@totemsdk/core';
+import { amountToAtoms, buildScriptProof, computeScriptAddress, coinAmountAtoms, confirmationDepth } from '@totemsdk/core';
 import {
   buildFundingTx,
   omniaDraftToMinimaBytes,
@@ -352,14 +352,17 @@ export async function buildFactoryOpening(
     const escapeBlock = tip.block + FACTORY_ESCAPE_DELAY_BLOCKS;
     factoryEscapeBlock = escapeBlock;
     const fundingStateVariables = [
-      ...factoryBalanceStateVariables(participants),
+      // R2-FAC-5: raw atoms, because the covenant compares these ports with the
+      // coin's raw value.
+      ...factoryBalanceStateVariables(participants, tokenScale),
       factoryEscapeStateVariable(escapeBlock),
       // OMN-058: the checkpoint sequence starts at zero on the funding coin.
       { port: 104, value: 0n, type: 'number' as const },
       // OMN-060: the covenant asserts SAMESTATE over these roots, so they must
       // exist in the funding output or the assertion is vacuous.
       factoryPartyRootStateVariable(computeFactoryPartyRoot(participants)),
-      factoryBalanceRootStateVariable(computeFactoryBalanceRoot(allocations)),
+      // R2-FAC-6: one unit system with the ports above (raw atoms).
+      factoryBalanceRootStateVariable(computeFactoryBalanceRoot(allocations, tokenScale)),
     ];
     seededStateVariables = fundingStateVariables;
     const fundingDraft = buildFundingTx(
@@ -1177,7 +1180,9 @@ function assertFactoryFundingCommitment(
   const partyRoot = computeFactoryPartyRoot(factory.participants);
   require(FACTORY_PARTY_ROOT_PORT, (value) => sameHex(value, partyRoot), 'party root');
 
-  const balanceRoot = computeFactoryBalanceRoot(factory.allocations);
+  // R2-FAC-6: the root commits raw atoms, matching the ports and the coin. A
+  // scaled root would not be comparable with either.
+  const balanceRoot = computeFactoryBalanceRoot(factory.allocations, factory.tokenScale);
   require(FACTORY_BALANCE_ROOT_PORT, (value) => sameHex(value, balanceRoot), 'balance root');
 
   if (factory.escapeBlock !== undefined) {
@@ -1186,7 +1191,8 @@ function assertFactoryFundingCommitment(
   }
 
   factory.participants.forEach((participant, index) => {
-    const expected = factory.allocations[participant.partyId] ?? 0n;
+    // R2-FAC-5: the covenant pays these ports as raw coin atoms.
+    const expected = toRawMinima(factory.allocations[participant.partyId] ?? 0n, factory.tokenScale);
     require(
       FACTORY_BALANCE_PORT_BASE + index,
       (value) => stateNumberMatches(value, expected),
@@ -1281,7 +1287,13 @@ export async function readFactoryFundingEvidence(
   const coin = await chainProvider.getCoin(coinId);
   if (!coin) return null;
   const tip = await chainProvider.getTip();
-  const created = Number((coin as { created?: unknown }).created ?? 0);
+  // R2-FAC-7: `tip - created` is the canonical depth (see `confirmationDepth` in
+  // @totemsdk/core). The old `tip - created + 1` counted the creation block
+  // itself as a confirmation, so a coin mined in the tip block reported depth 1
+  // and activated at `minConfirmations: 1` — i.e. zero confirmations. `null`
+  // (missing/invalid/future `created`, or an unmined coin reported as block 0)
+  // is depth 0 here, so every positive threshold still fails closed.
+  const depth = confirmationDepth((coin as { created?: unknown }).created as string | number | undefined, tip.block);
 
   let transaction: FactoryFundingTransaction | null | undefined;
   if (chainProvider.getTransaction) {
@@ -1302,7 +1314,7 @@ export async function readFactoryFundingEvidence(
     amount: coinAmountAtoms(coin),
     tokenId: coin.tokenid,
     spent: coin.spent === true,
-    confirmations: created > 0 ? Math.max(0, tip.block - created + 1) : 0,
+    confirmations: depth ?? 0,
     ...(state !== undefined ? { state } : {}),
     ...(coin.storestate === true ? { storeState: true } : {}),
     ...(transaction !== undefined ? { transaction } : {}),
@@ -1548,13 +1560,24 @@ export function assertFactoryFinalized(
 }
 
 /**
+ * R2-FAC-8: options for `assertFactoryFinalizedWithChain`.
+ *
+ * `allowInMemory`, `requireFundingEvidence` and `fundingEvidence` are *removed*
+ * from the type, not merely defaulted. The former two are owned by this helper:
+ * it always requires evidence and reads it from the chain. `allowInMemory` is
+ * the in-memory opt-out and has no meaning on a chain-verifying path — passing
+ * it would switch the gate off exactly when the coin is missing.
+ */
+export type FactoryFinalizedWithChainOptions = Omit<
+  FactoryFinalizedOptions,
+  'fundingEvidence' | 'requireFundingEvidence' | 'allowInMemory'
+>;
+
+/**
  * OMN-169: the host-facing FACTORY_FINALIZED path. Reads the funding coin from
  * `chainProvider`, then validates the transition with funding evidence
  * **required** — an activation whose coin is missing, already spent, at the
  * wrong address/value/token or below `minConfirmations` is refused.
- *
- * Wire this where the host currently calls `assertFactoryFinalized` whenever a
- * chain adapter is available:
  *
  * ```ts
  * const validated = chainAdapter
@@ -1562,16 +1585,24 @@ export function assertFactoryFinalized(
  *   : assertFactoryFinalized(known, finalized, peer?.pubkey, { allowInMemory: true });
  * ```
  *
- * `allowInMemory: true` remains the explicit opt-out for a deliberately
- * off-chain factory.
+ * R2-FAC-8: the in-memory opt-out belongs to the non-chain variant only. This
+ * function refuses `allowInMemory` at runtime as well as in its type, so a
+ * JavaScript caller (or an `as any`) cannot reach the gate-off path: a missing
+ * coin is an activation failure here, never a silent in-memory activation.
  */
 export async function assertFactoryFinalizedWithChain(
   known: ChannelFactory,
   incoming: ChannelFactory,
   senderPublicKeyDigest: string | undefined,
   chainProvider: ChainStateProvider,
-  options: Omit<FactoryFinalizedOptions, 'fundingEvidence' | 'requireFundingEvidence'> = {},
+  options: FactoryFinalizedWithChainOptions = {},
 ): Promise<ChannelFactory> {
+  if ('allowInMemory' in options) {
+    throw new Error(
+      'assertFactoryFinalizedWithChain cannot honour allowInMemory: it verifies funding on chain. '
+      + 'Use assertFactoryFinalized (no chain provider) for a deliberately off-chain factory.',
+    );
+  }
   // R2-FAC-2: the peer may only *fill in* funding references, so the evidence is
   // read for the resulting factory (coin id AND funding tx id) — reading it for
   // `incoming` alone would let a peer hide the funding transaction and dodge the

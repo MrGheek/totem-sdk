@@ -55,6 +55,8 @@ export interface FactoryCheckpoint {
   escapeBlock: bigint;
   partyRoot: string;
   balanceRoot: string;
+  /** R2-FAC-6: the token scale the balance root is expressed in. */
+  tokenScale: number;
 }
 
 function toAtoms(value: bigint | number, label: string): bigint {
@@ -122,7 +124,8 @@ export function factoryCheckpointStateVariables(params: {
     },
     {
       port: FACTORY_BALANCE_ROOT_PORT,
-      value: computeFactoryBalanceRoot(allocations),
+      // R2-FAC-6: same unit as the balance ports above.
+      value: computeFactoryBalanceRoot(allocations, params.tokenScale ?? 0),
       type: 'hex' as const,
     },
   ];
@@ -185,7 +188,8 @@ export function buildFactoryCheckpoint(params: FactoryCheckpointParams): Factory
     sequence,
     escapeBlock: toAtoms(params.escapeBlock, 'escapeBlock'),
     partyRoot: computeFactoryPartyRoot(params.participants),
-    balanceRoot: computeFactoryBalanceRoot(params.allocations),
+    balanceRoot: computeFactoryBalanceRoot(params.allocations, params.tokenScale ?? 0),
+    tokenScale: params.tokenScale ?? 0,
   };
 }
 
@@ -198,6 +202,11 @@ export interface FactoryCheckpointSnapshot {
   escapeBlock: bigint;
   partyRoot: string;
   balanceRoot: string;
+  /**
+   * R2-FAC-6: allocations in **raw atoms**, the unit the checkpoint's state
+   * ports carry. The snapshot is a coin-level view (`totalValue` is
+   * `output.amount`, also raw), so it never mixes units with its root.
+   */
   allocations: Record<string, bigint>;
 }
 
@@ -263,6 +272,8 @@ export function factoryCheckpointSnapshot(
     const variable = checkpoint.stateVariables.find(
       (entry) => entry.port === FACTORY_BALANCE_PORT_BASE + index,
     );
+    // R2-FAC-6: the ports carry raw atoms, so the snapshot does too — and its
+    // `totalValue` is the raw output amount, so the two conserve.
     allocations[party.partyId] = BigInt((variable?.value ?? 0n) as string | bigint);
   });
   return {

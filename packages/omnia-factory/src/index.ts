@@ -105,6 +105,7 @@ export type {
   FactoryFundingEvidence,
   FactoryFundingTransaction,
   FactoryFinalizedOptions,
+  FactoryFinalizedWithChainOptions,
 } from './factory.js';
 
 // RFC-035 B2 — factory opening round-trip over the coordination transport.
@@ -131,6 +132,9 @@ export type {
   VirtualChannelOpenPlan,
   VirtualChannelOpenSignature,
   VirtualChannelClosePlan,
+  VirtualChannelOpenOptions,
+  VirtualChannelBindingMode,
+  FactoryCheckpointBinding,
 } from './virtual.js';
 
 export {
