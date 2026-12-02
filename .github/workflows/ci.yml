@@ -186,7 +186,7 @@ jobs:
         run: |
           for p in core kissvm omnia omnia-vtxo omnia-factory; do (cd "packages/$p" && npx tsc); done
           node scripts/custody-exec.mjs
-      - name: State-port gate — Omnia bands below the MSHS floor (RFC-048 §12)
+      - name: State-port gate — Omnia bands within the 256-port space (RFC-048 §12)
         run: |
           for p in statechain omnia omnia-factory omnia-vtxo; do (cd "packages/$p" && npx tsc); done
           node scripts/check-state-ports.mjs
