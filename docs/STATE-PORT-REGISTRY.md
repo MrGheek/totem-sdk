@@ -48,7 +48,7 @@ The release workflow runs the ownership gate before publishing.
 | `omnia-factory` | `FACTORY_BALANCE_PORT_BASE` | 128 |
 | `vtxo` | `POOL_SHARE_PORT_BASE` | 128 |
 
-`proof` and `proofgraph` do not own a port band: they are pure proof-envelope and local graph packages. A future native `proof-node` adapter (or the TAUX bridge today) owns `proof-anchor`.
+`proof` and `proofgraph` do not own a port band: they are pure proof-envelope and local graph packages. `chain-provider` is chain read/transport, and `tx-builder` owns generic state-output construction (`recipientState` / `storeState`). The native proof-anchor adapter owns the `proof-anchor` band and composes those primitives.
 
 The participant/holder cap is the port space itself:
 

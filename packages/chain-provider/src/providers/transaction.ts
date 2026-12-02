@@ -71,6 +71,7 @@ export function mapMinimaTransaction(txpowid: string, raw: unknown): ChainTransa
         amount,
         ...(coinId ? { coinId } : {}),
         ...(tokenId ? { tokenId } : {}),
+        ...(Array.isArray(output['state']) ? { state: output['state'] } : {}),
       });
     }
   }

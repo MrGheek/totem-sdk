@@ -44,34 +44,6 @@ export class MinimaRpcProvider implements ChainStateProvider, DepositVerifier {
     return result as unknown as Coin[];
   }
 
-  /** Native proof anchor: write the commitment into a state port on a dedicated coin. */
-  async writeStateAnchor(params: {
-    hash: string;
-    port?: number;
-    address?: string;
-    amount?: string;
-  }): Promise<{ txId: string; coinId?: string }> {
-    const address = params.address ?? (await this.client.getAddress()).address;
-    const port = params.port ?? 0;
-    const sent = await this.client.send({
-      address,
-      amount: params.amount ?? '0.001',
-      state: { [port]: params.hash },
-      storestate: true,
-    });
-    if (!sent?.txpowid) throw new Error('node returned no txpowid');
-    return { txId: sent.txpowid };
-  }
-
-  /** Native proof anchor: read the state coin back for tracking. */
-  async readStateAnchor(params: { hash: string; port?: number }): Promise<Coin | null> {
-    const coins = await this.getCoins({
-      state: { [params.port ?? 0]: params.hash },
-      relevant: true,
-    });
-    return coins[0] ?? null;
-  }
-
   async getAddressInfo(address: string): Promise<AddressInfo | null> {
     const res = await this.client.addressInfo(address);
     if (!res?.publickey || !res?.script) return null;

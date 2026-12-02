@@ -5,7 +5,7 @@
  * ready for `buildTransaction` / `serializeWitness`.
  */
 
-import { createSignedByDescriptor, type ScriptDescriptor } from '@totemsdk/core/scripts';
+import { createSignedByDescriptor, type ScriptDescriptor, type StateValue } from '@totemsdk/core/scripts';
 import { compareDecimal, CoinSelectionService, type SpendableCoin } from './coin-selection.js';
 import type { CoinProvider, TxCoin } from './coin-provider.js';
 import type { EnhancedBuildParams, EnhancedCoinInput, EnhancedCoinOutput } from './enhanced-types.js';
@@ -33,6 +33,10 @@ export interface FundedPaymentParams {
   scriptDescriptorFor?: (coin: TxCoin) => ScriptDescriptor;
   /** Fetch `coinexport` proofs for inputs when the provider supports it. */
   fetchProofs?: boolean;
+  /** Optional state variables to place on the recipient output. */
+  recipientState?: StateValue[];
+  /** Whether the recipient output keeps its state. Defaults to true when state is present. */
+  storeState?: boolean;
 }
 
 export interface FundedPayment {
@@ -147,7 +151,14 @@ export async function buildFundedPayment(params: FundedPaymentParams): Promise<F
   }
 
   const outputs: EnhancedCoinOutput[] = [
-    { address: params.recipient, amount: params.amount, tokenId },
+    {
+      address: params.recipient,
+      amount: params.amount,
+      tokenId,
+      ...(params.recipientState
+        ? { state: params.recipientState, storeState: params.storeState ?? true }
+        : {}),
+    },
   ];
   if (compareDecimal(selection.change, '0') > 0) {
     outputs.push({ address: changeAddress, amount: selection.change, tokenId });
