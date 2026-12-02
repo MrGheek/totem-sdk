@@ -194,8 +194,10 @@ describe('omnia prepareSpliceIn / submitSplice', () => {
       spliceIntentSignature: hex(spliceIntentSignature),
       spliceSignature: hex(spliceSignature),
       spliceIndices,
-      coinProofsHex: ['0x010203'],
-      scriptProofsHex: ['0x040506'],
+      // R2-SPL-8: a splice-in spends two coins (channel + added coin), and the
+      // witness carries one proof pair per input.
+      coinProofsHex: ['0x010203', '0x020304'],
+      scriptProofsHex: ['0x040506', '0x050607'],
     });
 
     expect(submitted).toMatchObject({ success: true, spliceId: (prepared as any).spliceId, spliceType: 'splice_in' });

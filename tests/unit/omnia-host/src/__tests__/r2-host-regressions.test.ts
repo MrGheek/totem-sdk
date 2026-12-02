@@ -1,5 +1,5 @@
 /**
- * Round-2 host findings (R2-HOST-3 … 9).
+ * Round-2 host findings (R2-HOST-3 … 11).
  *
  * Each test is a regression probe for one finding: revert the corresponding
  * source change and the test goes red.
@@ -12,8 +12,10 @@ import {
   DefaultEltooPaymentProgram,
   signRequestPayload,
   signState,
+  verifyChannelSignature,
   type OmniaChannel,
 } from '@totemsdk/omnia';
+import { computeSpliceTxDigest } from '@totemsdk/omnia-splice';
 import type { ChannelFactory, FactoryParticipant } from '@totemsdk/omnia-factory';
 import { createOmniaHost } from '../lifecycle.js';
 import { createHostMethods, reconcilePendingCloses, type HostApiContext } from '../api/methods.js';
@@ -698,6 +700,278 @@ describe('R2-HOST-6 acceptor factory close depth', () => {
       txBlock = 90;
       listener!(peer, closeMessage(2));
       await waitFor(() => factories.get(factory.factoryId)!.status === 'closed', 5_000);
+    } finally {
+      await host.close();
+    }
+  }, 60_000);
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// R2-HOST-10: a prepared splice must not be submitted once the channel moved
+// ─────────────────────────────────────────────────────────────────────────────
+describe('R2-HOST-10 submitSplice staleness', () => {
+  it('refuses a prepared splice after a concurrent state moved the channel, before any proposal is sent', async () => {
+    const alice = signing('host10-alice');
+    const bob = signing('host10-bob', BOB_SEED);
+    const additionalAddress = 'Mx' + 'aa'.repeat(20);
+    const channel: OmniaChannel = {
+      ...makeChannel(alice.publicKeyDigest, bob.publicKeyDigest),
+      channelId: '0x' + 'a1'.repeat(32),
+    };
+
+    let onMessage: ((msg: any) => void) | undefined;
+    const proposals: any[] = [];
+    const peer = {
+      pubkey: bob.publicKeyDigest,
+      channelId: channel.channelId,
+      sendMessage: jest.fn(async (msg: any) => {
+        if (msg.type !== 'SPLICE_PROPOSAL') return;
+        const proposal = msg.payload.proposal;
+        proposals.push(proposal);
+        if (!verifyChannelSignature(
+          proposal.proposerSignature,
+          computeSpliceTxDigest(proposal.spliceTxDraft),
+          alice.publicKeyDigest,
+        )) {
+          setTimeout(() => onMessage?.({
+            type: 'ERROR', channelId: msg.channelId, nonce: msg.nonce,
+            payload: { error: 'Splice proposal proposer signature is invalid' },
+          }), 0);
+          return;
+        }
+        const indices = { addressIndex: 0, l1: 0, l2: 0 };
+        const signature = await bob.signer.sign(computeSpliceTxDigest(proposal.spliceTxDraft), indices);
+        setTimeout(() => onMessage?.({
+          type: 'SPLICE_ACCEPT',
+          channelId: msg.channelId,
+          nonce: msg.nonce,
+          payload: {
+            acceptance: {
+              spliceId: proposal.spliceId,
+              channelId: channel.channelId,
+              acceptorPublicKeyDigest: bob.publicKeyDigest,
+              acceptorSignature: signature,
+              acceptorReservationId: '',
+              acceptorSigningIndices: indices,
+              acceptedAt: Date.now(),
+            },
+          },
+        }), 0);
+      }),
+      onMessage: jest.fn((cb: (msg: any) => void) => {
+        onMessage = cb;
+        return () => { onMessage = undefined; };
+      }),
+      onReconnected: jest.fn(() => () => {}),
+      disconnect: jest.fn(),
+      isConnected: jest.fn(() => true),
+    };
+    const successorCoinId = '0x' + '77'.repeat(32);
+    const chain = {
+      broadcastTxPoW: jest.fn(async () => ({ success: true, txpowid: 'tx-splice' })),
+      getCoins: jest.fn(async () => [{
+        coinid: successorCoinId,
+        amount: '1500',
+        address: channel.fundingAddress,
+        tokenid: '0x00',
+        spent: false,
+        created: '1',
+      }]),
+      getTip: jest.fn(async () => ({ block: 100 })),
+      getTransaction: jest.fn(async (txpowid: string) => ({
+        txpowid,
+        inputs: [{ coinId: channel.fundingCoinId }],
+        outputs: [{ coinId: successorCoinId, address: channel.fundingAddress, amount: '1500', tokenId: '0x00' }],
+      })),
+      getCoin: jest.fn(async (coinId: string) => ({
+        coinid: coinId,
+        amount: '500',
+        address: additionalAddress,
+        tokenid: '0x00',
+        spent: false,
+        created: '1',
+      })),
+    };
+    const context = {
+      channels: new Map([[channel.channelId, channel]]),
+      preparedSplice: new Map(),
+      spliceAcceptances: new Map(),
+      operations: operationsStub(),
+      signer: alice.signer,
+      leaseProvider: alice.leaseProvider,
+      chainProvider: chain,
+      localParticipant: { partyId: 'alice', publicKeyDigest: alice.publicKeyDigest, addressIndex: 0 },
+      custodyMode: 'self',
+      swarm: { connectToPeer: jest.fn(async () => peer) },
+    } as unknown as HostApiContext;
+    const methods = createHostMethods(context);
+
+    const prepared = await methods.get('omnia/prepareSpliceIn')!({
+      operationId: 'prep-r2-host-10',
+      channelId: channel.channelId,
+      additionalCoinId: '0x' + '99'.repeat(32),
+      additionalAmount: '500',
+      additionalCoinAddress: additionalAddress,
+      // The prepared quiesce update is sequence 2 with the 600/400 split.
+      newBalances: { alice: '900', bob: '600' },
+    });
+    expect(prepared).toMatchObject({ success: true, status: 'signature-required' });
+    const requests = (prepared as any).requests;
+    const updateIndices = { addressIndex: 0, l1: 1, l2: 0 };
+    const settlementIndices = { addressIndex: 0, l1: 2, l2: 0 };
+    const spliceIndices = { addressIndex: 0, l1: 3, l2: 0 };
+    const quiesceIntentSignature = await alice.signer.sign(signRequestPayload(requests.quiesce.intent), updateIndices);
+    const quiesceUpdateSignature = await alice.signer.sign(requests.quiesce.update.digest, updateIndices);
+    const quiesceSettlementSignature = await alice.signer.sign(requests.quiesce.settlement.digest, settlementIndices);
+    const spliceIntentSignature = await alice.signer.sign(signRequestPayload(requests.splice.intent), spliceIndices);
+    const spliceSignature = await alice.signer.sign(requests.splice.chain.digest, spliceIndices);
+
+    // A concurrent co-signed update took sequence 2 with a different split, so
+    // the prepared quiesce update would re-use that sequence.
+    context.channels.set(channel.channelId, {
+      ...channel,
+      currentSequence: 2,
+      balances: { alice: atoms('500'), bob: atoms('500') },
+    });
+
+    await expect(methods.get('omnia/submitSplice')!({
+      operationId: 'submit-r2-host-10',
+      preparedOperationId: 'prep-r2-host-10',
+      quiesceIntentSignature: hex(quiesceIntentSignature),
+      quiesceUpdateSignature: hex(quiesceUpdateSignature),
+      quiesceSettlementSignature: hex(quiesceSettlementSignature),
+      quiesceUpdateIndices: updateIndices,
+      quiesceSettlementIndices: settlementIndices,
+      spliceIntentSignature: hex(spliceIntentSignature),
+      spliceSignature: hex(spliceSignature),
+      spliceIndices,
+      coinProofsHex: ['0x010203'],
+      scriptProofsHex: ['0x040506'],
+    })).rejects.toThrow(/Prepared splice is stale/);
+
+    // Refused before the peer was asked and before the channel was touched.
+    expect(proposals).toHaveLength(0);
+    expect(context.preparedSplice!.has('prep-r2-host-10')).toBe(false);
+    expect(context.channels.get(channel.channelId)).toMatchObject({
+      currentSequence: 2,
+      balances: { alice: atoms('500'), bob: atoms('500') },
+    });
+    expect(chain.broadcastTxPoW).not.toHaveBeenCalled();
+  }, 60_000);
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// R2-HOST-11: the splice replay shortcut must validate peer and channel first
+// ─────────────────────────────────────────────────────────────────────────────
+describe('R2-HOST-11 splice replay validation', () => {
+  it('answers a replayed splice only for the counterparty on the channel it was accepted for', async () => {
+    const alice = signing('host11-alice');
+    const bobDigest = '0x' + 'bb'.repeat(32);
+    const carolDigest = '0x' + 'cc'.repeat(32);
+    const attackerDigest = '0x' + '99'.repeat(32);
+    const channelA: OmniaChannel = {
+      ...makeChannel(alice.publicKeyDigest, bobDigest),
+      channelId: '0x' + 'a1'.repeat(32),
+    };
+    const channelB: OmniaChannel = {
+      ...makeChannel(alice.publicKeyDigest, carolDigest),
+      channelId: '0x' + 'b1'.repeat(32),
+    };
+    const spliceId = 'splice-r2-host-11';
+    // The acceptance this host produced for channel A.
+    const acceptance = {
+      spliceId,
+      channelId: channelA.channelId,
+      acceptorPublicKeyDigest: alice.publicKeyDigest,
+      acceptorSignature: Uint8Array.from([1, 2, 3]),
+      acceptorReservationId: 'reservation',
+      acceptorSigningIndices: { addressIndex: 0, l1: 0, l2: 0 },
+      acceptedAt: 1_000,
+    };
+
+    let listener: ((peer: any, msg: any) => void) | undefined;
+    const chain = {
+      getTip: async () => ({ block: 100 }),
+      getCoin: async () => null,
+      getCoins: async () => [],
+      broadcastTxPoW: jest.fn(),
+      close: jest.fn(),
+    };
+    const host = createOmniaHost({
+      port: 0,
+      host: '127.0.0.1',
+      dbPath: `${os.tmpdir()}/omnia-r2-host-11-${suffix}.sqlite`,
+      chainRpcUrl: 'http://127.0.0.1:9005',
+      wsPath: '/rpc',
+      readOnly: false,
+      serviceType: 'omnia-router',
+    }, {
+      observe: false,
+      channelStore: new Map([[channelA.channelId, channelA], [channelB.channelId, channelB]]),
+      spliceAcceptances: new Map([[spliceId, acceptance]]),
+      signer: alice.signer,
+      leaseProvider: alice.leaseProvider,
+      localParticipant: { partyId: 'alice', publicKeyDigest: alice.publicKeyDigest, addressIndex: 0 },
+      chainAdapter: chain as any,
+      chainProvider: chain as any,
+      operationStore: { close: jest.fn() } as any,
+      controlServer: { listen: jest.fn(async () => undefined), close: jest.fn(async () => undefined) },
+      swarm: {
+        advertise: jest.fn(),
+        connectToPeer: jest.fn(),
+        listenForChannels: jest.fn((cb: (peer: any, msg: any) => void) => {
+          listener = cb;
+          return jest.fn();
+        }),
+        broadcast: jest.fn(),
+        close: jest.fn(async () => undefined),
+      } as any,
+    });
+
+    const peerStub = (pubkey: string) => ({
+      pubkey,
+      sendMessage: jest.fn(async () => undefined),
+      onMessage: jest.fn(() => () => {}),
+      onReconnected: jest.fn(() => () => {}),
+      disconnect: jest.fn(),
+      isConnected: jest.fn(() => true),
+    });
+    const replay = (channelId: string, nonce: number) => ({
+      type: 'SPLICE_PROPOSAL',
+      channelId,
+      nonce,
+      payload: { proposal: { spliceId, channelId } },
+    });
+
+    try {
+      await host.start();
+      expect(listener).toBeDefined();
+
+      // A peer that is not the counterparty of channel A must not be handed the
+      // stored acceptance.
+      const attacker = peerStub(attackerDigest);
+      listener!(attacker, replay(channelA.channelId, 1));
+      await waitFor(() => attacker.sendMessage.mock.calls.length === 1, 5_000);
+      const attackerReply = attacker.sendMessage.mock.calls[0][0];
+      expect(attackerReply.type).toBe('ERROR');
+      expect(String(attackerReply.payload.error)).toMatch(/counterparty/);
+
+      // The channel's counterparty still gets the idempotent retry answer.
+      const bobPeer = peerStub(bobDigest);
+      listener!(bobPeer, replay(channelA.channelId, 2));
+      await waitFor(() => bobPeer.sendMessage.mock.calls.length === 1, 5_000);
+      const bobReply = bobPeer.sendMessage.mock.calls[0][0];
+      expect(bobReply.type).toBe('SPLICE_ACCEPT');
+      expect(bobReply.payload.acceptance).toMatchObject({ spliceId, channelId: channelA.channelId });
+
+      // The same spliceId reused against another channel is not an answer to
+      // that request, even from that channel's own counterparty.
+      const carolPeer = peerStub(carolDigest);
+      listener!(carolPeer, replay(channelB.channelId, 3));
+      await waitFor(() => carolPeer.sendMessage.mock.calls.length === 1, 5_000);
+      const carolReply = carolPeer.sendMessage.mock.calls[0][0];
+      expect(carolReply.type).toBe('ERROR');
+      expect(String(carolReply.payload.error)).toMatch(/different channel/);
     } finally {
       await host.close();
     }

@@ -1,7 +1,7 @@
 /**
  * OMN-174 — the Go router provider must publish removals, forward cross-token
- * intent (or refuse it) and handle a write/process failure instead of leaving
- * an unhandled rejection.
+ * intent (or refuse it), handle a write/process failure instead of leaving an
+ * unhandled rejection, and (R2-HOST-12) time out a call the router never answers.
  */
 
 import { PassThrough } from 'node:stream';
@@ -193,6 +193,27 @@ describe('OMN-174 GoRoutingProvider', () => {
       await expect(provider.getRoute({
         from: 'alice', to: 'bob', amount: 1n, tokenId: '0x00',
       })).rejects.toThrow(/closed/);
+    } finally {
+      provider.close();
+    }
+  });
+
+  // R2-HOST-12: a router that never answers must fail the call. Before the
+  // timeout the serialised write queue awaited the unanswered request forever,
+  // so every later rebuild was silently queued behind it and no error surfaced.
+  it('times out an unanswered call so a hung router surfaces instead of freezing rebuilds', async () => {
+    const onError = jest.fn();
+    const provider = new GoRoutingProvider('omnia-router', { onError, callTimeoutMs: 40 });
+    const child = children[0];
+    // The request reaches the router; nothing ever answers it.
+    try {
+      provider.rebuild([edge('channel-a', 'alice', 'bob')]);
+      await waitFor(() => child.requests.length === 1);
+      await waitFor(() => onError.mock.calls.length > 0);
+      expect(String(provider.lastWriteError)).toMatch(/addChannel.*timed out after 40ms/);
+      await expect(provider.getRoute({
+        from: 'alice', to: 'bob', amount: 1n, tokenId: '0x00',
+      })).rejects.toThrow(/findRoute timed out after 40ms/);
     } finally {
       provider.close();
     }

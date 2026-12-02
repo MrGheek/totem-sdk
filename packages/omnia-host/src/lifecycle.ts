@@ -657,16 +657,10 @@ export function createOmniaHost(
               | import('@totemsdk/omnia').OmniaChannel
               | undefined;
             if (!channel) throw new Error(`Splice channel ${proposal.channelId} not found`);
-            const prior = spliceAcceptances.get(proposal.spliceId);
-            if (prior) {
-              await peer.sendMessage({
-                type: 'SPLICE_ACCEPT',
-                channelId: msg.channelId,
-                nonce: msg.nonce,
-                payload: { acceptance: prior },
-              });
-              return;
-            }
+            // R2-HOST-11: validate the request *before* the replay shortcut.
+            // The stored acceptance is an answer to exactly this counterparty
+            // on exactly this channel; answering first let any peer (or a
+            // proposal naming another channel) collect the acceptor signature.
             if (msg.channelId !== proposal.channelId) {
               throw new Error('Splice proposal channel does not match the message channel');
             }
@@ -674,6 +668,21 @@ export function createOmniaHost(
             // proposal must validate before anything is persisted.
             if (!isChannelPeer(channel as OmniaChannel, peer?.pubkey, localParticipant?.publicKeyDigest)) {
               throw new Error('Splice proposal is not from the channel counterparty');
+            }
+            const prior = spliceAcceptances.get(proposal.spliceId);
+            if (prior) {
+              // A spliceId is unique per channel: an acceptance recorded for a
+              // different channel is not an answer to this request.
+              if (prior.channelId !== proposal.channelId) {
+                throw new Error('Splice proposal spliceId belongs to a different channel');
+              }
+              await peer.sendMessage({
+                type: 'SPLICE_ACCEPT',
+                channelId: msg.channelId,
+                nonce: msg.nonce,
+                payload: { acceptance: prior },
+              });
+              return;
             }
             const { localPartyId } = validateSpliceProposal(
               previewQuiescedChannel(channel),

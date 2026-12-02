@@ -14,7 +14,15 @@ export interface GoRoutingProviderOptions {
    * here (and on `lastWriteError`) instead of becoming unhandled rejections.
    */
   onError?: (error: Error) => void;
+  /**
+   * R2-HOST-12: per-call deadline in milliseconds. A router that never answers
+   * (deadlock, wedged pipe, lost JSONL line) must fail the call, not suspend the
+   * serialised write queue forever. Defaults to 10s.
+   */
+  callTimeoutMs?: number;
 }
+
+const DEFAULT_CALL_TIMEOUT_MS = 10_000;
 
 function asError(value: unknown): Error {
   return value instanceof Error ? value : new Error(String(value));
@@ -143,6 +151,12 @@ export class GoRoutingProvider implements RoutingProvider {
   close(): void {
     this.closed = true;
     this.published = new Map();
+    // R2-HOST-12: a closed provider must settle every in-flight caller; the
+    // process may not emit `exit` (killed pipe, embedder closing the stdio).
+    for (const pending of this.pending.values()) {
+      pending.reject(new Error('Go routing provider is closed'));
+    }
+    this.pending.clear();
     this.child.stdin.end();
     this.child.kill();
   }
@@ -155,9 +169,38 @@ export class GoRoutingProvider implements RoutingProvider {
   private call(method: string, params: Record<string, unknown>): Promise<GoResponse> {
     if (this.closed) return Promise.reject(new Error('Go routing provider is closed'));
     const id = this.nextId++;
+    const configured = this.options.callTimeoutMs;
+    const timeoutMs = typeof configured === 'number' && Number.isFinite(configured) && configured > 0
+      ? configured
+      : DEFAULT_CALL_TIMEOUT_MS;
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
-      this.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+      let timer: ReturnType<typeof setTimeout>;
+      const settle = {
+        resolve: (value: GoResponse) => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        reject: (error: Error) => {
+          clearTimeout(timer);
+          reject(error);
+        },
+      };
+      this.pending.set(id, settle);
+      // R2-HOST-12: no response is a failure, not an infinite wait. The write
+      // queue's `.catch` reports it through `onError`/`lastWriteError`, so a
+      // hung router surfaces instead of silently freezing every later rebuild.
+      timer = setTimeout(() => {
+        if (!this.pending.has(id)) return;
+        this.pending.delete(id);
+        settle.reject(new Error(`Go router ${method} timed out after ${timeoutMs}ms`));
+      }, timeoutMs);
+      (timer as unknown as { unref?: () => void }).unref?.();
+      try {
+        this.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+      } catch (error) {
+        this.pending.delete(id);
+        settle.reject(asError(error));
+      }
     });
   }
 }

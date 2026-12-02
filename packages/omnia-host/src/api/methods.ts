@@ -1191,6 +1191,13 @@ export interface PreparedFactoryEntry {
 
 export interface PreparedSpliceEntry {
   channelId: string;
+  /**
+   * OMN-145 / R2-HOST-10: the channel state the splice was prepared against.
+   * Submit must refuse the package once the channel has moved, or the quiesce
+   * update re-uses a sequence another co-signed state already holds.
+   */
+  baseSequence: number;
+  baseBalances: Record<string, bigint>;
   quiescedChannel: QuiescedChannel;
   quiesce: {
     unsigned: UnsignedStateUpdate;
@@ -2222,6 +2229,8 @@ function registerPreparedPayMethods(
       }
       context.preparedSplice!.set(preparedOperationId, {
         channelId,
+        baseSequence: channel.currentSequence,
+        baseBalances: { ...channel.balances },
         quiescedChannel,
         quiesce: {
           unsigned: quiesceUnsigned,
@@ -2271,6 +2280,25 @@ function registerPreparedPayMethods(
       if (entry.expiresAt <= Date.now()) {
         context.preparedSplice!.delete(preparedOperationId);
         throw new Error(`Prepared splice ${preparedOperationId} has expired`);
+      }
+      // OMN-145 / R2-HOST-10: the package quiesces, signs and rebroadcasts the
+      // channel. If the channel moved since prepare (a pay advanced the
+      // sequence, a settle started closing it, the balances changed, or a
+      // splice replaced the live coin) the prepared quiesce update would re-use
+      // an already co-signed sequence and sign a stale split. Refuse it before
+      // any signature is verified or leaf consumed, and drop the package so a
+      // retry must re-prepare.
+      const currentSpliceChannel = context.channels.get(entry.channelId);
+      if (
+        !currentSpliceChannel
+        || currentSpliceChannel.status !== 'active'
+        || currentSpliceChannel.currentSequence !== entry.baseSequence
+        || !sameBalanceMap(currentSpliceChannel.balances, entry.baseBalances)
+        || currentSpliceChannel.fundingCoinId !== entry.quiescedChannel.fundingCoinId
+        || (currentSpliceChannel.latestCoinId ?? '') !== (entry.quiescedChannel.latestCoinId ?? '')
+      ) {
+        context.preparedSplice!.delete(preparedOperationId);
+        throw new Error('Prepared splice is stale: the channel moved since it was prepared');
       }
       const quiesceIntentSignature = hexBytes(params.quiesceIntentSignature, 'quiesceIntentSignature');
       const quiesceUpdateSignature = hexBytes(params.quiesceUpdateSignature, 'quiesceUpdateSignature');
