@@ -14,7 +14,7 @@
  * verifiable.
  */
 import type { OmniaLspManifest } from './manifest.js';
-import { applyBpsUnits, formatDecimalUnits, parseDecimalUnits } from './decimal.js';
+import { formatDecimalUnits, parseBps, parseDecimalUnits } from './decimal.js';
 
 export type OmniaLspFeeBasis = 'consumer' | 'total';
 
@@ -74,18 +74,30 @@ export function computeOpenFees(
   const basisUnits = basis === 'consumer' ? local.units : local.units + remote.units;
   const basisAmount = formatDecimalUnits(basisUnits);
 
+  // A manifest that bypassed `validateManifest` must still not throw out of a
+  // fee computation: a malformed rate is a structured refusal here.
+  const ratioFee = (bps: unknown, label: string): { ok: true; units: bigint } | { ok: false; error: string } => {
+    const parsed = parseBps(bps, label);
+    if (!parsed.ok) return { ok: false, error: parsed.error };
+    return { ok: true, units: (basisUnits * BigInt(parsed.bps)) / 10_000n };
+  };
+
   let openFeeUnits: bigint;
   if (manifest.fees.openFlat !== undefined) {
     const flat = unitsOf(manifest.fees.openFlat, 'manifest.fees.openFlat');
     if (!flat.ok) return flat;
     openFeeUnits = flat.units;
   } else {
-    openFeeUnits = applyBpsUnits(basisUnits, manifest.fees.openBps ?? 0);
+    const open = ratioFee(manifest.fees.openBps ?? 0, 'manifest.fees.openBps');
+    if (!open.ok) return open;
+    openFeeUnits = open.units;
   }
 
   let leaseFeeUnits: bigint | undefined;
   if (input.lease === true && manifest.fees.leaseBps !== undefined) {
-    leaseFeeUnits = applyBpsUnits(basisUnits, manifest.fees.leaseBps);
+    const lease = ratioFee(manifest.fees.leaseBps, 'manifest.fees.leaseBps');
+    if (!lease.ok) return lease;
+    leaseFeeUnits = lease.units;
   }
 
   const totalFeeUnits = openFeeUnits + (leaseFeeUnits ?? 0n);
