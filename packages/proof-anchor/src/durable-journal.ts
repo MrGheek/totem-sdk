@@ -1,0 +1,206 @@
+/**
+ * Durable AnchorJournal over a CAS-capable StorageAdapter.
+ *
+ * Layout (single adapter, prefixed keys):
+ *   intent:<anchorId>              AnchorIntent
+ *   record:<anchorId>              AnchorRecord
+ *   by-idem:<idempotencyKey>       anchorId
+ *   by-proof:<proofId>:<anchorId>  index
+ *   status:<status>:<anchorId>     index
+ *   lease:<anchorId>               lease expiry (ms)
+ *
+ * The record write is CAS-guarded so a confirmed anchor cannot be downgraded
+ * except by an explicit reorg. Indexes are repaired by recover().
+ */
+
+import type { StorageAdapter } from '@totemsdk/core';
+import type {
+  CasStore,
+  StorageAdapterWithCapabilities,
+  WriteAckMode,
+} from '@totemsdk/storage/types';
+import { assertCapabilities } from '@totemsdk/storage/types';
+import { StorageError } from '@totemsdk/storage/errors';
+import type {
+  AnchorIntent,
+  AnchorJournal,
+  AnchorRecord,
+  AnchorStatus,
+} from './types.js';
+
+const DEFAULT_NAMESPACE = 'totem_proof_anchor:v1:';
+
+export interface DurableAnchorJournalOptions {
+  namespace?: string;
+  requireAckMode?: WriteAckMode;
+}
+
+export interface AnchorJournalRecovery {
+  records: number;
+  repairedIndexes: number;
+  expiredLeases: number;
+}
+
+export type DurableAnchorJournal = AnchorJournal & {
+  recover(now?: number): Promise<AnchorJournalRecovery>;
+};
+
+const STATUSES: AnchorStatus[] = ['draft', 'submitted', 'confirmed', 'failed', 'reorged'];
+
+function isCasStore(adapter: StorageAdapter): adapter is StorageAdapter & CasStore {
+  return typeof (adapter as unknown as CasStore).conditionalUpdate === 'function';
+}
+
+function validateRecord(value: unknown, key: string): AnchorRecord {
+  if (!value || typeof value !== 'object') {
+    throw new StorageError(`proof-anchor record "${key}" is malformed`, 'corrupt', { key });
+  }
+  const record = value as AnchorRecord;
+  if (!record.anchorId || !record.proofId || !record.commitment || !record.provider) {
+    throw new StorageError(`proof-anchor record "${key}" is incomplete`, 'corrupt', { key });
+  }
+  if (!STATUSES.includes(record.status)) {
+    throw new StorageError(`proof-anchor record "${key}" has unknown status`, 'corrupt', { key });
+  }
+  if (typeof record.createdAt !== 'number') {
+    throw new StorageError(`proof-anchor record "${key}" has no createdAt`, 'corrupt', { key });
+  }
+  return record;
+}
+
+export function createDurableAnchorJournal(
+  adapter: StorageAdapter,
+  options: DurableAnchorJournalOptions = {},
+): DurableAnchorJournal {
+  const namespace = options.namespace ?? DEFAULT_NAMESPACE;
+  if (typeof (adapter as StorageAdapterWithCapabilities).capabilities === 'object') {
+    assertCapabilities(adapter as StorageAdapterWithCapabilities, {
+      acknowledge: options.requireAckMode ?? 'durably-acknowledged',
+      atomic: true,
+      conditional: true,
+    });
+  }
+  if (!isCasStore(adapter)) {
+    throw new Error('createDurableAnchorJournal requires a CAS-capable storage adapter');
+  }
+  const cas = (adapter as StorageAdapter & CasStore).conditionalUpdate.bind(adapter);
+
+  const intentKey = (anchorId: string) => `${namespace}intent:${anchorId}`;
+  const recordKey = (anchorId: string) => `${namespace}record:${anchorId}`;
+  const idemKey = (key: string) => `${namespace}by-idem:${key}`;
+  const proofKey = (proofId: string, anchorId: string) => `${namespace}by-proof:${proofId}:${anchorId}`;
+  const statusKey = (status: AnchorStatus, anchorId: string) => `${namespace}status:${status}:${anchorId}`;
+  const leaseKey = (anchorId: string) => `${namespace}lease:${anchorId}`;
+
+  async function readRecord(anchorId: string): Promise<AnchorRecord | null> {
+    const raw = await adapter.get<AnchorRecord>(recordKey(anchorId));
+    return raw === null || raw === undefined ? null : validateRecord(raw, recordKey(anchorId));
+  }
+
+  async function writeIndexes(record: AnchorRecord, previous?: AnchorRecord | null): Promise<void> {
+    await adapter.set(idemKey(record.idempotencyKey), record.anchorId);
+    await adapter.set(proofKey(record.proofId, record.anchorId), record.anchorId);
+    if (previous && previous.status !== record.status) {
+      await adapter.remove(statusKey(previous.status, record.anchorId));
+    }
+    await adapter.set(statusKey(record.status, record.anchorId), record.anchorId);
+  }
+
+  return {
+    async saveIntent(intent) {
+      await adapter.set(intentKey(intent.anchorId), intent);
+    },
+    async getIntent(anchorId) {
+      return adapter.get<AnchorIntent>(intentKey(anchorId));
+    },
+    async saveRecord(record) {
+      const previous = await readRecord(record.anchorId);
+      const result = await cas<AnchorRecord>(recordKey(record.anchorId), (current) => {
+        if (current) {
+          const existing = validateRecord(current, recordKey(record.anchorId));
+          if (existing.status === 'confirmed' && record.status !== 'confirmed' && record.status !== 'reorged') {
+            return { abort: 'confirmed anchor cannot be downgraded' };
+          }
+        }
+        return { next: record };
+      });
+      if (!result.applied) {
+        throw new StorageError(`anchor ${record.anchorId}: ${result.value ? 'write aborted' : 'write failed'}`, 'write-failed', {
+          key: recordKey(record.anchorId),
+        });
+      }
+      await writeIndexes(record, previous);
+    },
+    async getRecord(anchorId) {
+      return readRecord(anchorId);
+    },
+    async getByProofId(proofId) {
+      const keys = (await adapter.keys()).filter((key) => key.startsWith(`${namespace}by-proof:${proofId}:`));
+      for (const key of keys) {
+        const anchorId = await adapter.get<string>(key);
+        if (anchorId) {
+          const record = await readRecord(anchorId);
+          if (record) return record;
+        }
+      }
+      return null;
+    },
+    async getByIdempotencyKey(idempotencyKey) {
+      const anchorId = await adapter.get<string>(idemKey(idempotencyKey));
+      return anchorId ? readRecord(anchorId) : null;
+    },
+    async listByStatus(status, limit = 100) {
+      const prefix = `${namespace}status:${status}:`;
+      const keys = (await adapter.keys()).filter((key) => key.startsWith(prefix));
+      const records: AnchorRecord[] = [];
+      for (const key of keys) {
+        const anchorId = await adapter.get<string>(key);
+        if (!anchorId) continue;
+        const record = await readRecord(anchorId);
+        if (record && record.status === status) records.push(record);
+      }
+      return records
+        .sort((a, b) => (a.submittedAt ?? a.createdAt) - (b.submittedAt ?? b.createdAt))
+        .slice(0, limit);
+    },
+    async claimNext(_workerId, leaseMs, now = Date.now()) {
+      for (const status of ['draft', 'submitted'] as AnchorStatus[]) {
+        for (const record of await this.listByStatus(status, 100)) {
+          const result = await cas<number>(leaseKey(record.anchorId), (current) => {
+            if (current !== null && current > now) return { abort: 'leased' };
+            return { next: now + leaseMs };
+          });
+          if (result.applied) return record;
+        }
+      }
+      return null;
+    },
+    async release(anchorId) {
+      await adapter.remove(leaseKey(anchorId));
+    },
+    async recover(now = Date.now()) {
+      let records = 0;
+      let repairedIndexes = 0;
+      let expiredLeases = 0;
+      for (const key of await adapter.keys()) {
+        if (!key.startsWith(`${namespace}record:`)) continue;
+        const raw = await adapter.get<AnchorRecord>(key);
+        if (!raw) continue;
+        const record = validateRecord(raw, key);
+        records += 1;
+        const before = await adapter.get<string>(idemKey(record.idempotencyKey));
+        if (!before) repairedIndexes += 1;
+        await writeIndexes(record);
+      }
+      for (const key of await adapter.keys()) {
+        if (!key.startsWith(`${namespace}lease:`)) continue;
+        const expiry = await adapter.get<number>(key);
+        if (typeof expiry === 'number' && expiry <= now) {
+          await adapter.remove(key);
+          expiredLeases += 1;
+        }
+      }
+      return { records, repairedIndexes, expiredLeases };
+    },
+  };
+}

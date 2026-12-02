@@ -6,6 +6,7 @@ import { createProof, createAnchorCommitment, signProof } from '@totemsdk/proof'
 import {
   AnchorService,
   createAnchorIntent,
+  createDurableAnchorJournal,
   createMemoryAnchorJournal,
   type AnchorCheck,
   type AnchorProvider,
@@ -13,6 +14,7 @@ import {
   type AnchorSubmission,
   type AnchorVerification,
 } from '@totemsdk/proof-anchor';
+import { MemoryStore } from '@totemsdk/storage';
 
 function seed(byte: number): Uint8Array {
   const value = new Uint8Array(32);
@@ -158,5 +160,68 @@ describe('memory journal leases', () => {
     expect(await journal.claimNext('worker-b', 1_000, 100)).toBeNull();
     await journal.release(record.anchorId);
     expect((await journal.claimNext('worker-b', 1_000, 100))?.anchorId).toBe(record.anchorId);
+  });
+});
+
+
+describe('durable anchor journal', () => {
+  it('persists records and idempotency across a journal restart', async () => {
+    const store = new MemoryStore();
+    const first = createDurableAnchorJournal(store, { requireAckMode: 'volatile' });
+    const service = new AnchorService({ provider: new FakeProvider(), journal: first });
+    const draft = await service.create(SIGNED);
+    const submitted = await service.submit(draft.anchorId);
+    expect(submitted.status).toBe('submitted');
+
+    const restarted = createDurableAnchorJournal(store, { requireAckMode: 'volatile' });
+    const recovered = await restarted.getRecord(draft.anchorId);
+    expect(recovered?.txId).toBe('tx-fake-1');
+    expect((await restarted.getByIdempotencyKey(draft.idempotencyKey))?.anchorId).toBe(draft.anchorId);
+
+    const second = new AnchorService({ provider: new FakeProvider(), journal: restarted });
+    const again = await second.create(SIGNED);
+    expect(again.anchorId).toBe(draft.anchorId);
+  });
+
+  it('keeps status indexes and leases consistent', async () => {
+    const store = new MemoryStore();
+    const journal = createDurableAnchorJournal(store, { requireAckMode: 'volatile' });
+    const service = new AnchorService({ provider: new FakeProvider(), journal });
+    const record = await service.create(SIGNED);
+    expect(await journal.listByStatus('draft')).toHaveLength(1);
+
+    const claimed = await journal.claimNext('worker-a', 1_000, 100);
+    expect(claimed?.anchorId).toBe(record.anchorId);
+    expect(await journal.claimNext('worker-b', 1_000, 100)).toBeNull();
+    await journal.release(record.anchorId);
+    expect((await journal.claimNext('worker-b', 1_000, 100))?.anchorId).toBe(record.anchorId);
+
+    await service.submit(record.anchorId);
+    expect(await journal.listByStatus('draft')).toHaveLength(0);
+    expect(await journal.listByStatus('submitted')).toHaveLength(1);
+  });
+
+  it('refuses corrupted records instead of returning not-found', async () => {
+    const store = new MemoryStore();
+    const journal = createDurableAnchorJournal(store, { requireAckMode: 'volatile' });
+    const service = new AnchorService({ provider: new FakeProvider(), journal });
+    const record = await service.create(SIGNED);
+    const key = [...(await store.keys())].find((entry) => entry.endsWith(`record:${record.anchorId}`))!;
+    await store.set(key, { anchorId: record.anchorId });
+    await expect(journal.getRecord(record.anchorId)).rejects.toThrow(/malformed|incomplete/);
+  });
+
+  it('repairs indexes and expires stale leases', async () => {
+    const store = new MemoryStore();
+    const journal = createDurableAnchorJournal(store, { requireAckMode: 'volatile' });
+    const service = new AnchorService({ provider: new FakeProvider(), journal });
+    const record = await service.create(SIGNED);
+    const idem = [...(await store.keys())].find((key) => key.includes('by-idem:'))!;
+    await store.remove(idem);
+    await store.set([...await store.keys()].find((key) => key.endsWith(`lease:${record.anchorId}`)) ?? `totem_proof_anchor:v1:lease:${record.anchorId}`, 10);
+    const report = await journal.recover(100);
+    expect(report.repairedIndexes).toBeGreaterThanOrEqual(1);
+    expect(report.expiredLeases).toBeGreaterThanOrEqual(1);
+    expect((await journal.getByIdempotencyKey(record.idempotencyKey))?.anchorId).toBe(record.anchorId);
   });
 });

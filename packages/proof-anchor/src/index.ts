@@ -33,4 +33,6 @@ export type {
 
 export { createAnchorIntent } from './intent.js';
 export { createMemoryAnchorJournal } from './memory-journal.js';
+export { createDurableAnchorJournal } from './durable-journal.js';
+export type { AnchorJournalRecovery, DurableAnchorJournal, DurableAnchorJournalOptions } from './durable-journal.js';
 export { AnchorService } from './service.js';

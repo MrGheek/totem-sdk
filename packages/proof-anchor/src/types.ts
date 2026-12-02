@@ -139,6 +139,8 @@ export interface AnchorJournal {
   /** Lease the oldest draft/submitted record for a worker. */
   claimNext(workerId: string, leaseMs: number, now?: number): Promise<AnchorRecord | null>;
   release(anchorId: string): Promise<void>;
+  /** Repair indexes / expire stale leases after a crash. */
+  recover?(now?: number): Promise<unknown>;
 }
 
 export interface AnchorServiceOptions {
