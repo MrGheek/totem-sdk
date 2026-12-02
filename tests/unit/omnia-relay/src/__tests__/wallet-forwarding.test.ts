@@ -8,7 +8,7 @@ import type { ChannelSigner, OmniaChannel, OmniaMessage, OmniaPeer, OmniaSwarm }
 import { createCleartextRoutingCodec, type RoutingHop } from '@totemsdk/omnia-router';
 import type { WotsLeaseProvider } from '@totemsdk/wots-lease';
 import type { ChainStateProvider } from '@totemsdk/chain-provider';
-import { createWalletForwarding } from '../wallet-forwarding.js';
+import { createWalletForwarding, type WalletForwardingOptions } from '../wallet-forwarding.js';
 import { createDurableHtlcLinkJournal } from '../link-journal.js';
 
 function memoryJournal() {
@@ -328,5 +328,129 @@ describe('R2-RTR-5 the wallet does not reuse the incoming timeout', () => {
     // Incoming 110n, both contest windows 0 and the default 1-block margin.
     expect(outgoing?.timeoutBlock).toBe(109n);
     expect(outgoing!.timeoutBlock < 110n).toBe(true);
+  });
+});
+
+// R2-RTR-9: the forwarder refuses every cross-asset forward without a quote
+// verifier, but `createWalletForwarding` neither accepted the verifier nor
+// forwarded the quote carried by the instruction — cross-asset forwarding was
+// unreachable from the wallet.
+describe('R2-RTR-9 cross-asset forwarding is reachable from the wallet hook', () => {
+  it('verifies the signed quote carried by the instruction and locks the outbound HTLC', async () => {
+    const OUT_TOKEN = '0x' + 'cc'.repeat(32);
+    const inChannel = makeChannel(A, I, { first: 500n, second: 500n });
+    const outChannel = { ...makeChannel(I, B, { first: 500n, second: 500n }), tokenId: OUT_TOKEN };
+    const lp = lease();
+    const sg = signer(I);
+    const { hash: hashlock } = HTLCHelper.generateSecret();
+    const incoming = await addHTLC(
+      inChannel,
+      { amount: 100n, hashlock, timeoutBlock: 110n, direction: 'received', counterpartPublicKeyDigest: A },
+      lp,
+      sg,
+    );
+    const channels = new Map([
+      [inChannel.channelId, incoming.channel],
+      [outChannel.channelId, outChannel],
+    ]);
+    const errors: unknown[] = [];
+    const verifySwapQuote = jest.fn(async () => true);
+    // A non-fresh object: the pre-fix options type has no verifier, and the test
+    // must still compile so the red run exercises the runtime behaviour.
+    const options: WalletForwardingOptions & { verifySwapQuote?: typeof verifySwapQuote } = {
+      channels,
+      signer: sg,
+      leaseProvider: lp,
+      chainProvider: chainProviderAt(10n),
+      swarm,
+      linkJournal: memoryJournal(),
+      codec: createCleartextRoutingCodec(),
+      onError: (info) => { errors.push(info); },
+      verifySwapQuote,
+      now: () => 1_000,
+    };
+    const forwarding = createWalletForwarding(options);
+    const remote = fakePeer();
+    forwarding.bindPeer(remote.peer);
+
+    const envelope = createCleartextRoutingCodec().build([
+      { ...hop(outChannel.channelId, I, B, 90n), tokenId: OUT_TOKEN, timeoutBlock: 100n },
+    ]);
+    remote.deliver(stateUpdate(inChannel.channelId, {
+      forward: {
+        hashlock,
+        envelope,
+        // Transport JSON: the amounts arrive as strings, not bigint.
+        swapQuote: {
+          tokenIn: '0x00',
+          tokenOut: OUT_TOKEN,
+          amountIn: '100',
+          amountOut: '90',
+          expiresAt: 60_000,
+          signature: 'sig',
+        },
+      },
+    }));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(errors).toEqual([]);
+    expect(verifySwapQuote).toHaveBeenCalledTimes(1);
+    expect(channels.get(outChannel.channelId)?.pendingHTLCs).toHaveLength(1);
+    expect(forwarding.forwarder.links().get(hashlock)?.status).toBe('active');
+  });
+
+  it('still refuses a cross-asset forward when no verifier is configured', async () => {
+    const OUT_TOKEN = '0x' + 'dd'.repeat(32);
+    const inChannel = makeChannel(A, I, { first: 500n, second: 500n });
+    const outChannel = { ...makeChannel(I, B, { first: 500n, second: 500n }), tokenId: OUT_TOKEN };
+    const lp = lease();
+    const sg = signer(I);
+    const { hash: hashlock } = HTLCHelper.generateSecret();
+    const incoming = await addHTLC(
+      inChannel,
+      { amount: 100n, hashlock, timeoutBlock: 110n, direction: 'received', counterpartPublicKeyDigest: A },
+      lp,
+      sg,
+    );
+    const channels = new Map([
+      [inChannel.channelId, incoming.channel],
+      [outChannel.channelId, outChannel],
+    ]);
+    const errors: unknown[] = [];
+    const forwarding = createWalletForwarding({
+      channels,
+      signer: sg,
+      leaseProvider: lp,
+      chainProvider: chainProviderAt(10n),
+      swarm,
+      linkJournal: memoryJournal(),
+      codec: createCleartextRoutingCodec(),
+      onError: (info) => { errors.push(info); },
+      now: () => 1_000,
+    });
+    const remote = fakePeer();
+    forwarding.bindPeer(remote.peer);
+
+    const envelope = createCleartextRoutingCodec().build([
+      { ...hop(outChannel.channelId, I, B, 90n), tokenId: OUT_TOKEN, timeoutBlock: 100n },
+    ]);
+    remote.deliver(stateUpdate(inChannel.channelId, {
+      forward: {
+        hashlock,
+        envelope,
+        swapQuote: {
+          tokenIn: '0x00', tokenOut: OUT_TOKEN, amountIn: '100', amountOut: '90',
+          expiresAt: 60_000, signature: 'sig',
+        },
+      },
+    }));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    // The quote is decoded, but without a verifier the forwarder refuses the
+    // unverified rate — the hook must not silently forward it.
+    const failed = errors.filter((entry) => (entry as { reason?: string }).reason === 'forward-failed');
+    expect(failed).toHaveLength(1);
+    expect(String((failed[0] as { error?: unknown }).error)).toMatch(/requires a swap-quote verifier/);
+    expect(channels.get(outChannel.channelId)?.pendingHTLCs).toHaveLength(0);
   });
 });

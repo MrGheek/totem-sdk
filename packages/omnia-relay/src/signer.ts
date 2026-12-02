@@ -65,6 +65,23 @@ export function createWalletChannelSigningMaterial(
       // The requested leaf must be at or above the tree's watermark; signing
       // advances the watermark by one, and the check and advance happen in one
       // synchronous step so no other sign can interleave.
+      //
+      // R2-RTR-7: the leaf must also be *inside* the tree before the watermark
+      // moves. `setUses(flat)` is applied first and `TreeKey.sign()` rejects an
+      // out-of-range index afterwards, so a malformed lease (l1/l2 outside a
+      // level's key range, or a flat index past `getMaxUses()`) used to leave
+      // the watermark at the bad value and brick every later signature. Refuse
+      // the lease up front, and restore the watermark if signing still throws.
+      if (
+        !Number.isInteger(indices.l1) || !Number.isInteger(indices.l2)
+        || indices.l1 < 0 || indices.l1 >= KEYS_PER_LEVEL
+        || indices.l2 < 0 || indices.l2 >= KEYS_PER_LEVEL
+      ) {
+        throw new Error(
+          `wallet signer refuses lease (l1=${indices.l1}, l2=${indices.l2}): `
+          + `a child tree holds ${KEYS_PER_LEVEL}x${KEYS_PER_LEVEL} leaves`,
+        );
+      }
       const watermark = treeKey.getUses();
       if (flat < watermark) {
         throw new Error(
@@ -72,8 +89,23 @@ export function createWalletChannelSigningMaterial(
           + `tree watermark is ${watermark}`,
         );
       }
+      const capacity = treeKey.getMaxUses();
+      if (flat >= capacity) {
+        throw new Error(
+          `wallet signer refuses out-of-range lease: requested leaf ${flat}, `
+          + `tree holds ${capacity}`,
+        );
+      }
       treeKey.setUses(flat);
-      const signature = serializeTreeSignature(treeKey.sign(payload)) as Uint8Array;
+      let signature: ChannelSignature;
+      try {
+        signature = serializeTreeSignature(treeKey.sign(payload)) as Uint8Array;
+      } catch (error) {
+        // Nothing was signed: put the watermark back so a bad lease cannot
+        // consume the leaf it asked for.
+        treeKey.setUses(watermark);
+        throw error;
+      }
       return signature;
     },
   };

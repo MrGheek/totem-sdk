@@ -656,6 +656,61 @@ describe('cancelPayment', () => {
 
 // ─── 7. Cross-token payment execution ────────────────────────────────────────
 
+// R2-RTR-8: OMN-155 compared gross `amountOut` first, so a bridge paying one
+// atom more won regardless of its fee, and the fee tiebreak added tokenIn fees
+// to tokenOut fees (different assets). Selection now compares net value in one
+// denomination.
+describe('R2-RTR-8 cross-token route selection compares net value in tokenOut', () => {
+  test('a +1 atom output does not beat a bridge whose fees cost more than it', () => {
+    const g = createChannelGraph();
+    // good: 2.0 rate, no fees -> 200 out for 100 in.
+    addChannel(g, mkEdge('in-good', ALICE, 'bridge-good', TOKEN_A, 1000n * SCALE, 0n));
+    addChannel(g, mkEdge('out-good', 'bridge-good', CAROL, TOKEN_B, 2000n * SCALE, 0n));
+    // plus1: 2.01 rate -> 201 out, but the inbound leg charges 10 tokenIn atoms
+    // (worth ~20 tokenOut at its own rate), so it nets ~181.
+    addChannel(g, mkEdge('in-plus', ALICE, 'bridge-plus', TOKEN_A, 1000n * SCALE, 10_000_000n));
+    addChannel(g, mkEdge('out-plus', 'bridge-plus', CAROL, TOKEN_B, 2000n * SCALE, 0n));
+    announceSwap(g, {
+      intermediaryPubKey: 'bridge-good', tokenIn: TOKEN_A, tokenOut: TOKEN_B, rate: '2.0',
+      inboundChannelId: 'in-good', outboundChannelId: 'out-good', maxAmountIn: 1000n * SCALE,
+    });
+    announceSwap(g, {
+      intermediaryPubKey: 'bridge-plus', tokenIn: TOKEN_A, tokenOut: TOKEN_B, rate: '2.01',
+      inboundChannelId: 'in-plus', outboundChannelId: 'out-plus', maxAmountIn: 1000n * SCALE,
+    });
+
+    const route = findCrossTokenRoute(g, ALICE, CAROL, 100n * SCALE, TOKEN_A, TOKEN_B) as CrossTokenRoute;
+    expect(route).not.toBeNull();
+    // Gross output alone would have picked bridge-plus (201 vs 200).
+    expect(route.swapHops[0].amountOut).toBe(200n * SCALE);
+    expect(route.swapHops[0].inboundChannelId).toBe('in-good');
+  });
+
+  test('the fee tiebreak stays inside one asset', () => {
+    const g = createChannelGraph();
+    // in-side: 3 tokenIn atoms of fee -> worth 6 tokenOut at the 2.0 rate.
+    addChannel(g, mkEdge('in-a', ALICE, 'bridge-a', TOKEN_A, 1000n * SCALE, 3_000_000n));
+    addChannel(g, mkEdge('out-a', 'bridge-a', CAROL, TOKEN_B, 2000n * SCALE, 0n));
+    // out-side: 4 tokenOut atoms of fee — fewer raw fee units than bridge-a.
+    addChannel(g, mkEdge('in-b', ALICE, 'bridge-b', TOKEN_A, 1000n * SCALE, 0n));
+    addChannel(g, mkEdge('out-b', 'bridge-b', CAROL, TOKEN_B, 2000n * SCALE, 2_000_000n));
+    for (const bridge of ['a', 'b'] as const) {
+      announceSwap(g, {
+        intermediaryPubKey: `bridge-${bridge}`, tokenIn: TOKEN_A, tokenOut: TOKEN_B, rate: '2.0',
+        inboundChannelId: `in-${bridge}`, outboundChannelId: `out-${bridge}`, maxAmountIn: 1000n * SCALE,
+      });
+    }
+
+    const route = findCrossTokenRoute(g, ALICE, CAROL, 100n * SCALE, TOKEN_A, TOKEN_B) as CrossTokenRoute;
+    expect(route).not.toBeNull();
+    // Adding the two denominations together preferred bridge-a (3 < 4) even
+    // though its fee is worth more: 200 - 6 = 194 vs 200 - 4 = 196.
+    expect(route.swapHops[0].inboundChannelId).toBe('in-b');
+    expect(route.feesIn).toBe(0n);
+    expect(route.feesOut).toBe(4n * SCALE);
+  });
+});
+
 describe('executeCrossTokenPayment', () => {
   test('prefers the bridge that delivers more at the same input (OMN-155)', () => {
     const g = createChannelGraph();

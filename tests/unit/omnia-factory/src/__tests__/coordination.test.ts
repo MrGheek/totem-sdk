@@ -8,6 +8,7 @@ import type { OmniaPeer, OmniaMessage } from '@totemsdk/omnia';
 import { createFactory as createFactoryStrict, acceptFactory } from '../factory.js';
 import { buildFactorySettlement } from '../settlement.js';
 import { createFactoryCoordination } from '../coordination.js';
+import { buildVirtualChannelOpen } from '../virtual.js';
 import type { ChannelFactory, FactoryParticipant, FactorySettlementPayload, WotsLeaseBundle } from '../index.js';
 
 // OMN-058: production factories (the host) are created with checkpoint
@@ -368,3 +369,97 @@ describe('virtual channel open coordination (RFC-035 B3)', () => {
   });
 });
 
+
+// R2-FAC-11: a replayed VC_PROPOSAL re-signed the plan, overwrote the pending
+// acceptance and leaked the earlier WOTS reservation. Every signature burns a
+// one-time leaf, so a duplicate instruction must not consume another one.
+describe('R2-FAC-11 a replayed VC_PROPOSAL does not reserve a second leaf', () => {
+  it('answers the replay with the acceptance it already signed', async () => {
+    const alice = makeBundle(PKD_ALICE);
+    const bob = makeBundle(PKD_BOB);
+    let factory = await createFactory([ALICE, BOB], TOKEN_A, alice.bundle);
+    factory = await acceptFactory(factory, bob.bundle);
+    factory = { ...factory, fundingCoinId: '0x' + 'ab'.repeat(32) };
+
+    const bobFn = createFactoryCoordination({
+      factories: new Map([[factory.factoryId, factory]]),
+      bundle: bob.bundle,
+      verifySignature: () => true,
+    });
+
+    const plan = buildVirtualChannelOpen(factory, ['alice', 'bob'], { alice: 100n, bob: 200n }, 'vc-replay');
+    const accepts: Array<{ type: string; payload: { partyId?: string; signature?: Uint8Array } }> = [];
+    const context = (): unknown => ({
+      peer: { pubkey: 'A' },
+      from: 'A',
+      message: {
+        type: 'VC_PROPOSAL',
+        channelId: factory.factoryId,
+        correlationId: plan.vcId,
+        nonce: 1,
+        payload: { factoryId: factory.factoryId, plan },
+      },
+      correlationId: plan.vcId,
+      store: {},
+      policy: { autoAccept: true, ttlMs: 60_000 },
+      send: async (type: string, payload: { partyId?: string; signature?: Uint8Array }) => {
+        accepts.push({ type, payload });
+      },
+      sendTo: async () => {},
+    });
+    const handler = bobFn.handlers.VC_PROPOSAL as (ctx: unknown) => Promise<void>;
+    // `acceptFactory` already consumed one leaf when the factory was activated.
+    const reservedBefore = (bob.lease.reserveKeyUse as jest.Mock).mock.calls.length;
+
+    await handler(context());
+    await handler(context());
+
+    expect((bob.lease.reserveKeyUse as jest.Mock).mock.calls.length).toBe(reservedBefore + 1);
+    expect(accepts).toHaveLength(2);
+    expect(accepts.every((accept) => accept.type === 'VC_ACCEPT')).toBe(true);
+    // Same signature both times: no second one-time leaf was spent.
+    expect(Array.from(accepts[0]!.payload.signature!)).toEqual(Array.from(accepts[1]!.payload.signature!));
+    expect(bob.lease.burnReservation).not.toHaveBeenCalled();
+  });
+
+  it('refuses a second proposal for the same vcId that covers another commitment', async () => {
+    const alice = makeBundle(PKD_ALICE);
+    const bob = makeBundle(PKD_BOB);
+    let factory = await createFactory([ALICE, BOB], TOKEN_A, alice.bundle);
+    factory = await acceptFactory(factory, bob.bundle);
+    factory = { ...factory, fundingCoinId: '0x' + 'ab'.repeat(32) };
+
+    const bobFn = createFactoryCoordination({
+      factories: new Map([[factory.factoryId, factory]]),
+      bundle: bob.bundle,
+      verifySignature: () => true,
+    });
+
+    const original = buildVirtualChannelOpen(factory, ['alice', 'bob'], { alice: 100n, bob: 200n }, 'vc-replay');
+    const other = buildVirtualChannelOpen(factory, ['alice', 'bob'], { alice: 150n, bob: 150n }, 'vc-replay');
+    expect(Array.from(other.commitment)).not.toEqual(Array.from(original.commitment));
+
+    const contextFor = (plan: typeof original): unknown => ({
+      peer: { pubkey: 'A' },
+      from: 'A',
+      message: {
+        type: 'VC_PROPOSAL',
+        channelId: factory.factoryId,
+        correlationId: plan.vcId,
+        nonce: 1,
+        payload: { factoryId: factory.factoryId, plan },
+      },
+      correlationId: plan.vcId,
+      store: {},
+      policy: { autoAccept: true, ttlMs: 60_000 },
+      send: async () => {},
+      sendTo: async () => {},
+    });
+    const handler = bobFn.handlers.VC_PROPOSAL as (ctx: unknown) => Promise<void>;
+    const reservedBefore = (bob.lease.reserveKeyUse as jest.Mock).mock.calls.length;
+
+    await handler(contextFor(original));
+    await expect(handler(contextFor(other))).rejects.toThrow(/does not match the pending acceptance/);
+    expect((bob.lease.reserveKeyUse as jest.Mock).mock.calls.length).toBe(reservedBefore + 1);
+  });
+});

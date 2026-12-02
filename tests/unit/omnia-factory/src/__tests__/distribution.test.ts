@@ -52,6 +52,22 @@ describe('OMN-130 canonical factory payout addresses', () => {
   });
 });
 
+describe('R2-FAC-10 distribution outputs are raw atoms', () => {
+  test('scales committed shares into atoms for a coloured factory', () => {
+    const participants = [party('a', '11', 100_000n), party('b', '22', 50_000n)];
+    const tokenId = '0x' + '77'.repeat(32);
+    // `contributionAmount` is denominated in scaled token units; a transaction
+    // output holds raw atoms. Labelling the scaled value "atoms" over-paid a
+    // coloured factory by 10^tokenScale.
+    const outputs = factoryDistributionOutputs(participants, tokenId, 2);
+    expect(outputs.map((o) => o.amount)).toEqual([1000n, 500n]);
+    expect(outputs.every((o) => o.tokenId === tokenId)).toBe(true);
+
+    // The uncoloured default keeps the 1:1 behaviour.
+    expect(factoryDistributionOutputs(participants).map((o) => o.amount)).toEqual([100_000n, 50_000n]);
+  });
+});
+
 describe('OMN-141 token-scale factory units', () => {
   test('checkpoint ports and drafts use raw atoms', () => {
     const participants = [party('a', '11', 100_000n), party('b', '22', 100_000n)];

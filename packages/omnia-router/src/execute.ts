@@ -58,6 +58,26 @@ export interface SettledSegmentSink {
   isSettled?(channelId: string, htlcId: string): Promise<boolean> | boolean;
   /** R2-RTR-3: true when this channel already settled a segment for `hashlock`. */
   isSettledByHashlock?(channelId: string, hashlock: string): Promise<boolean> | boolean;
+  /**
+   * R2-CON-12: durable write-ahead of a reveal.
+   *
+   * `fulfillHTLC` persists the fulfilled channel state as part of the reveal.
+   * Recording the settled segment only afterwards left a crash window in which
+   * the reveal was durable but the journal was not — a re-run then saw "not
+   * settled", locked the hashlock again and settled it twice. When this method
+   * is present the executor writes the intent here **before** the reveal and
+   * promotes it with {@link recordSettled} afterwards.
+   *
+   * A sink that omits it keeps the legacy post-reveal ordering.
+   */
+  beginSettled?(segment: SettledSegment): Promise<void> | void;
+  /**
+   * R2-CON-12: drop a write-ahead intent whose reveal was refused before it
+   * committed (nothing was revealed, so there is nothing to recover).
+   */
+  discardSettlement?(channelId: string, htlcId: string): Promise<void> | void;
+  /** R2-CON-12: intents left behind by a crash, for {@link reconcileSettlementIntents}. */
+  listSettlementIntents?(): Promise<SettledSegment[]> | SettledSegment[];
   recordSettled(segment: SettledSegment): Promise<void> | void;
 }
 
@@ -333,17 +353,63 @@ export async function executeMultiHopPayment(
     const channel = channels.get(channelId)!;
     const lp      = leaseProviders.get(channelId)!;
 
+    // R2-CON-12: write the settlement ahead of the irreversible reveal. The
+    // previous order was reveal → journal, so a crash between the two left the
+    // fulfilled channel durable with no record that the hashlock had settled and
+    // a re-route locked it again. Recovery promotes or drops the intent by
+    // looking at the HTLC's status (see reconcileSettlementIntents).
+    let intent: SettledSegment | undefined;
+    if (settledSegments?.beginSettled) {
+      const lockedHtlc = channel.pendingHTLCs.find(h => h.htlcId === htlcId);
+      intent = {
+        channelId,
+        htlcId,
+        preimage,
+        settledAt: Date.now(),
+        // R2-RTR-3: index the hashlock as well, so a rebuilt route that lost the
+        // htlcId still sees this reveal.
+        hashlock: lockedHtlc?.hashlock ?? paymentRequest.hashlock,
+        tokenId: channel.tokenId,
+        ...(lockedHtlc
+          ? {
+              senderPublicKeyDigest: lockedHtlc.senderPublicKeyDigest,
+              recipientPublicKeyDigest: lockedHtlc.recipientPublicKeyDigest,
+            }
+          : {}),
+      };
+      try {
+        await settledSegments.beginSettled(intent);
+      } catch (err) {
+        const stillPending = locked.filter(h => !fulfilledSet.has(h.htlcId));
+        await cancelHtlcs(ops, channels, stillPending, leaseProviders, pendingRefunds);
+        return failed({
+          success: false,
+          error: `SETTLEMENT_JOURNAL_FAILED: ${String(err)}`,
+          settledHops: settled,
+        });
+      }
+    }
+
     let fulfillResult: Awaited<ReturnType<ChannelOps['fulfillHTLC']>>;
     try {
       fulfillResult = await ops.fulfillHTLC(channel, htlcId, preimage, lp);
     } catch (err) {
-      // Timeout every still-pending lock (not yet fulfilled)
+      // The reveal's commit state is unknown (it may have persisted before
+      // throwing), so the write-ahead intent is kept for recovery instead of
+      // being assumed unused.
       const stillPending = locked.filter(h => !fulfilledSet.has(h.htlcId));
       await cancelHtlcs(ops, channels, stillPending, leaseProviders, pendingRefunds);
       return failed({ success: false, error: String(err), settledHops: settled });
     }
 
     if (fulfillResult.error) {
+      // R2-CON-12: a guard refusal returns before anything is revealed, so the
+      // write-ahead intent must not survive as a phantom settlement.
+      try {
+        await settledSegments?.discardSettlement?.(channelId, htlcId);
+      } catch {
+        // Recovery drops an intent whose HTLC is still pending anyway.
+      }
       const stillPending = locked.filter(h => !fulfilledSet.has(h.htlcId));
       await cancelHtlcs(ops, channels, stillPending, leaseProviders, pendingRefunds);
       return failed({ success: false, error: fulfillResult.error, settledHops: settled });
@@ -980,6 +1046,36 @@ export async function executeCrossTokenPayment(
     const channel = channels.get(channelId)!;
     const lp      = leaseProviders.get(channelId)!;
 
+    // R2-CON-12: write-ahead the reveal (same reasoning as executeMultiHopPayment).
+    if (settledSegments?.beginSettled) {
+      const lockedHtlc = channel.pendingHTLCs.find(h => h.htlcId === htlcId);
+      const intent: SettledSegment = {
+        channelId,
+        htlcId,
+        preimage,
+        settledAt: Date.now(),
+        hashlock: lockedHtlc?.hashlock ?? paymentRequest.hashlock,
+        tokenId: channel.tokenId,
+        ...(lockedHtlc
+          ? {
+              senderPublicKeyDigest: lockedHtlc.senderPublicKeyDigest,
+              recipientPublicKeyDigest: lockedHtlc.recipientPublicKeyDigest,
+            }
+          : {}),
+      };
+      try {
+        await settledSegments.beginSettled(intent);
+      } catch (err) {
+        const stillPending = locked.filter(h => !fulfilledSet.has(h.htlcId));
+        await cancelHtlcs(ops, channels, stillPending, leaseProviders, pendingRefunds);
+        return failed({
+          success: false,
+          error: `SETTLEMENT_JOURNAL_FAILED: ${String(err)}`,
+          settledHops: settled,
+        });
+      }
+    }
+
     let fulfillResult: Awaited<ReturnType<ChannelOps['fulfillHTLC']>>;
     try {
       fulfillResult = await ops.fulfillHTLC(channel, htlcId, preimage, lp);
@@ -990,6 +1086,12 @@ export async function executeCrossTokenPayment(
     }
 
     if (fulfillResult.error) {
+      // R2-CON-12: nothing was revealed, so drop the write-ahead record.
+      try {
+        await settledSegments?.discardSettlement?.(channelId, htlcId);
+      } catch {
+        // Recovery drops an intent whose HTLC is still pending anyway.
+      }
       const stillPending = locked.filter(h => !fulfilledSet.has(h.htlcId));
       await cancelHtlcs(ops, channels, stillPending, leaseProviders, pendingRefunds);
       return failed({ success: false, error: fulfillResult.error, settledHops: settled });

@@ -164,7 +164,10 @@ function buildBalanceTree(participants: FactoryParticipant[]): MMRTree {
 export interface FactoryDistributionOutput {
   /** Payout destination (hex pubkey digest). */
   address: string;
-  /** Committed balance (atoms). */
+  /**
+   * Committed balance in **raw atoms** — the unit an output's `amount` carries
+   * and the unit the distribution covenant's `VERIFYOUT` compares against.
+   */
   amount: bigint;
   tokenId: string;
 }
@@ -172,20 +175,31 @@ export interface FactoryDistributionOutput {
 /**
  * The exact payout set the pre-signed all-party distribution must contain — one
  * output per participant, paying its committed balance (RFC-048 §12.4). Its sum
- * equals `factoryBalanceSetRoot(...).rootSum`.
+ * equals `factoryBalanceSetRoot(...).rootSum` once both are expressed in raw
+ * atoms.
+ *
+ * R2-FAC-10: `contributionAmount` (like every allocation in a factory record) is
+ * denominated in **scaled** token units, while a transaction output holds raw
+ * atoms. Returning the scaled value under an "atoms" label over-paid every
+ * coloured factory by `10^tokenScale` and produced a payout the covenant could
+ * never satisfy. Pass the factory's `tokenScale` to convert.
  */
 export function factoryDistributionOutputs(
   participants: FactoryParticipant[],
   tokenId = '0x00',
+  tokenScale = 0,
 ): FactoryDistributionOutput[] {
   if (!Array.isArray(participants) || participants.length === 0) {
     throw new Error('factoryDistributionOutputs requires at least one participant');
+  }
+  if (!Number.isInteger(tokenScale) || tokenScale < 0) {
+    throw new Error(`factoryDistributionOutputs: tokenScale must be a non-negative integer, got ${JSON.stringify(tokenScale)}`);
   }
   return participants.map((p, i) => {
     if (p.contributionAmount < 0n) {
       throw new Error(`factoryDistributionOutputs: participant[${i}].contributionAmount must be non-negative`);
     }
-    return { address: factoryPayoutAddress(p), amount: p.contributionAmount, tokenId };
+    return { address: factoryPayoutAddress(p), amount: toRawMinima(p.contributionAmount, tokenScale), tokenId };
   });
 }
 

@@ -252,8 +252,10 @@ describe('createWalletCoordination (RFC-035 B5)', () => {
 describe('R2-RTR-6 splice composition and the publishability gate', () => {
   const BROADCAST_TXID = '0x' + '99'.repeat(32);
   const spendingProofs = () => ({
-    coinProofs: [new Uint8Array([0x01, 0x02])],
-    scriptProofs: [new Uint8Array([0x03, 0x04])],
+    // R2-SPL-8: the publishability gate wants one coin/script proof pair per
+    // input, and this fixture's `splice_in` spends two coins (channel + added).
+    coinProofs: [new Uint8Array([0x01, 0x02]), new Uint8Array([0x05, 0x06])],
+    scriptProofs: [new Uint8Array([0x03, 0x04]), new Uint8Array([0x07, 0x08])],
   });
 
   function observingLink() {

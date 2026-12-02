@@ -17,6 +17,7 @@ import { MemoryStore } from '@totemsdk/storage';
 import { FileStore } from '@totemsdk/storage/fs';
 import { createDurableRouterLedger, type SettledSegment } from '../durable-router-ledger.js';
 import { executeMultiHopPayment } from '../execute.js';
+import { reconcileSettlementIntents } from '../settlement-recovery.js';
 import { createChannelGraph, addChannel } from '../graph.js';
 import { findRoute, type Route } from '../index.js';
 import { buildPaymentRequest } from '../request.js';
@@ -453,5 +454,195 @@ describe('R2-RTR-3 hashlock index', () => {
     // same hashlock twice.
     expect(lockedChannels).toEqual(['c1', 'c2']);
     expect(result.settledHops).toEqual(['htlc-c2-1', 'htlc-c1-1']);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// R2-CON-12 — the settled record is journaled BEFORE the irreversible reveal.
+// Previously the record was written only after `fulfillHTLC` had already made
+// the fulfilled channel state durable, so a crash between the two lost the
+// journal: a re-run saw "not settled" and revealed the same hashlock twice.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('R2-CON-12 write-ahead settlement journal', () => {
+  it('journals the intent before the reveal and promotes it after', async () => {
+    const { channels, lps, request, route } = paymentSetup();
+    const ledger = createDurableRouterLedger(new MemoryStore(), VOLATILE);
+    const order: string[] = [];
+
+    const sink = {
+      isSettled: (channelId: string, htlcId: string) => ledger.isSettled(channelId, htlcId),
+      isSettledByHashlock: (channelId: string, hashlock: string) => ledger.isSettledByHashlock(channelId, hashlock),
+      beginSettled: async (segment: SettledSegment) => {
+        order.push(`begin:${segment.channelId}`);
+        await ledger.beginSettled(segment);
+      },
+      discardSettlement: (channelId: string, htlcId: string) => ledger.discardSettlement(channelId, htlcId),
+      listSettlementIntents: () => ledger.listSettlementIntents(),
+      recordSettled: async (segment: SettledSegment) => {
+        order.push(`settle:${segment.channelId}`);
+        await ledger.recordSettled(segment);
+      },
+    };
+
+    const base = makeMockOps();
+    const tracing: ChannelOps = {
+      ...base,
+      async fulfillHTLC(channel, htlcId, preimage, lp) {
+        order.push(`fulfill:${channel.channelId}`);
+        return base.fulfillHTLC(channel, htlcId, preimage, lp);
+      },
+    };
+
+    const result = await executeMultiHopPayment(
+      tracing, channels, route, request, lps, undefined, undefined, sink,
+    );
+
+    expect(result.success).toBe(true);
+    expect(order).toEqual([
+      'begin:c3', 'fulfill:c3', 'settle:c3',
+      'begin:c2', 'fulfill:c2', 'settle:c2',
+      'begin:c1', 'fulfill:c1', 'settle:c1',
+    ]);
+    expect(await ledger.listSettlementIntents()).toEqual([]);
+    expect(await ledger.listSettled()).toHaveLength(3);
+  });
+
+  it('recovers a reveal that committed but whose record was lost', async () => {
+    const { channels, lps, request, route } = paymentSetup();
+    const ledger = createDurableRouterLedger(new MemoryStore(), VOLATILE);
+    // A sink whose promotion write "fails" after the channel state committed —
+    // the exact crash window the write-ahead closes.
+    const sink = {
+      isSettled: (channelId: string, htlcId: string) => ledger.isSettled(channelId, htlcId),
+      beginSettled: (segment: SettledSegment) => ledger.beginSettled(segment),
+      listSettlementIntents: () => ledger.listSettlementIntents(),
+      recordSettled: async (segment: SettledSegment) => {
+        throw new Error('process died before the promotion write');
+      },
+    };
+
+    const base = makeMockOps();
+    const result = await executeMultiHopPayment(
+      base, channels, route, request, lps, undefined, undefined, sink,
+    );
+
+    // The reveal committed (the mock fulfil applied the balance) but only the
+    // intent is on disk.
+    expect(result.success).toBe(false);
+    expect(result.settledHops).toEqual(['htlc-c3-1']);
+    expect(await ledger.isSettled('c3', 'htlc-c3-1')).toBe(false);
+    expect(await ledger.listSettlementIntents()).toHaveLength(1);
+
+    // Restart: reconcile against the reloaded channel state.
+    const recovery = await reconcileSettlementIntents({ channels, sink: ledger });
+    expect(recovery.promoted.map((seg) => seg.channelId)).toEqual(['c3']);
+    expect(recovery.discarded).toEqual([]);
+    expect(await ledger.isSettled('c3', 'htlc-c3-1')).toBe(true);
+    expect(await ledger.isSettledByHashlock('c3', request.hashlock!)).toBe(true);
+    expect(await ledger.listSettlementIntents()).toEqual([]);
+  });
+
+  it('drops an intent whose reveal was refused before it committed', async () => {
+    const { channels, lps, request, route } = paymentSetup();
+    const ledger = createDurableRouterLedger(new MemoryStore(), VOLATILE);
+    const started: string[] = [];
+    const discarded: string[] = [];
+    const sink = {
+      isSettled: (channelId: string, htlcId: string) => ledger.isSettled(channelId, htlcId),
+      beginSettled: async (segment: SettledSegment) => {
+        started.push(segment.channelId);
+        await ledger.beginSettled(segment);
+      },
+      discardSettlement: async (channelId: string, htlcId: string) => {
+        discarded.push(`${channelId}:${htlcId}`);
+        await ledger.discardSettlement(channelId, htlcId);
+      },
+      listSettlementIntents: () => ledger.listSettlementIntents(),
+      recordSettled: (segment: SettledSegment) => ledger.recordSettled(segment),
+    };
+    // Refuse the recipient-side reveal AFTER the intent is written.
+    const refusing = makeMockOps('htlc-c3-1');
+
+    const result = await executeMultiHopPayment(
+      refusing, channels, route, request, lps, undefined, undefined, sink,
+    );
+
+    expect(result.success).toBe(false);
+    expect(result.settledHops).toEqual([]);
+    // The intent was written ahead and then withdrawn: the HTLC is still
+    // pending, so nothing settled and nothing is owed.
+    expect(started).toEqual(['c3']);
+    expect(discarded).toEqual(['c3:htlc-c3-1']);
+    expect(await ledger.listSettlementIntents()).toEqual([]);
+    expect(await ledger.isSettled('c3', 'htlc-c3-1')).toBe(false);
+    expect((await channels.get('c3')!.pendingHTLCs[0]!.status)).toBe('pending');
+  });
+
+  it('does not fail open when the write-ahead itself cannot be written', async () => {
+    const { channels, lps, request, route } = paymentSetup();
+    const sink = {
+      isSettled: () => false,
+      beginSettled: async () => { throw new Error('journal offline'); },
+      recordSettled: async () => {},
+    };
+
+    const result = await executeMultiHopPayment(
+      makeMockOps(), channels, route, request, lps, undefined, undefined, sink,
+    );
+
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/SETTLEMENT_JOURNAL_FAILED/);
+    // Nothing was revealed: every hop is still pending.
+    expect(result.settledHops).toEqual([]);
+    expect(channels.get('c3')!.pendingHTLCs[0]!.status).toBe('pending');
+  });
+});
+
+describe('R2-CON-12 ledger write-ahead primitives', () => {
+  it('an intent is not a settlement until it is promoted', async () => {
+    const ledger = createDurableRouterLedger(new MemoryStore(), VOLATILE);
+    const segment: SettledSegment = {
+      channelId: 'c1', htlcId: 'h1', preimage: '0xP', settledAt: 1, hashlock: '0xHASHLOCK',
+    };
+    await ledger.beginSettled(segment);
+    expect(await ledger.isSettled('c1', 'h1')).toBe(false);
+    expect(await ledger.isSettledByHashlock('c1', '0xHASHLOCK')).toBe(false);
+    expect(await ledger.listSettlementIntents()).toHaveLength(1);
+
+    await ledger.recordSettled(segment);
+    expect(await ledger.isSettled('c1', 'h1')).toBe(true);
+    expect(await ledger.isSettledByHashlock('c1', '0xHASHLOCK')).toBe(true);
+    expect(await ledger.listSettlementIntents()).toEqual([]);
+  });
+
+  it('keeps the first intent and ignores a repeat write', async () => {
+    const ledger = createDurableRouterLedger(new MemoryStore(), VOLATILE);
+    await ledger.beginSettled({ channelId: 'c1', htlcId: 'h1', preimage: '0xFIRST', settledAt: 1 });
+    const revision = await ledger.getRevision();
+    await ledger.beginSettled({ channelId: 'c1', htlcId: 'h1', preimage: '0xSECOND', settledAt: 2 });
+    expect(await ledger.getRevision()).toBe(revision);
+    expect((await ledger.listSettlementIntents())[0]!.preimage).toBe('0xFIRST');
+  });
+
+  it('survives a restart and discards an unused intent', async () => {
+    const dir = await fs.mkdtemp(join(tmpdir(), 'totem-omnia-router-intent-'));
+    try {
+      const first = createDurableRouterLedger(new FileStore(dir));
+      await first.beginSettled({
+        channelId: 'c1', htlcId: 'h1', preimage: '0xP', settledAt: 1, hashlock: '0xHASHLOCK',
+      });
+
+      const restarted = createDurableRouterLedger(new FileStore(dir));
+      expect(await restarted.listSettlementIntents()).toHaveLength(1);
+      expect(await restarted.isSettled('c1', 'h1')).toBe(false);
+
+      await restarted.discardSettlement('c1', 'h1');
+      expect(await restarted.listSettlementIntents()).toEqual([]);
+      const snapshot = await restarted.getSnapshot();
+      expect(snapshot.intents).toBeUndefined();
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
   });
 });

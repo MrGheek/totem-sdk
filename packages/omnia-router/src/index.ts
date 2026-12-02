@@ -66,6 +66,13 @@ export type {
 export type { VerifyRouterFeeProofOptions } from './execute.js';
 export type { SettledSegmentSink } from './execute.js';
 
+// R2-CON-12 — recover write-ahead settlement intents after a crash.
+export { reconcileSettlementIntents } from './settlement-recovery.js';
+export type {
+  SettlementIntentReconciliation,
+  ReconcileSettlementIntentsParams,
+} from './settlement-recovery.js';
+
 // RFC-035 B4 — pluggable forwarding envelopes (cleartext now; onion behind the same seam).
 export { createCleartextRoutingCodec } from './forward.js';
 export type { RoutingEnvelopeCodec, ForwardHop, PeelResult } from './forward.js';

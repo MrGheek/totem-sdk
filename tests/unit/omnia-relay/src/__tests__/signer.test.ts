@@ -112,3 +112,31 @@ describe('OMN-196 one-time WOTS leaf watermark', () => {
     expect(treeKey.getUses()).toBe(leaf + 1);
   });
 });
+
+// R2-RTR-7: `setUses(flat)` ran before `TreeKey.sign()` bounds-checked the leaf.
+// A malformed lease therefore moved the watermark to a value the tree cannot
+// sign at, and every later signature was refused — the tree was bricked.
+describe('R2-RTR-7 a malformed lease cannot exhaust the tree', () => {
+  it('refuses a leaf past the tree capacity without moving the watermark', async () => {
+    const before = treeKey.getUses();
+    // l1 * 64 + l2 = 262144 = getMaxUses(): TreeKey.sign() would throw only
+    // AFTER the watermark was already raised to it.
+    await expect(signer.sign(digestOf(7), indices(4096, 0)))
+      .rejects.toThrow(/a child tree holds 64x64 leaves/);
+    expect(treeKey.getUses()).toBe(before);
+
+    // The tree still signs at its watermark: the bad lease consumed nothing.
+    const leaf = treeKey.getUses();
+    const digest = digestOf(8);
+    const sig = await signer.sign(digest, indices(0, leaf));
+    expect(verifyChannelSignature(sig, digest, participant.publicKeyDigest)).toBe(true);
+  });
+
+  it('refuses an out-of-range level index instead of signing another lease leaf', async () => {
+    const before = treeKey.getUses();
+    // l2 = 64 would silently resolve to l1 = 1, l2 = 0 — a different lease.
+    await expect(signer.sign(digestOf(9), indices(0, 64)))
+      .rejects.toThrow(/a child tree holds 64x64 leaves/);
+    expect(treeKey.getUses()).toBe(before);
+  });
+});

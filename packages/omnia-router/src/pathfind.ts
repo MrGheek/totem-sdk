@@ -58,8 +58,11 @@ export function findRoute(
  * recipient receives `tokenOut`. The path may include one or more swap hops
  * provided by bridging intermediaries registered via announceSwap.
  *
- * Selection criteria: lowest total fee (including swap fee), then fewest hops,
- * then fewest swap hops, then a deterministic route key.
+ * Selection criteria (R2-RTR-8): highest **net** delivered value in tokenOut —
+ * `amountOut` minus the output-side fees and the input-side fees priced at the
+ * route's quoted rate — then the lower output-side fee, then the lower
+ * input-side fee, then fewest hops, then fewest swap hops, then a deterministic
+ * route key. Fees in different assets are never added together.
  *
  * `maxHops` is a **global** end-to-end budget: preHops + 1 (swap) + postHops
  * must not exceed it (RFC-055 §2.5). The inbound leg is computed once for all
@@ -167,6 +170,11 @@ export function findCrossTokenRoute(
         const candidate: CrossTokenRoute = {
           hops: allHops,
           totalFees: preLabel.totalFees + inboundFee + outboundFee + postLabel.totalFees,
+          // R2-RTR-8: keep the two denominations apart. `totalFees` is a
+          // convenience sum; comparing it across candidates compares tokenIn
+          // with tokenOut.
+          feesIn: preLabel.totalFees + inboundFee,
+          feesOut: outboundFee + postLabel.totalFees,
           tokenIn,
           tokenOut,
           estimatedBlocks: allHops.length * 2,
@@ -185,13 +193,48 @@ export function findCrossTokenRoute(
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
+/**
+ * R2-RTR-8: what the payer actually gets from a cross-token route, expressed in
+ * **tokenOut**.
+ *
+ * `amountOut` is gross: the swap pays it, but the payer also funds the tokenIn
+ * legs and the tokenOut legs are charged fees. The input-side fee is priced at
+ * the route's own quoted rate (the same `rate` that produced `amountOut`) so the
+ * whole comparison happens in one denomination.
+ */
+function crossTokenNetValue(route: CrossTokenRoute): bigint | undefined {
+  const swap = route.swapHops[0];
+  if (!swap || route.feesIn === undefined || route.feesOut === undefined) return undefined;
+  return swap.amountOut - route.feesOut - applyRate(route.feesIn, swap.rate);
+}
+
 function _crossTokenBetter(a: CrossTokenRoute, b: CrossTokenRoute): boolean {
-  // OMN-155: at a fixed input, delivering more is better. Fees are computed on
-  // the output, so fee-only comparison prefers a worse exchange rate.
-  const aOut = a.swapHops[0]?.amountOut;
-  const bOut = b.swapHops[0]?.amountOut;
-  if (aOut !== undefined && bOut !== undefined && aOut !== bOut) return aOut > bOut;
-  if (a.totalFees !== b.totalFees) return a.totalFees < b.totalFees;
+  // R2-RTR-8: compare net delivered value, not gross output. Preferring gross
+  // `amountOut` let a bridge paying one atom more outrank any fee, so a route
+  // that delivered +1 atom for an unbounded cost won. Net value is the same
+  // denomination for every candidate, so a fee difference is comparable too.
+  const aNet = crossTokenNetValue(a);
+  const bNet = crossTokenNetValue(b);
+  if (aNet !== undefined && bNet !== undefined) {
+    if (aNet !== bNet) return aNet > bNet;
+  } else {
+    // Externally built candidates may lack the split; fall back to gross output.
+    const aOut = a.swapHops[0]?.amountOut;
+    const bOut = b.swapHops[0]?.amountOut;
+    if (aOut !== undefined && bOut !== undefined && aOut !== bOut) return aOut > bOut;
+  }
+  // Equal net value: fewer output-asset fees first, then fewer input-asset fees.
+  // R2-RTR-8: each comparison stays inside its own asset; `totalFees` (a sum of
+  // tokenIn and tokenOut) is only a legacy tiebreak for routes with no split.
+  if (a.feesOut !== undefined && b.feesOut !== undefined && a.feesOut !== b.feesOut) {
+    return a.feesOut < b.feesOut;
+  }
+  if (a.feesIn !== undefined && b.feesIn !== undefined && a.feesIn !== b.feesIn) {
+    return a.feesIn < b.feesIn;
+  }
+  if ((a.feesOut === undefined || b.feesOut === undefined) && a.totalFees !== b.totalFees) {
+    return a.totalFees < b.totalFees;
+  }
   if (a.hops.length !== b.hops.length) return a.hops.length < b.hops.length;
   if (a.swapHops.length !== b.swapHops.length) return a.swapHops.length < b.swapHops.length;
   return _routeKey(a.hops) < _routeKey(b.hops);

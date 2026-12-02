@@ -196,6 +196,17 @@ export interface Route {
 
 export interface CrossTokenRoute extends Route {
   swapHops: SwapHop[];
+  /**
+   * R2-RTR-8: the part of `totalFees` denominated in **tokenIn** (the pre-swap
+   * hops plus the inbound swap channel).
+   */
+  feesIn?: bigint;
+  /**
+   * R2-RTR-8: the part of `totalFees` denominated in **tokenOut** (the outbound
+   * swap channel plus the post-swap hops). Add these two together and you are
+   * adding different assets; route selection keeps them apart.
+   */
+  feesOut?: bigint;
 }
 
 // ─── Swap announcements ───────────────────────────────────────────────────────

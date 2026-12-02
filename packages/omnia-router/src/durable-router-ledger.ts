@@ -63,6 +63,20 @@ export interface RouterLedgerState {
    * Optional because a ledger that has never recorded a hashlock has no index.
    */
   hashlockIndex?: Record<string, string>;
+  /**
+   * R2-CON-12: `channelId:htlcId` → settlement **intent**.
+   *
+   * A reveal is irreversible, but its durable record used to be written only
+   * after `fulfillHTLC` had already committed the new channel state. A crash in
+   * between lost the settlement entirely: the ledger said "not settled" and a
+   * re-route locked and revealed the same hashlock a second time. The intent is
+   * written *before* the fulfil and promoted into `segments` after it, so there
+   * is no window in which the reveal is durable but unrecorded.
+   *
+   * Additive: snapshots that never took a write-ahead simply lack the section.
+   * An intent is NOT a settlement — `isSettled`/`isSettledByHashlock` ignore it.
+   */
+  intents?: Record<string, SettledSegment>;
 }
 
 export interface DurableRouterLedgerOptions {
@@ -78,6 +92,19 @@ export interface DurableRouterLedgerOptions {
 export interface DurableRouterLedger {
   /** Idempotently record a settled segment. Re-recording the same segment is a no-op. */
   recordSettled(segment: SettledSegment): Promise<void>;
+  /**
+   * R2-CON-12: durably write a settlement **intent** before the irreversible
+   * reveal. `recordSettled` promotes it (intent → segment); the reveal must not
+   * depend on being able to write afterwards.
+   */
+  beginSettled(segment: SettledSegment): Promise<void>;
+  /**
+   * R2-CON-12: drop an intent whose reveal did not commit, so a retry (and
+   * recovery) does not inherit a phantom settlement.
+   */
+  discardSettlement(channelId: string, htlcId: string): Promise<void>;
+  /** R2-CON-12: intents written ahead but not yet confirmed as settled. */
+  listSettlementIntents(): Promise<SettledSegment[]>;
   /** True when the given channel+HTLC already settled. */
   isSettled(channelId: string, htlcId: string): Promise<boolean>;
   /**
@@ -128,6 +155,14 @@ function assertLedgerState(state: RouterLedgerState): void {
   ) {
     throw new StorageError('omnia-router ledger state has an invalid section "hashlockIndex"', 'corrupt');
   }
+  // R2-CON-12: same rule for the write-ahead section.
+  const intents = (state as unknown as Record<string, unknown>).intents;
+  if (
+    intents !== undefined
+    && (typeof intents !== 'object' || intents === null || Array.isArray(intents))
+  ) {
+    throw new StorageError('omnia-router ledger state has an invalid section "intents"', 'corrupt');
+  }
 }
 
 export function createDurableRouterLedger(
@@ -151,6 +186,12 @@ export function createDurableRouterLedger(
   async function loadSegment(channelId: string, htlcId: string): Promise<SettledSegment | undefined> {
     const state = await snapshots.load();
     return state.segments[segmentKey(channelId, htlcId)];
+  }
+
+  /** R2-CON-12: the write-ahead record for a reveal, if one was taken. */
+  async function loadIntent(channelId: string, htlcId: string): Promise<SettledSegment | undefined> {
+    const state = await snapshots.load();
+    return state.intents?.[segmentKey(channelId, htlcId)];
   }
 
   /**
@@ -181,12 +222,16 @@ export function createDurableRouterLedger(
       // Short-circuit already-recorded segments: re-recording is a no-op and
       // must not advance the revision or rewrite an immutable record.
       const existing = await loadSegment(segment.channelId, segment.htlcId);
-      const hashlock = segment.hashlock ?? existing?.hashlock;
+      const intent = await loadIntent(segment.channelId, segment.htlcId);
+      const hashlock = segment.hashlock ?? existing?.hashlock ?? intent?.hashlock;
       // R2-RTR-3: a replay of an already-recorded segment still has to add the
       // hashlock index entry when it carries one, otherwise a re-route that
       // only knows the hashlock would miss this settlement.
+      // R2-CON-12: a live write-ahead intent still has to be promoted, so it is
+      // not a reason to short-circuit.
       if (
         existing
+        && intent === undefined
         && (hashlock === undefined || await loadHashlockKey(segment.channelId, hashlock) !== undefined)
       ) {
         return;
@@ -207,7 +252,7 @@ export function createDurableRouterLedger(
           // every field written by the first record is left untouched.
           segments[key] = { ...stored, hashlock: resolvedHashlock };
         }
-        return {
+        const next: RouterLedgerState = {
           ...state,
           segments,
           // Keep snapshots that never saw a hashlock byte-identical to before.
@@ -215,7 +260,48 @@ export function createDurableRouterLedger(
             ? { hashlockIndex }
             : {}),
         };
+        // R2-CON-12: the reveal is confirmed — the write-ahead record is replaced
+        // by the settled record above.
+        if (next.intents?.[key] !== undefined) {
+          const intents = { ...next.intents };
+          delete intents[key];
+          if (Object.keys(intents).length === 0) delete next.intents;
+          else next.intents = intents;
+        }
+        return next;
       });
+    },
+
+    async beginSettled(segment: SettledSegment): Promise<void> {
+      const existing = await loadSegment(segment.channelId, segment.htlcId);
+      if (existing) return;
+      const intent = await loadIntent(segment.channelId, segment.htlcId);
+      // First write wins: the intent binds the preimage the reveal will use.
+      if (intent) return;
+      await mutate((state) => {
+        const key = segmentKey(segment.channelId, segment.htlcId);
+        if (state.segments[key] || state.intents?.[key]) return state;
+        return { ...state, intents: { ...(state.intents ?? {}), [key]: segment } };
+      });
+    },
+
+    async discardSettlement(channelId: string, htlcId: string): Promise<void> {
+      if (await loadIntent(channelId, htlcId) === undefined) return;
+      await mutate((state) => {
+        const key = segmentKey(channelId, htlcId);
+        if (state.intents?.[key] === undefined) return state;
+        const intents = { ...state.intents };
+        delete intents[key];
+        const next: RouterLedgerState = { ...state };
+        if (Object.keys(intents).length === 0) delete next.intents;
+        else next.intents = intents;
+        return next;
+      });
+    },
+
+    async listSettlementIntents(): Promise<SettledSegment[]> {
+      const state = await snapshots.load();
+      return Object.values(state.intents ?? {});
     },
 
     isSettled(channelId: string, htlcId: string): Promise<boolean> {

@@ -120,7 +120,12 @@ export function createFactoryCoordination(deps: FactoryCoordinationDeps): Factor
 
   const pendingOpenings = new Map<string, FactoryOpeningSignature>();
   const pendingSettlements = new Map<string, FactorySettlementSignature>();
-  const pendingVcOpenings = new Map<string, VirtualChannelOpenSignature>();
+  /**
+   * R2-FAC-11: the acceptance this peer signed for a VC proposal, together with
+   * the commitment it covers. A replayed VC_PROPOSAL is answered from here
+   * instead of reserving (and leaking) a second WOTS leaf.
+   */
+  const pendingVcOpenings = new Map<string, { signature: VirtualChannelOpenSignature; commitmentHex: string }>();
   const burnTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const factoryPeers = new Map<string, Set<OmniaPeer>>();
 
@@ -133,21 +138,22 @@ export function createFactoryCoordination(deps: FactoryCoordinationDeps): Factor
   const vcSignatures = new Map<string, Record<string, VirtualChannelOpenSignature>>();
 
   const scheduleBurn = (factoryId: string, reservationId: string, reason: string): void => {
-    burnTimers.set(
-      factoryId,
-      setTimeout(() => {
-        const had =
-          pendingOpenings.has(factoryId) ||
-          pendingSettlements.has(factoryId) ||
-          pendingVcOpenings.has(factoryId);
-        if (!had) return;
-        pendingOpenings.delete(factoryId);
-        pendingSettlements.delete(factoryId);
-        pendingVcOpenings.delete(factoryId);
-        burnTimers.delete(factoryId);
-        void bundle.leaseProvider.burnReservation(reservationId, reason).catch(() => {});
-      }, ttlMs),
-    );
+    const timer = setTimeout(() => {
+      const had =
+        pendingOpenings.has(factoryId) ||
+        pendingSettlements.has(factoryId) ||
+        pendingVcOpenings.has(factoryId);
+      if (!had) return;
+      pendingOpenings.delete(factoryId);
+      pendingSettlements.delete(factoryId);
+      pendingVcOpenings.delete(factoryId);
+      burnTimers.delete(factoryId);
+      void bundle.leaseProvider.burnReservation(reservationId, reason).catch(() => {});
+    }, ttlMs);
+    // The reservation expiry is enforced by the lease provider; this timer is
+    // only the local cleanup, so it must not hold the process open.
+    (timer as { unref?: () => void }).unref?.();
+    burnTimers.set(factoryId, timer);
   };
 
   const registerPeer = (factoryId: string, peer: OmniaPeer): void => {
@@ -364,8 +370,27 @@ export function createFactoryCoordination(deps: FactoryCoordinationDeps): Factor
       throw new Error('local signer is not a factory participant');
     }
     const local = buildVirtualChannelOpen(factory, plan.parties, plan.amounts, plan.vcId);
-    if (toHex(local.commitment) !== toHex(plan.commitment)) {
+    const commitmentHex = toHex(local.commitment);
+    if (commitmentHex !== toHex(plan.commitment)) {
       throw new Error('vc proposal: commitment does not match local factory state');
+    }
+    // R2-FAC-11: a retransmitted VC_PROPOSAL must not sign a second time. Every
+    // signature burns a one-time WOTS leaf, so the previous behaviour (reserve →
+    // overwrite `pendingVcOpenings` → reschedule the burn) leaked the earlier
+    // reservation and left the earlier timer holding a leaf nobody would commit
+    // or burn. Answer the replay with the acceptance already signed for this
+    // exact commitment — no approval round, no new lease.
+    const pending = pendingVcOpenings.get(plan.vcId);
+    if (pending) {
+      if (pending.commitmentHex !== commitmentHex) {
+        throw new Error(`vc proposal for ${plan.vcId} does not match the pending acceptance`);
+      }
+      await ctx.send('VC_ACCEPT', {
+        factoryId,
+        partyId: pending.signature.partyId,
+        signature: pending.signature.signature,
+      });
+      return;
     }
     if (!ctx.policy.autoAccept) {
       const approved = approval
@@ -375,7 +400,7 @@ export function createFactoryCoordination(deps: FactoryCoordinationDeps): Factor
     }
 
     const sig = await signVirtualChannelOpen(factory, local, bundle);
-    pendingVcOpenings.set(plan.vcId, sig);
+    pendingVcOpenings.set(plan.vcId, { signature: sig, commitmentHex });
     scheduleBurn(plan.vcId, sig.reservationId, 'vc-open-timeout');
     await ctx.send('VC_ACCEPT', { factoryId, partyId: sig.partyId, signature: sig.signature });
   };
@@ -424,7 +449,7 @@ export function createFactoryCoordination(deps: FactoryCoordinationDeps): Factor
       clearTimeout(timer);
       burnTimers.delete(vcId);
     }
-    await bundle.leaseProvider.commitKeyUse(pending.reservationId, `vc-opened:${vcId}`);
+    await bundle.leaseProvider.commitKeyUse(pending.signature.reservationId, `vc-opened:${vcId}`);
   };
 
   const handlers: CoordinationHandlers = {

@@ -21,6 +21,7 @@ import {
   createMultiHopForwarder,
   type HtlcLinkJournal,
   type MultiHopForwarder,
+  type RelaySwapQuote,
 } from './forwarder.js';
 
 export interface WalletForwardingError {
@@ -45,6 +46,18 @@ export interface WalletForwardingOptions {
    * invoice; without it the final hop stays pending (explicit non-terminal).
    */
   resolvePreimage?: (hashlock: string) => Promise<string | undefined> | string | undefined;
+  /**
+   * R2-RTR-9: verifier for a cross-token swap quote.
+   *
+   * `createMultiHopForwarder` refuses every cross-asset forward without one, but
+   * this wallet-side wrapper never forwarded the option (or the quote carried by
+   * the instruction), so a wallet could not forward across assets at all. Supply
+   * this to make cross-asset forwarding reachable; same-asset forwarding does
+   * not need it.
+   */
+  verifySwapQuote?: (quote: RelaySwapQuote, payload: string) => Promise<boolean> | boolean;
+  /** Clock injection for swap-quote expiry. Defaults to `Date.now()`. */
+  now?: () => number;
   /** Observability hook; never used for control flow. */
   onError?: (info: WalletForwardingError) => void;
   onForward?: (info: { hashlock: string; via: string; outChannelId: string; outHtlcId: string }) => void;
@@ -62,16 +75,65 @@ export interface WalletForwarding {
 interface ForwardInstruction {
   hashlock: string;
   envelope: string;
+  /** R2-RTR-9: the signed deal that authorizes a cross-asset forward. */
+  swapQuote?: RelaySwapQuote;
+}
+
+function normaliseBigInt(value: unknown): bigint | undefined {
+  if (typeof value === 'bigint') return value;
+  if (typeof value === 'number' && Number.isInteger(value)) return BigInt(value);
+  if (typeof value === 'string' && /^\d+$/.test(value)) return BigInt(value);
+  return undefined;
+}
+
+/**
+ * R2-RTR-9: decode the swap quote carried by a forwarding instruction.
+ *
+ * The quote crosses the transport as JSON, so `amountIn`/`amountOut` arrive as
+ * strings (or numbers) rather than `bigint`. A quote that does not carry the
+ * exact fields the forwarder compares is dropped rather than guessed at: the
+ * forwarder then refuses the cross-asset forward for lack of a quote.
+ */
+function readSwapQuote(value: unknown): RelaySwapQuote | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const raw = value as Record<string, unknown>;
+  const amountIn = normaliseBigInt(raw.amountIn);
+  const amountOut = normaliseBigInt(raw.amountOut);
+  if (typeof raw.tokenIn !== 'string' || typeof raw.tokenOut !== 'string') return undefined;
+  if (amountIn === undefined || amountOut === undefined) return undefined;
+  if (typeof raw.expiresAt !== 'number' || !Number.isFinite(raw.expiresAt)) return undefined;
+  if (typeof raw.signature !== 'string' || raw.signature.length === 0) return undefined;
+
+  const quote: RelaySwapQuote = {
+    tokenIn: raw.tokenIn,
+    tokenOut: raw.tokenOut,
+    amountIn,
+    amountOut,
+    expiresAt: raw.expiresAt,
+    signature: raw.signature,
+  };
+  if (typeof raw.maxSlippageBps === 'number') quote.maxSlippageBps = raw.maxSlippageBps;
+  if (typeof raw.quotedBy === 'string') quote.quotedBy = raw.quotedBy;
+  return quote;
 }
 
 function readForwardInstruction(payload: unknown): ForwardInstruction | null {
   if (!payload || typeof payload !== 'object') return null;
   const forward = (payload as { forward?: unknown }).forward;
   if (!forward || typeof forward !== 'object') return null;
-  const { hashlock, envelope } = forward as { hashlock?: unknown; envelope?: unknown };
+  const { hashlock, envelope, swapQuote } = forward as {
+    hashlock?: unknown;
+    envelope?: unknown;
+    swapQuote?: unknown;
+  };
   if (typeof hashlock !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(hashlock)) return null;
   if (typeof envelope !== 'string' || envelope.length === 0) return null;
-  return { hashlock, envelope };
+  const parsedQuote = readSwapQuote(swapQuote);
+  return {
+    hashlock,
+    envelope,
+    ...(parsedQuote ? { swapQuote: parsedQuote } : {}),
+  };
 }
 
 function normaliseKey(value: string): string {
@@ -117,6 +179,8 @@ export function createWalletForwarding(options: WalletForwardingOptions): Wallet
     linkJournal: options.linkJournal,
     ...(options.codec ? { codec: options.codec } : {}),
     ...(options.resolvePreimage ? { resolvePreimage: options.resolvePreimage } : {}),
+    ...(options.verifySwapQuote ? { verifySwapQuote: options.verifySwapQuote } : {}),
+    ...(options.now ? { now: options.now } : {}),
     ...(options.onForward ? { onForward: options.onForward } : {}),
     ...(options.onSettled ? { onSettled: options.onSettled } : {}),
   });
@@ -167,6 +231,9 @@ export function createWalletForwarding(options: WalletForwardingOptions): Wallet
           inHtlcId: htlc.htlcId,
           hashlock: instruction.hashlock,
           envelope: instruction.envelope,
+          // R2-RTR-9: pass the signed deal through, otherwise the forwarder has
+          // no quote to verify and every cross-asset forward is refused.
+          ...(instruction.swapQuote ? { swapQuote: instruction.swapQuote } : {}),
           // R2-RTR-5: do NOT pass the incoming timeout as the onward deadline —
           // that value can never be strictly earlier, so it made every forward of
           // an unstamped route throw. The forwarder derives the latest deadline
