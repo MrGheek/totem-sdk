@@ -125,11 +125,13 @@ import {
   closeFactory,
   buildFactoryOpening,
   finalizeFactoryOpening,
+  persistFactoryTransition,
   proposeFactoryOpening,
   signFactorySettlement,
   signVirtualChannelClose,
   signVirtualChannelOpen,
   type ChannelFactory,
+  type DurableFactoryStore,
   type FactorySettlementSignature,
   type FactoryFundingMaterial,
   type FactoryOpeningPlan,
@@ -141,12 +143,19 @@ import {
   proposeSpliceIn,
   proposeSpliceOut,
   quiesceChannel,
+  recoverInterruptedSplices,
   buildSpliceInProposal,
   buildSpliceOutProposal,
+  type DurableSpliceStore,
+  type ObservedSuccessor,
+  type PendingSpliceRecord,
+  type PendingSpliceStore,
   type QuiescedChannel,
   type SpliceAcceptance,
+  type SpliceChainObserver,
   type SpliceLeaseProvider,
   type SpliceProposal,
+  type SpliceRecoveryResult,
   type UnsignedSpliceProposal,
 } from '@totemsdk/omnia-splice';
 import type { JsonRpcHandler } from './jsonrpc.js';
@@ -162,6 +171,17 @@ function vtxoExitDraftStoreFor(context: HostApiContext): import('@totemsdk/vtxo'
 }
 
 export type OperationStoreLike = Pick<OperationStore, 'get' | 'create' | 'transition' | 'listByStatus'>;
+
+/**
+ * R2-CON-9: persist a factory record through the durable store the host built
+ * over `@totemsdk/storage`. No store, no durability claim; the in-memory map
+ * stays the working copy. The write goes through `persistFactoryTransition`, so
+ * the OMN-142 same-sequence guard runs on the real write path.
+ */
+async function persistFactoryRecord(context: HostApiContext, factory: ChannelFactory): Promise<void> {
+  if (!context.factoryStore) return;
+  await persistFactoryTransition(context.factoryStore, factory);
+}
 
 /**
  * Raised when an operation failed *after* a side effect that the SDK cannot
@@ -474,9 +494,23 @@ export interface HostApiContext {
    */
   fundingSigner?: (digest: Uint8Array) => Promise<Uint8Array> | Uint8Array;
   factories?: Map<string, ChannelFactory>;
+  /**
+   * R2-CON-9: durable factory record store constructed by the host over
+   * `@totemsdk/storage`. The factory write path persists through it so a
+   * partial-signature opening survives a restart and the OMN-142 same-sequence
+   * guard runs on the real write.
+   */
+  factoryStore?: DurableFactoryStore;
   factoryBundles?: Record<string, WotsLeaseBundle>;
   spliceProposals?: Map<string, SpliceProposal>;
   spliceAcceptances?: Map<string, SpliceAcceptance>;
+  /**
+   * R2-CON-8: durable journal for a mined (possibly unpublished) splice,
+   * written before broadcast and consumed by recovery before it is cleared.
+   */
+  pendingSplices?: PendingSpliceStore;
+  /** R2-CON-9: durable splice proposal/acceptance records (OMN-116). */
+  spliceStore?: DurableSpliceStore;
   spliceLeaseProvider?: SpliceLeaseProvider;
   /** When true, only read-only methods are registered (no signer material). */
   readOnly?: boolean;
@@ -2329,6 +2363,9 @@ function registerPreparedPayMethods(
         proposerSigningIndices: spliceIndices,
         proposedAt: Date.now(),
       };
+      // R2-CON-9: the proposal is the durable record of a partial splice. It is
+      // written before the peer sees it so a restart can resume or reconcile.
+      await context.spliceStore?.saveProposal(proposal);
       // OMN-179: the peer receives the *signed* proposal, so acceptSplice's
       // proposer-signature check passes and it only quiesces on a valid draft.
       // A retry re-sends the same spliceId; the acceptor returns the acceptance
@@ -2365,6 +2402,7 @@ function registerPreparedPayMethods(
       }
       context.spliceAcceptances?.set(entry.unsigned.spliceId, acceptance);
       entry.acceptance = acceptance;
+      await context.spliceStore?.saveAcceptance(acceptance);
       // OMN-053: broadcasting needs the spending proofs for every input.
       const proofList = (value: unknown, name: string): Uint8Array[] => {
         if (!Array.isArray(value) || value.length === 0) {
@@ -2390,8 +2428,15 @@ function registerPreparedPayMethods(
         chainProvider: context.chainProvider,
         coinProofs: proofList(params.coinProofsHex, 'coinProofsHex'),
         scriptProofs: proofList(params.scriptProofsHex, 'scriptProofsHex'),
+        // R2-CON-8: journal the mined TxPoW before broadcast and persist the
+        // successor before that journal is cleared (OMN-076/OMN-203).
+        ...(context.pendingSplices ? { pendingSpliceStore: context.pendingSplices } : {}),
+        persistSuccessor: (successor) => {
+          context.channels.set(successor.channelId, successor as unknown as OmniaChannel);
+        },
       });
       context.channels.set(entry.channelId, spliced as unknown as OmniaChannel);
+      await context.spliceStore?.markFinalized(entry.unsigned.spliceId);
       if (context.swarm) {
         const remote = spliced.parties.find((party) => party.partyId !== context.localParticipant!.partyId);
         if (remote) {
@@ -2636,6 +2681,8 @@ function registerPreparedPayMethods(
         );
       }
       context.factories?.set(factory.factoryId, factory);
+      // R2-CON-9: the wallet-signed factory is a durable record too.
+      await persistFactoryRecord(context, factory);
       if (peer) {
         await peer.sendMessage({
           type: 'FACTORY_FINALIZED',
@@ -4971,6 +5018,7 @@ export function createHostMethods(context: HostApiContext): Map<string, JsonRpcH
         context.chainProvider,
       );
       context.factories!.set(factory.factoryId, factory);
+      await persistFactoryRecord(context, factory);
       if (factoryPeer) {
         await factoryPeer.sendMessage({
           type: 'FACTORY_FINALIZED',
@@ -5045,6 +5093,7 @@ export function createHostMethods(context: HostApiContext): Map<string, JsonRpcH
         });
       }
       context.factories!.set(factoryId, result.factory);
+      await persistFactoryRecord(context, result.factory);
       context.channels.set(result.channel.channelId, result.channel);
       await context.observe?.emit({
         domain: 'factory', kind: 'factory.vc_opened', phase: 'accepted',
@@ -5116,6 +5165,7 @@ export function createHostMethods(context: HostApiContext): Map<string, JsonRpcH
         });
       }
       context.factories!.set(factoryId, updated);
+      await persistFactoryRecord(context, updated);
       context.channels.delete(channelId);
       await context.observe?.emit({
         domain: 'factory', kind: 'factory.vc_closed', phase: 'closed',
@@ -5271,6 +5321,8 @@ export function createHostMethods(context: HostApiContext): Map<string, JsonRpcH
         ? await proposeSpliceIn(quiesced, requiredString(params, 'additionalCoinId'), requiredAmount(params, 'additionalAmount'), provider, params.newBalances as Record<string, bigint> | undefined)
         : await proposeSpliceOut(quiesced, requiredAmount(params, 'withdrawAmount'), requiredString(params, 'withdrawAddress'), provider, params.newBalances as Record<string, bigint> | undefined);
       context.spliceProposals!.set(proposal.spliceId, proposal);
+      // R2-CON-9: durable proposal record, written before the peer sees it.
+      await context.spliceStore?.saveProposal(proposal);
 
       const peer = await swarm.connectToPeer(remote.publicKeyDigest, channelId, remote.transportPubkey);
       const proposalMessage = {
@@ -5285,14 +5337,21 @@ export function createHostMethods(context: HostApiContext): Map<string, JsonRpcH
         throw new Error(`Counterparty did not accept the splice (${reply?.type ?? 'timeout'})`);
       }
       context.spliceAcceptances!.set(proposal.spliceId, acceptance);
+      await context.spliceStore?.saveAcceptance(acceptance);
 
       const spliced = await finalizeSplice(quiesced, proposal, acceptance, {
         ...(provider.broadcast ? { broadcast: provider.broadcast } : {}),
         proposerLeaseProvider: provider.wotsLease,
         // CAN-011: without on-chain observation a splice cannot be active.
         chainProvider: context.chainProvider,
+        // R2-CON-8: durable journal + successor-before-clear.
+        ...(context.pendingSplices ? { pendingSpliceStore: context.pendingSplices } : {}),
+        persistSuccessor: (successor) => {
+          context.channels.set(channelId, successor as unknown as OmniaChannel);
+        },
       });
       context.channels.set(channelId, spliced as unknown as OmniaChannel);
+      await context.spliceStore?.markFinalized(proposal.spliceId);
       await context.observe?.emit({
         domain: 'splice', kind: 'splice.completed', phase: 'confirmed',
         entity: { type: 'channel', id: channelId },
@@ -5714,6 +5773,60 @@ export function createHostMethods(context: HostApiContext): Map<string, JsonRpcH
  * included and has since disappeared (reorg) reopens the entity and returns it
  * to active monitoring instead of leaving it reported as closed.
  */
+/**
+ * R2-CON-8 (OMN-076): consume the durable pending-splice journal.
+ *
+ * A splice that mined (and possibly broadcast) before the process died leaves a
+ * record naming the exact TxPoW and the successor it must produce. Recovery
+ * observes that successor and writes it to the channel store *before* the
+ * journal entry is cleared, so an interruption at any point leaves exactly one
+ * recoverable record rather than an on-chain coin with no local channel.
+ */
+export async function recoverPendingSplices(
+  context: HostApiContext,
+): Promise<SpliceRecoveryResult[]> {
+  const store = context.pendingSplices;
+  if (!store) return [];
+  const pending = await store.list();
+  if (pending.length === 0) return [];
+  const chain = context.chainProvider as unknown as SpliceChainObserver | undefined;
+  if (!chain) {
+    throw new Error('pending splices exist but no chain provider is configured');
+  }
+  const chainProvider = context.chainProvider!;
+  const broadcast = async (txHex: string) => chainProvider.broadcastTxPoW(txHex);
+  return recoverInterruptedSplices(
+    store,
+    chain,
+    // Address/token/amount are placeholders: each journal record supplies its own
+    // expected successor (OMN-014), so two interrupted splices never reconcile
+    // against each other.
+    { address: '', tokenId: '', amount: 0n, confirmations: 1, timeoutMs: 0, requireLineage: true },
+    broadcast,
+    {
+      persistSuccessor: async (record, observed) => {
+        const channel = context.channels.get(record.channelId);
+        if (!channel) {
+          throw new Error(
+            `pending splice ${record.spliceId} names channel ${record.channelId}, which is not in the store`,
+          );
+        }
+        context.channels.set(channel.channelId, {
+          ...channel,
+          status: observed.confirmed ? 'active' : 'funding_pending',
+          spliceFundingTxId: record.txpowId,
+          spliceFundingCoinId: observed.coinId,
+          fundingTxId: record.txpowId,
+          fundingCoinId: observed.coinId,
+          latestCoinId: observed.coinId,
+          updatedAt: Date.now(),
+        } as unknown as OmniaChannel);
+        await context.spliceStore?.markFinalized(record.spliceId);
+      },
+    },
+  );
+}
+
 export async function reconcilePendingCloses(context: HostApiContext): Promise<{
   settled: string[];
   reopened: string[];

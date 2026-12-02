@@ -28,6 +28,8 @@ import { createControlServer, type ControlServer } from './api/jsonrpc.js';
 import { createTotemNodeAdapter, type TotemNodeAdapter } from './chain/totem-node-adapter.js';
 import { channelGraphEdges, InProcessRoutingProvider, type RoutingProvider } from './router/routing-provider.js';
 import { createRouterLedgerAdapter } from './stores/router-ledger-adapter.js';
+import { createHostDurableStores } from './stores/host-durable-stores.js';
+import { createPendingSpliceStore } from './stores/pending-splice-store.js';
 import { createDurableRouterLedger } from '@totemsdk/omnia-router';
 import type { ChannelGraphEdge } from '@totemsdk/omnia-router';
 import type { JsonRpcHandler } from './api/jsonrpc.js';
@@ -37,7 +39,7 @@ import {
   type HubNetwork,
   type WebSocketHubServer,
 } from '@totemsdk/p2p-hub';
-import { createHostMethods, reconcilePendingCloses, settlementInclusion, type HostApiContext, type OperationStoreLike, type PendingSettlementClose, type PendingFactoryClose } from './api/methods.js';
+import { createHostMethods, reconcilePendingCloses, recoverPendingSplices, settlementInclusion, type HostApiContext, type OperationStoreLike, type PendingSettlementClose, type PendingFactoryClose } from './api/methods.js';
 import { ReplyCache } from './reply-cache.js';
 import {
   acceptFactory,
@@ -51,9 +53,15 @@ import {
   buildVirtualChannelOpen,
   buildVirtualChannelClose,
 } from '@totemsdk/omnia-factory';
-import { acceptSplice, quiesceChannel, validateSpliceProposal, previewQuiescedChannel, observeSpliceSuccessor } from '@totemsdk/omnia-splice';
+import {
+  acceptSplice,
+  quiesceChannel,
+  validateSpliceProposal,
+  previewQuiescedChannel,
+  observeSpliceSuccessor,
+} from '@totemsdk/omnia-splice';
 import type { ChannelFactory, FactoryFundingMaterial, FactoryParticipant, WotsLeaseBundle } from '@totemsdk/omnia-factory';
-import type { SpliceAcceptance, SpliceLeaseProvider, SpliceProposal } from '@totemsdk/omnia-splice';
+import type { PendingSpliceRecord, SpliceAcceptance, SpliceLeaseProvider, SpliceProposal } from '@totemsdk/omnia-splice';
 import { channelLockKey, withChannelLock } from './channel-lock.js';
 import { createFactoryAuthorizer, type FactoryAuthorizer } from './factory-approval.js';
 import { createChannelWatchService, type ChannelWatchService } from './watch.js';
@@ -622,6 +630,14 @@ export function createOmniaHost(
       );
       const spliceProposals = hostMap<SpliceProposal>(HOST_NAMESPACES.spliceProposals, dependencies.spliceProposals);
       const spliceAcceptances = hostMap<SpliceAcceptance>(HOST_NAMESPACES.spliceAcceptances, dependencies.spliceAcceptances);
+      // R2-CON-8/9: the durable records these flows own. They are backed by the
+      // host's SQLite store through the shared revision-CAS snapshot adapter —
+      // no second storage format, no in-memory stand-in for a durability claim.
+      const durableStores = hostStateStore ? createHostDurableStores(hostStateStore) : undefined;
+      const factoryStore = durableStores?.factoryStore;
+      const spliceStore = durableStores?.spliceStore;
+      const pendingSplices = durableStores?.pendingSplices
+        ?? createPendingSpliceStore(new Map<string, PendingSpliceRecord>());
       /** VC proposals this host co-signed, awaiting VC_FINALIZED (CAN-007). */
       const vcAcceptances = new Map<string, PendingVcAcceptance>();
       /** CAN-019: totals/split this host signed for an outstanding splice. */
@@ -701,6 +717,10 @@ export function createOmniaHost(
               throw error;
             }
             spliceAcceptances.set(proposal.spliceId, acceptance);
+            // R2-CON-9: the accepted splice is a durable record, not just a map
+            // entry that dies with the process.
+            await spliceStore?.saveProposal(proposal);
+            await spliceStore?.saveAcceptance(acceptance);
             spliceExpectations.set(proposal.spliceId, {
               channelId: proposal.channelId,
               totalValue: proposal.params.newTotalValue,
@@ -1415,6 +1435,10 @@ export function createOmniaHost(
       // them instead of stranding a `closing_mutual` channel in memory.
       const pendingSettlements = hostMap<PendingSettlementClose>(HOST_NAMESPACES.pendingSettlements);
       const pendingFactoryCloses = hostMap<PendingFactoryClose>(HOST_NAMESPACES.pendingFactoryCloses);
+      // R2-CON-11: the OMN-049 consumed-leaf registry must outlive the process;
+      // otherwise a leaf spent for one digest can sign another after a restart.
+      const consumedSigningLeaves = durableStores?.consumedSigningLeaves
+        ?? hostMap<string>(HOST_NAMESPACES.consumedSigningLeaves);
       let apiContext: HostApiContext | undefined;
 
       if (!controlServer) {
@@ -1469,9 +1493,12 @@ export function createOmniaHost(
             localParticipant,
             transportPubkey: dependencies.transportPubkey,
             factories,
+            factoryStore,
             factoryBundles,
             spliceProposals,
             spliceAcceptances,
+            spliceStore,
+            pendingSplices,
             spliceLeaseProvider,
             custodyMode: config.custodyMode ?? 'self',
             allowLocalOnlyPay: dependencies.allowLocalOnlyPay,
@@ -1494,6 +1521,7 @@ export function createOmniaHost(
             poolPositions,
             pendingSettlements: pendingSettlements,
             pendingFactoryCloses: pendingFactoryCloses,
+            consumedSigningLeaves,
             settlementMinConfirmations: dependencies.settlementMinConfirmations,
             // OMN-176: explicit funding-source overrides are opt-in, so the
             // default host only ever signs for the configured funding key.
@@ -1738,6 +1766,15 @@ export function createOmniaHost(
           void reconcilePendingCloses(apiContext).catch((error: unknown) => {
             console.error(
               '[omnia-host] pending-close resume failed:',
+              error instanceof Error ? error.message : String(error),
+            );
+          });
+          // R2-CON-8: an interrupted splice has a journal entry naming the exact
+          // TxPoW and successor. Consume it now; the successor is persisted
+          // before the entry is cleared.
+          void recoverPendingSplices(apiContext).catch((error: unknown) => {
+            console.error(
+              '[omnia-host] pending-splice resume failed:',
               error instanceof Error ? error.message : String(error),
             );
           });

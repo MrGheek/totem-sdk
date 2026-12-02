@@ -74,21 +74,125 @@ export function verifyRegistryRootInState(
 }
 
 /**
- * OMN-135: append the root/pool state variable for a registry_root transition so
- * it is covered by the signed update digest.
+ * R2-SIGN-6: read the registry root a transition claims, whatever its action.
+ *
+ * OMN-135 was opt-in: only a transition whose action was exactly
+ * `registry_root` produced the state variable, so the normal update/transition
+ * path never committed an anchor and nothing verified one. A programme
+ * transition now carries the root in its canonical inputs
+ * (`registryRoot`/`registryPoolId`), and the dedicated `registry_root` action
+ * keeps working. A partial claim (root without pool) is a hard error, never a
+ * silently ignored field.
+ */
+export function readClaimedRegistryRoot(
+  transition: ProgramTransition | undefined,
+): { root: string; poolId: string } | undefined {
+  if (!transition) return undefined;
+  const inputs = transition.inputs ?? {};
+  const isRegistryAction = transition.action === REGISTRY_ROOT_ACTION;
+  const rawRoot = inputs.registryRoot ?? (isRegistryAction ? inputs.root : undefined);
+  const rawPoolId = inputs.registryPoolId ?? (isRegistryAction ? inputs.poolId : undefined);
+  const root = rawRoot === undefined ? '' : String(rawRoot);
+  const poolId = rawPoolId === undefined ? '' : String(rawPoolId);
+  if (!root && !poolId) {
+    if (isRegistryAction) {
+      throw new Error(`${REGISTRY_ROOT_ACTION} requires root and poolId`);
+    }
+    return undefined;
+  }
+  if (!root || !poolId) {
+    throw new Error(
+      `${REGISTRY_ROOT_ACTION} requires root and poolId; the transition claims '${root}|${poolId}'`,
+    );
+  }
+  return { root, poolId };
+}
+
+function registryRootVariable(variables: StateValue[] | undefined): StateValue | undefined {
+  return variables?.find((entry) => entry.port === REGISTRY_ROOT_STATE_PORT);
+}
+
+/**
+ * OMN-135 / R2-SIGN-6: append the root/pool state variable for any transition
+ * that carries a registry root, so it is covered by the signed update digest.
+ * When the transition does not claim a new root the previously committed one is
+ * carried forward: an anchor that vanishes on the next ordinary update is not a
+ * commitment.
  */
 export function registryRootStateVariables(
   transition: ProgramTransition | undefined,
   variables: StateValue[],
+  previousStateVariables?: StateValue[],
 ): StateValue[] {
-  if (!transition || transition.action !== REGISTRY_ROOT_ACTION) return variables;
-  const root = String(transition.inputs?.root ?? '');
-  const poolId = String(transition.inputs?.poolId ?? '');
-  if (!root || !poolId) {
-    throw new Error('registry_root requires root and poolId');
+  const claimed = readClaimedRegistryRoot(transition);
+  const carried = registryRootVariable(previousStateVariables);
+  const withoutRoot = variables.filter((entry) => entry.port !== REGISTRY_ROOT_STATE_PORT);
+  if (!claimed) {
+    return carried ? [...withoutRoot, carried] : withoutRoot;
   }
   return [
-    ...variables.filter((entry) => entry.port !== REGISTRY_ROOT_STATE_PORT),
-    { port: REGISTRY_ROOT_STATE_PORT, value: registryRootStateValue(root, poolId), type: 'string' },
+    ...withoutRoot,
+    { port: REGISTRY_ROOT_STATE_PORT, value: registryRootStateValue(claimed.root, claimed.poolId), type: 'string' },
   ];
+}
+
+/**
+ * R2-SIGN-6: state/commitment verification for the registry anchor.
+ *
+ * The root announced in the signed state must be the root the transition
+ * claims, and when the transition claims none it must still be the root the
+ * previous state committed. A transition that claims a root the state does not
+ * carry fails closed instead of being treated as advisory metadata.
+ */
+export function verifyRegistryRootCommitment(
+  transition: ProgramTransition | undefined,
+  stateVariables: StateValue[] | undefined,
+  previousStateVariables?: StateValue[],
+): { valid: boolean; error?: string } {
+  let claimed: { root: string; poolId: string } | undefined;
+  try {
+    claimed = readClaimedRegistryRoot(transition);
+  } catch (err) {
+    return { valid: false, error: err instanceof Error ? err.message : String(err) };
+  }
+  const variable = registryRootVariable(stateVariables);
+  const previous = registryRootVariable(previousStateVariables);
+
+  if (claimed) {
+    if (!variable) {
+      return {
+        valid: false,
+        error: `transition claims registry root ${claimed.root} but the signed state carries none`,
+      };
+    }
+    const [announced, poolId] = String(variable.value).split('|');
+    if (announced !== claimed.root || poolId !== claimed.poolId) {
+      return {
+        valid: false,
+        error: `announced registry root ${String(variable.value)} does not match the claimed ${registryRootStateValue(claimed.root, claimed.poolId)}`,
+      };
+    }
+    return { valid: true };
+  }
+
+  if (previous) {
+    if (!variable) {
+      return { valid: false, error: 'channel state dropped its committed registry root' };
+    }
+    if (String(variable.value) !== String(previous.value)) {
+      return {
+        valid: false,
+        error: `announced registry root ${String(variable.value)} does not match the committed ${String(previous.value)}`,
+      };
+    }
+    return { valid: true };
+  }
+
+  if (variable) {
+    return {
+      valid: false,
+      error: `state announces registry root ${String(variable.value)} that no transition claims`,
+    };
+  }
+  return { valid: true };
 }

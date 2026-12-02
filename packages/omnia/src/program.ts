@@ -861,14 +861,20 @@ export function buildProgramUpdateTx(
     previousState: channel.latestState,
     transition: canonicalTransition,
   });
-  // OMN-135: the registry root is part of the signed state, not a field the
-  // transition merely claims.
+  // OMN-135 / R2-SIGN-6: the registry root is part of the signed state, not a
+  // field the transition merely claims. Any programme transition that carries
+  // a root writes it here, and a root already committed by the previous state
+  // is carried forward instead of disappearing on the next update.
   return buildUpdateTx(
     channel,
     sequence,
     balances,
     pendingHTLCs,
-    registryRootStateVariables(canonicalTransition, programStateVariables),
+    registryRootStateVariables(
+      canonicalTransition,
+      programStateVariables,
+      channel.latestState?.stateVariables,
+    ),
   );
 }
 

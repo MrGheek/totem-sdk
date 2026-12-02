@@ -31,6 +31,7 @@ export {
   type PendingSpliceRecord,
   type PendingSpliceStore,
   type SpliceRecoveryResult,
+  type SpliceRecoveryOptions,
 } from './successor.js';
 
 export type {

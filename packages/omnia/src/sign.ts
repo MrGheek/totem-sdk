@@ -32,6 +32,7 @@ import { addClosePackageSignature, buildUnsignedClosePackage, verifyClosePackage
 import { validateChannelStateWithKissvm } from './kissvm.js';
 import { buildProgramUpdateTx, computeProgramUpdateDigestHex, resolveChannelProgram } from './program.js';
 import { canonicalizeProgramTransition } from './transition.js';
+import { verifyRegistryRootCommitment } from './registry-anchor.js';
 import { deriveSignatureLeafBinding, verifyChannelSignature } from './wots.js';
 import { makeSelfCustody, type SignRequest, type SignerPort } from './custody.js';
 
@@ -775,6 +776,17 @@ export async function verifyState(
     errors.push('state commitment v2 mismatch');
   }
 
+  // R2-SIGN-6: a registry root the transition claims must be the root the
+  // signed state commits, and a root already committed must not vanish.
+  const registryRootVerdict = verifyRegistryRootCommitment(
+    state.programTransition,
+    state.stateVariables,
+    channel.latestState?.stateVariables,
+  );
+  if (!registryRootVerdict.valid) {
+    errors.push(`registry root commitment failed: ${registryRootVerdict.error ?? 'invalid'}`);
+  }
+
   const program = resolveChannelProgram({ id: channel.programId, version: channel.programVersion });
   const programTransition = canonicalizeProgramTransition(state.programTransition);
   const programResult = program.validateTransition?.({
@@ -882,6 +894,17 @@ export function validateStateForCoSign(
 
   if (!stateCommitmentV2Matches(channel, state, false)) {
     errors.push('state commitment v2 mismatch');
+  }
+
+  // R2-SIGN-6: the co-signer must reject a claimed registry root that the
+  // state does not commit (and a committed root that silently vanishes).
+  const registryRootVerdict = verifyRegistryRootCommitment(
+    state.programTransition,
+    state.stateVariables,
+    channel.latestState?.stateVariables,
+  );
+  if (!registryRootVerdict.valid) {
+    errors.push(`registry root commitment failed: ${registryRootVerdict.error ?? 'invalid'}`);
   }
 
   const program = resolveChannelProgram({ id: channel.programId, version: channel.programVersion });

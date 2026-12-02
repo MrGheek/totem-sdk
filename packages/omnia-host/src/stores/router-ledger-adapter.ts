@@ -16,10 +16,19 @@ import type {
 
 const PREFIX = 'omnia:router-ledger:';
 
-export function createRouterLedgerAdapter(
+/**
+ * R2-CON-8/9: expose the host's synchronous durable key-value store as the
+ * snapshot adapter the splice/factory durable stores expect. A transaction
+ * gives the atomic read-modify-write the revisioned snapshot store requires.
+ *
+ * `prefix` scopes the adapter's keyspace; the default is the router ledger's so
+ * existing callers are unchanged.
+ */
+export function createHostStorageAdapter(
   kv: SyncSqliteStore,
+  prefix: string = PREFIX,
 ): StorageAdapterWithCapabilities & CasStore {
-  const scoped = (key: string): string => `${PREFIX}${key}`;
+  const scoped = (key: string): string => `${prefix}${key}`;
   return {
     capabilities: {
       acknowledge: 'durably-acknowledged',
@@ -41,14 +50,14 @@ export function createRouterLedgerAdapter(
     },
     async clear(): Promise<void> {
       for (const key of kv.keys()) {
-        if (key.startsWith(PREFIX)) kv.remove(key);
+        if (key.startsWith(prefix)) kv.remove(key);
       }
     },
     async keys(): Promise<string[]> {
       return kv
         .keys()
-        .filter((key) => key.startsWith(PREFIX))
-        .map((key) => key.slice(PREFIX.length));
+        .filter((key) => key.startsWith(prefix))
+        .map((key) => key.slice(prefix.length));
     },
     async conditionalUpdate<T>(
       key: string,
@@ -65,4 +74,11 @@ export function createRouterLedgerAdapter(
       });
     },
   };
+}
+
+/** OMN-199: the router settlement ledger's adapter (default keyspace). */
+export function createRouterLedgerAdapter(
+  kv: SyncSqliteStore,
+): StorageAdapterWithCapabilities & CasStore {
+  return createHostStorageAdapter(kv, PREFIX);
 }

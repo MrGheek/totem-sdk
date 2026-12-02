@@ -330,6 +330,8 @@ export type { HtlcFulfillmentReceipt, HtlcFulfillmentTransition } from './htlc.j
 export {
   buildRegistryRootTransition,
   verifyRegistryRootInState,
+  verifyRegistryRootCommitment,
+  readClaimedRegistryRoot,
   REGISTRY_ROOT_ACTION,
 } from './registry-anchor.js';
 export {

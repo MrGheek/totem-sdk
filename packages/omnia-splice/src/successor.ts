@@ -281,6 +281,15 @@ export interface SpliceRecoveryResult {
 }
 
 /**
+ * R2-CON-8: recovery must write the successor it recovered *before* clearing
+ * the journal entry. Clearing first left a window where the splice was on chain
+ * but no local record named the coin the channel now controls.
+ */
+export interface SpliceRecoveryOptions {
+  persistSuccessor?: (record: PendingSpliceRecord, observed: ObservedSuccessor) => Promise<void> | void;
+}
+
+/**
  * Reconcile interrupted broadcasts.
  *
  * - If the successor is already visible, record its coin id and clear the
@@ -293,6 +302,7 @@ export async function recoverInterruptedSplices(
   chain: SpliceChainObserver,
   observe: Omit<SpliceSuccessorOptions, 'now'>,
   broadcast: (txHex: string) => Promise<{ txpowid?: string; success?: boolean }>,
+  recoveryOptions?: SpliceRecoveryOptions,
 ): Promise<SpliceRecoveryResult[]> {
   const pending = await store.list();
   const results: SpliceRecoveryResult[] = [];
@@ -332,6 +342,9 @@ export async function recoverInterruptedSplices(
         claimed.add(observed.coinId);
       }
       if (observed?.confirmed) {
+        // R2-CON-8: the successor must be durable before the journal entry is
+        // cleared; a crash in between must leave one recoverable record.
+        await recoveryOptions?.persistSuccessor?.(record, observed);
         await store.clear(record.spliceId);
         results.push({
           spliceId: record.spliceId,

@@ -32,6 +32,10 @@ export const HOST_NAMESPACES = {
   factories: 'omnia:factory:',
   spliceProposals: 'omnia:splice:proposal:',
   spliceAcceptances: 'omnia:splice:acceptance:',
+  // R2-CON-8: the OMN-076/OMN-203 journal for a mined (possibly unpublished)
+  // splice. It must outlive the process or an interrupted broadcast cannot be
+  // finished after a restart.
+  pendingSplices: 'omnia:splice:pending:',
   vtxoPools: 'omnia:vtxo-pool:',
   vtxos: 'omnia:vtxo:',
   vtxoReceipts: 'omnia:vtxo-receipt:',
@@ -42,6 +46,10 @@ export const HOST_NAMESPACES = {
   // on restart, because nothing ever re-asked the chain about the settlement.
   pendingSettlements: 'omnia:pending-settlement:',
   pendingFactoryCloses: 'omnia:pending-factory-close:',
+  // R2-CON-11: the OMN-049 consumed one-time WOTS leaf registry. Keeping it in
+  // memory made cross-submission leaf reuse undetectable; a restart forgot
+  // every leaf the node had already spent.
+  consumedSigningLeaves: 'omnia:signing-leaf:',
 } as const;
 
 /**

@@ -174,6 +174,42 @@ describe('recoverInterruptedSplices', () => {
     expect(journal.cleared).toEqual([]);
   });
 
+  // R2-CON-8: the successor must be persisted *before* the journal is cleared.
+  it('R2-CON-8 persists the successor before clearing the journal', async () => {
+    const journal = store([record]);
+    const order: string[] = [];
+    const clear = journal.clear.bind(journal);
+    journal.clear = async (id: string) => { order.push('clear'); await clear(id); };
+    const results = await recoverInterruptedSplices(
+      journal,
+      { getCoins: async () => [coin({ created: '1' })], getTip: async () => ({ block: 100 }) },
+      { address: ADDRESS, tokenId: TOKEN, amount: 1500n, confirmations: 1 },
+      async () => ({ success: true }),
+      {
+        persistSuccessor: async (_entry, observed) => {
+          order.push(`persist:${observed.coinId}`);
+          expect(journal.cleared).toEqual([]);
+        },
+      },
+    );
+    expect(results[0].status).toBe('active');
+    expect(order).toEqual(['persist:0x' + '11'.repeat(32), 'clear']);
+  });
+
+  it('R2-CON-8 keeps the journal when the successor cannot be persisted', async () => {
+    const journal = store([record]);
+    const results = await recoverInterruptedSplices(
+      journal,
+      { getCoins: async () => [coin({ created: '1' })], getTip: async () => ({ block: 100 }) },
+      { address: ADDRESS, tokenId: TOKEN, amount: 1500n, confirmations: 1 },
+      async () => ({ success: true }),
+      { persistSuccessor: () => { throw new Error('channel store unavailable'); } },
+    );
+    expect(results[0].status).toBe('funding_pending');
+    expect(results[0].error).toMatch(/channel store unavailable/);
+    expect(journal.cleared).toEqual([]);
+  });
+
   it('OMN-014: persists the observed coin id while the successor is unconfirmed', async () => {
     const journal = store([record]);
     await recoverInterruptedSplices(
