@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Totem SDK Package Manifest",
-  "description": "Machine-readable index of all @totemsdk packages — for AI agents, tooling, and developers. Updated 2026-10-20.",
+  "description": "Machine-readable index of all @totemsdk packages \u2014 for AI agents, tooling, and developers. Updated 2026-10-20.",
   "license": "Apache-2.0",
   "org": "@totemsdk",
   "total": 78,
@@ -18,7 +18,7 @@
       ]
     },
     "sovereignty-stack": {
-      "description": "Personal infrastructure — lookup nodes, chain queries, P2P data, real-time streaming",
+      "description": "Personal infrastructure \u2014 lookup nodes, chain queries, P2P data, real-time streaming",
       "packages": [
         "@totemsdk/lookup-node",
         "@totemsdk/lookup-client",
@@ -49,7 +49,7 @@
       ]
     },
     "edge-computing": {
-      "description": "IoT/industrial runtime — transport connectors, MQTT, P2P, gateways, runtime harnesses",
+      "description": "IoT/industrial runtime \u2014 transport connectors, MQTT, P2P, gateways, runtime harnesses",
       "packages": [
         "@totemsdk/edge",
         "@totemsdk/edge-adapters",
@@ -101,7 +101,7 @@
       ]
     },
     "intelligence": {
-      "description": "Provider-neutral intelligence contracts and the QVAC in-situ inference adapter — capabilities, operations, usage receipts for local self-hosted AI",
+      "description": "Provider-neutral intelligence contracts and the QVAC in-situ inference adapter \u2014 capabilities, operations, usage receipts for local self-hosted AI",
       "packages": [
         "@totemsdk/intelligence",
         "@totemsdk/qvac",
@@ -109,13 +109,13 @@
       ]
     },
     "decision": {
-      "description": "Provider-neutral decision runtime — typed, constrained, provenance-bound proposals over dynamic candidate spaces (AI proposes, Totem authorizes)",
+      "description": "Provider-neutral decision runtime \u2014 typed, constrained, provenance-bound proposals over dynamic candidate spaces (AI proposes, Totem authorizes)",
       "packages": [
         "@totemsdk/decision"
       ]
     },
     "storage": {
-      "description": "Provider-neutral storage contracts and adapters — StorageError taxonomy, versioned codec, namespaces, transactions + CAS, and the pluggable ArtifactStoreBackend artifact port",
+      "description": "Provider-neutral storage contracts and adapters \u2014 StorageError taxonomy, versioned codec, namespaces, transactions + CAS, and the pluggable ArtifactStoreBackend artifact port",
       "packages": [
         "@totemsdk/storage",
         "@totemsdk/replication",
@@ -123,13 +123,13 @@
       ]
     },
     "programmable-capital": {
-      "description": "Eefi generic contracts — capital, market, risk and exercise agreements over policy-authorized Omnia execution",
+      "description": "Eefi generic contracts \u2014 capital, market, risk and exercise agreements over policy-authorized Omnia execution",
       "packages": [
         "@totemsdk/eefi"
       ]
     },
     "experience": {
-      "description": "Experience Spine — typed activity, control origin and independently verifiable Episode commitments over the Storage Journal",
+      "description": "Experience Spine \u2014 typed activity, control origin and independently verifiable Episode commitments over the Storage Journal",
       "packages": [
         "@totemsdk/experience"
       ]
@@ -139,7 +139,7 @@
     {
       "name": "@totemsdk/agent-policy",
       "version": "0.6.0",
-      "description": "Protobuf-based interface contracts for AI agent ↔ wallet communication",
+      "description": "Protobuf-based interface contracts for AI agent \u2194 wallet communication",
       "domain": "verifiable-claims",
       "keywords": [
         "ai",
@@ -161,16 +161,16 @@
         ".": "dist/index.{js,d.ts}",
         "./settlement": "dist/settlement.{js,d.ts}"
       },
-      "exportsDescription": "AgentPolicy, PaymentIntent (incl. inference intents), PolicyEvaluation, InferenceReceiptLike, signAgentPolicy, verifyAgentPolicy; ./settlement — RFC-022 Amendment A actual-consumption and settlement contracts",
+      "exportsDescription": "AgentPolicy, PaymentIntent (incl. inference intents), PolicyEvaluation, InferenceReceiptLike, signAgentPolicy, verifyAgentPolicy; ./settlement \u2014 RFC-022 Amendment A actual-consumption and settlement contracts",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/authority",
       "version": "1.0.2",
-      "description": "Deterministic authority engine — mandate verification, scope matching, usage tracking",
+      "description": "Deterministic authority engine \u2014 mandate verification, scope matching, usage tracking",
       "domain": "verifiable-claims",
       "keywords": [
         "authority",
@@ -188,13 +188,13 @@
       "exportsDescription": "AuthorityEngine, Mandate, Scope, evaluateAuthority, verifyMandate",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/chain-provider",
       "version": "0.6.0",
-      "description": "Unified ChainStateProvider interface — Hosted, PureMinima, and Composite strategies",
+      "description": "Unified ChainStateProvider interface \u2014 Hosted, PureMinima, and Composite strategies",
       "domain": "sovereignty-stack",
       "keywords": [
         "chain-provider",
@@ -213,13 +213,13 @@
       "exportsDescription": "ChainStateProvider, HostedProvider, PureMinimaProvider, CompositeProvider",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/connect",
       "version": "3.3.0",
-      "description": "Client-side SDK for Totem wallet browser extension — includes Edge capability layer",
+      "description": "Client-side SDK for Totem wallet browser extension \u2014 includes Edge capability layer",
       "domain": "edge-computing",
       "keywords": [
         "connect",
@@ -248,13 +248,13 @@
       "exportsDescription": "WalletDiscovery, TotemProvider, request, TOTEM_CONNECT, TOTEM_SIGN",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/core",
       "version": "1.8.0",
-      "description": "Core cryptographic primitives — WOTS, SHA3-256, TreeKey, BIP39, backed by Rust/WASM",
+      "description": "Core cryptographic primitives \u2014 WOTS, SHA3-256, TreeKey, BIP39, backed by Rust/WASM",
       "domain": "cryptographic-foundation",
       "keywords": [
         "wots",
@@ -312,7 +312,7 @@
       "exportsDescription": "wotsSign, wotsVerify, derivePKdigest, sha3_256, TreeKey, BIP39, Mnemonic, TxPoW mining",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
@@ -335,16 +335,16 @@
           "default": "./pkg-web/totemsdk_core_wasm.js"
         }
       },
-      "exportsDescription": "Low-level WASM bindings — used internally by @totemsdk/core",
+      "exportsDescription": "Low-level WASM bindings \u2014 used internally by @totemsdk/core",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/edge",
       "version": "1.7.0",
-      "description": "Unified developer-facing runtime — composes identity, manifest, wallet, payment, proof, lookup, and policy via injected ports",
+      "description": "Unified developer-facing runtime \u2014 composes identity, manifest, wallet, payment, proof, lookup, and policy via injected ports",
       "domain": "edge-computing",
       "keywords": [
         "edge",
@@ -370,7 +370,7 @@
       "exportsDescription": "TotemEdge, EdgeConfig, createEdge, edge.getBalance, edge.sign, edge.connectWallet",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
@@ -403,16 +403,16 @@
       "exports": {
         ".": "dist/index.{js,d.ts}"
       },
-      "exportsDescription": "InMemoryAdapter, NodeAdapter, PearAdapter — port implementations",
+      "exportsDescription": "InMemoryAdapter, NodeAdapter, PearAdapter \u2014 port implementations",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/edge-bacnet",
       "version": "0.2.2",
-      "description": "Edge runtime adapter for BACnet — building automation, HVAC, device properties",
+      "description": "Edge runtime adapter for BACnet \u2014 building automation, HVAC, device properties",
       "domain": "edge-computing",
       "keywords": [
         "bacnet",
@@ -428,13 +428,13 @@
       "exportsDescription": "createBacnetGateway, createBacnetSensorBridge, BacnetGatewayConfig, BacnetTransportPort",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/edge-mesh",
       "version": "0.2.0",
-      "description": "Edge mesh framing and relay — fragmentation, store-and-forward and stream framing for constrained links",
+      "description": "Edge mesh framing and relay \u2014 fragmentation, store-and-forward and stream framing for constrained links",
       "domain": "edge-computing",
       "keywords": [
         "mesh",
@@ -450,13 +450,13 @@
       "exportsDescription": "Fragmenter, Reassembler, StoreAndForward, StreamFramer, MeshLink, VirtualLink",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/edge-ble",
       "version": "0.3.0",
-      "description": "Edge runtime adapter for BLE — wearables, beacons, proximity tracking",
+      "description": "Edge runtime adapter for BLE \u2014 wearables, beacons, proximity tracking",
       "domain": "edge-computing",
       "keywords": [
         "ble",
@@ -474,13 +474,13 @@
       "exportsDescription": "createBleGateway, createBleSensorBridge, BleGatewayConfig, BleTransportPort",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/edge-can",
       "version": "0.3.1",
-      "description": "Edge runtime adapter for CAN bus — automotive, heavy machinery, socketcan",
+      "description": "Edge runtime adapter for CAN bus \u2014 automotive, heavy machinery, socketcan",
       "domain": "edge-computing",
       "keywords": [
         "can",
@@ -497,13 +497,13 @@
       "exportsDescription": "createCanGateway, createCanSensorBridge, CanGatewayConfig, CanTransportPort",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/edge-coap",
       "version": "0.3.0",
-      "description": "Edge runtime adapter for CoAP — constrained devices, RFC 7252, UDP transport",
+      "description": "Edge runtime adapter for CoAP \u2014 constrained devices, RFC 7252, UDP transport",
       "domain": "edge-computing",
       "keywords": [
         "coap",
@@ -520,13 +520,13 @@
       "exportsDescription": "createCoapGateway, createCoapSensorBridge, CoapGatewayConfig, CoapTransportPort",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/edge-grpc",
       "version": "0.3.0",
-      "description": "Edge runtime adapter for gRPC — service-to-service, cloud-to-edge control planes",
+      "description": "Edge runtime adapter for gRPC \u2014 service-to-service, cloud-to-edge control planes",
       "domain": "edge-computing",
       "keywords": [
         "grpc",
@@ -543,13 +543,13 @@
       "exportsDescription": "createGrpcGateway, createGrpcSensorBridge, GrpcGatewayConfig, GrpcTransportPort",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/edge-gnss",
       "version": "0.1.0",
-      "description": "Edge runtime adapter for GNSS — GPS/RTK fixes, NMEA 0183 parsing, location proofs",
+      "description": "Edge runtime adapter for GNSS \u2014 GPS/RTK fixes, NMEA 0183 parsing, location proofs",
       "domain": "edge-computing",
       "keywords": [
         "gnss",
@@ -567,13 +567,13 @@
       "exportsDescription": "createGnssGateway, createGnssSensorBridge, parseNmeaFix, GnssTransportPort",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/edge-lorawan",
       "version": "0.2.3",
-      "description": "Edge runtime adapter for LoRaWAN — agriculture, asset tracking, long-range sensors",
+      "description": "Edge runtime adapter for LoRaWAN \u2014 agriculture, asset tracking, long-range sensors",
       "domain": "edge-computing",
       "keywords": [
         "lorawan",
@@ -591,13 +591,13 @@
       "exportsDescription": "createLorawanGateway, createLorawanSensorBridge, LorawanGatewayConfig, LorawanTransportPort",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/edge-mavlink",
       "version": "0.2.0",
-      "description": "Edge runtime adapter for MAVLink — drone telemetry, heartbeat, commands, wire framing",
+      "description": "Edge runtime adapter for MAVLink \u2014 drone telemetry, heartbeat, commands, wire framing",
       "domain": "edge-computing",
       "keywords": [
         "mavlink",
@@ -627,13 +627,13 @@
       "exportsDescription": "createMavlinkGateway, createMavlinkSensorBridge, encodeFrame, decodeFrames, MavlinkTransportPort",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/edge-matter",
       "version": "0.2.2",
-      "description": "Edge runtime adapter for Matter — smart home, multi-transport, fabric management",
+      "description": "Edge runtime adapter for Matter \u2014 smart home, multi-transport, fabric management",
       "domain": "edge-computing",
       "keywords": [
         "matter",
@@ -649,13 +649,13 @@
       "exportsDescription": "createMatterGateway, createMatterSensorBridge, MatterGatewayConfig, MatterTransportPort",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/edge-modbus",
       "version": "0.2.2",
-      "description": "Edge runtime adapter for Modbus — PLCs, RTUs, industrial sensors over serial/TCP",
+      "description": "Edge runtime adapter for Modbus \u2014 PLCs, RTUs, industrial sensors over serial/TCP",
       "domain": "edge-computing",
       "keywords": [
         "modbus",
@@ -673,13 +673,13 @@
       "exportsDescription": "createModbusGateway, createModbusSensorBridge, ModbusGatewayConfig, ModbusTransportPort",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/edge-mqtt",
       "version": "0.4.0",
-      "description": "MQTT adapter — Rust/WASM-backed canonicalization, topic matching, MachinePay arithmetic",
+      "description": "MQTT adapter \u2014 Rust/WASM-backed canonicalization, topic matching, MachinePay arithmetic",
       "domain": "edge-computing",
       "keywords": [
         "mqtt",
@@ -705,13 +705,13 @@
       "exportsDescription": "MqttGateway, MqttSensorBridge, MachinePay, createMqttGateway, createMqttSensorBridge",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/edge-nfc",
       "version": "0.2.0",
-      "description": "Edge runtime adapter for NFC — NDEF read/write/erase, ISO 14443-4 APDU transceive, P2P, and Host Card Emulation",
+      "description": "Edge runtime adapter for NFC \u2014 NDEF read/write/erase, ISO 14443-4 APDU transceive, P2P, and Host Card Emulation",
       "domain": "edge-computing",
       "keywords": [
         "nfc",
@@ -730,13 +730,13 @@
       "exportsDescription": "createNfcGateway, NfcGatewayConfig, NfcTransportPort, encodeNdefMessage, decodeNdefMessage",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/edge-ocpp",
       "version": "0.2.0",
-      "description": "Edge runtime adapter for OCPP — EV charging wire protocol and meter proofs",
+      "description": "Edge runtime adapter for OCPP \u2014 EV charging wire protocol and meter proofs",
       "domain": "edge-computing",
       "keywords": [
         "ocpp",
@@ -766,13 +766,13 @@
       "exportsDescription": "createOcppGateway, createOcppSensorBridge, parseOcppFrame, OcppTransportPort",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/edge-opcua",
       "version": "0.2.2",
-      "description": "Edge runtime adapter for OPC-UA — SCADA, factory floors, industrial automation",
+      "description": "Edge runtime adapter for OPC-UA \u2014 SCADA, factory floors, industrial automation",
       "domain": "edge-computing",
       "keywords": [
         "opcua",
@@ -789,13 +789,13 @@
       "exportsDescription": "createOpcuaGateway, createOpcuaSensorBridge, OpcuaGatewayConfig, OpcuaTransportPort",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/edge-ros2",
       "version": "0.3.0",
-      "description": "Edge runtime adapter for ROS 2 — robotics, DDS middleware, typed topics",
+      "description": "Edge runtime adapter for ROS 2 \u2014 robotics, DDS middleware, typed topics",
       "domain": "edge-computing",
       "keywords": [
         "ros2",
@@ -823,13 +823,13 @@
       "exportsDescription": "createRos2Gateway, createRos2SensorBridge, Ros2GatewayConfig, Ros2TransportPort",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/governance",
       "version": "0.3.0",
-      "description": "Deterministic governance engine — quadratic voting, liquid democracy, delegation, mandate-bound proposal execution",
+      "description": "Deterministic governance engine \u2014 quadratic voting, liquid democracy, delegation, mandate-bound proposal execution",
       "domain": "verifiable-claims",
       "keywords": [
         "governance",
@@ -851,13 +851,13 @@
       "exportsDescription": "GovernanceEngine, Proposal, Vote, Delegation, Tally, Snapshot, createProposal, castVote",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/identity",
       "version": "1.1.1",
-      "description": "Canonical identity and claims layer — who controls a manifest, device, or agent",
+      "description": "Canonical identity and claims layer \u2014 who controls a manifest, device, or agent",
       "domain": "verifiable-claims",
       "keywords": [
         "identity",
@@ -874,13 +874,13 @@
       "exportsDescription": "Identity, createIdentity, signClaim, verifyClaim, getPublicKey, getAddress",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/kissvm",
       "version": "1.4.2",
-      "description": "KISSVM v1 evaluator for Minima scripting — lexer, parser, VM, all opcodes, backed by Rust/WASM",
+      "description": "KISSVM v1 evaluator for Minima scripting \u2014 lexer, parser, VM, all opcodes, backed by Rust/WASM",
       "domain": "cryptographic-foundation",
       "keywords": [
         "kissvm",
@@ -903,7 +903,7 @@
       "exportsDescription": "evaluateScript, compileScript, parseScript, KISSVMResult, Opcode, Witness, TxContext",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
@@ -937,7 +937,7 @@
     {
       "name": "@totemsdk/lookup-client",
       "version": "0.4.2",
-      "description": "Hyperswarm client for Totem lookup nodes — chain queries, real-time coin updates, TxPoW broadcast",
+      "description": "Hyperswarm client for Totem lookup nodes \u2014 chain queries, real-time coin updates, TxPoW broadcast",
       "domain": "sovereignty-stack",
       "keywords": [
         "hyperswarm",
@@ -959,13 +959,13 @@
       "exportsDescription": "LookupClient, createLookupClient, getCoin, getBalance, subscribeCoinUpdates",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/lookup-node",
       "version": "0.4.1",
-      "description": "Always-on personal lookup node — Hyperswarm, chain queries, COIN_UPDATE push, WOTS lease coordination",
+      "description": "Always-on personal lookup node \u2014 Hyperswarm, chain queries, COIN_UPDATE push, WOTS lease coordination",
       "domain": "sovereignty-stack",
       "keywords": [
         "hyperswarm",
@@ -990,13 +990,13 @@
       "exportsDescription": "LookupNode, createLookupNode, LookupNodeConfig",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/lookup-protocol",
       "version": "0.3.0",
-      "description": "Wire protocol definitions for lookup node ↔ client communication",
+      "description": "Wire protocol definitions for lookup node \u2194 client communication",
       "domain": "sovereignty-stack",
       "keywords": [
         "protocol",
@@ -1013,13 +1013,13 @@
       "exportsDescription": "LookupMessage, MessageType, serialize, deserialize, Request, Response",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/manifest",
       "version": "2.2.0",
-      "description": "Canonical signed declaration format — apps, agent capabilities, dApps, edge services",
+      "description": "Canonical signed declaration format \u2014 apps, agent capabilities, dApps, edge services",
       "domain": "verifiable-claims",
       "keywords": [
         "manifest",
@@ -1036,13 +1036,13 @@
       "exportsDescription": "Manifest, createManifest, signManifest, verifyManifest, ManifestType",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/omnia",
       "version": "3.0.0-rc.2",
-      "description": "Omnia eltoo payment channel state machine — transport-agnostic, WOTS-safe, HTLC-ready",
+      "description": "Omnia eltoo payment channel state machine \u2014 transport-agnostic, WOTS-safe, HTLC-ready",
       "domain": "payment-network",
       "keywords": [
         "omnia",
@@ -1058,6 +1058,7 @@
         "@totemsdk/core": "^1.8.0",
         "@totemsdk/kissvm": "^1.4.2",
         "@totemsdk/lookup-protocol": "^0.3.0",
+        "@totemsdk/storage": "^0.4.0",
         "@totemsdk/stream-transport": "^0.2.2",
         "@totemsdk/tx-builder": "^0.4.0",
         "@totemsdk/txpow": "^2.0.0",
@@ -1067,7 +1068,7 @@
         ".": "dist/index.{js,d.ts}",
         "./relay": "dist/relay-client.{js,d.ts}"
       },
-      "exportsDescription": "Channel, ChannelState, openChannel, closeChannel, updateChannel, HTLC, addHTLC, fulfillHTLC; ./relay — browser-safe Axia/self-hosted relay client (no Hyperswarm)",
+      "exportsDescription": "Channel, ChannelState, openChannel, closeChannel, updateChannel, HTLC, addHTLC, fulfillHTLC; ./relay \u2014 browser-safe Axia/self-hosted relay client (no Hyperswarm)",
       "custody": {
         "classification": "non-custodial",
         "reason": "unilateral eltoo broadcast branch after contest delay; update path is MULTISIG(2)",
@@ -1080,7 +1081,7 @@
     {
       "name": "@totemsdk/omnia-factory",
       "version": "0.11.0",
-      "description": "Channel factory — N-of-N MULTISIG funding, virtual channel management, factory settlement",
+      "description": "Channel factory \u2014 N-of-N MULTISIG funding, virtual channel management, factory settlement",
       "domain": "payment-network",
       "keywords": [
         "omnia",
@@ -1113,7 +1114,7 @@
     {
       "name": "@totemsdk/omnia-router",
       "version": "0.7.0",
-      "description": "Multi-hop payment routing — single-token and cross-token paths over Omnia channels",
+      "description": "Multi-hop payment routing \u2014 single-token and cross-token paths over Omnia channels",
       "domain": "payment-network",
       "keywords": [
         "omnia",
@@ -1139,7 +1140,7 @@
     {
       "name": "@totemsdk/omnia-splice",
       "version": "0.5.0",
-      "description": "Channel splicing — resize eltoo channels without close+reopen",
+      "description": "Channel splicing \u2014 resize eltoo channels without close+reopen",
       "domain": "payment-network",
       "keywords": [
         "omnia",
@@ -1166,7 +1167,7 @@
     {
       "name": "@totemsdk/vtxo",
       "version": "0.12.0",
-      "description": "Virtual UTXO / payment-pool claim layer — cash-like off-chain balance primitive",
+      "description": "Virtual UTXO / payment-pool claim layer \u2014 cash-like off-chain balance primitive",
       "domain": "payment-network",
       "keywords": [
         "omnia",
@@ -1225,7 +1226,7 @@
     {
       "name": "@totemsdk/pear",
       "version": "0.3.0",
-      "description": "Bare/Pear runtime integration — storage, networking, lifecycle, Hyperdrive adapters",
+      "description": "Bare/Pear runtime integration \u2014 storage, networking, lifecycle, Hyperdrive adapters",
       "domain": "edge-computing",
       "keywords": [
         "pear",
@@ -1265,13 +1266,13 @@
       "exportsDescription": "PearRuntime, createStorage, createNetwork, createLifecycle, HyperdriveAdapter",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/proof",
       "version": "1.0.4",
-      "description": "Portable proof layer — create, sign, verify, and anchor WOTS-signed proof envelopes on Minima",
+      "description": "Portable proof layer \u2014 create, sign, verify, and anchor WOTS-signed proof envelopes on Minima",
       "domain": "verifiable-claims",
       "keywords": [
         "proof",
@@ -1290,13 +1291,13 @@
       "exportsDescription": "Proof, ProofEnvelope, createProof, signProof, verifyProof, anchorProof",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/proof-integritas",
       "version": "1.0.2",
-      "description": "Integritas v2 proof provider — hash stamping, checking, on-chain verification on Minima",
+      "description": "Integritas v2 proof provider \u2014 hash stamping, checking, on-chain verification on Minima",
       "domain": "verifiable-claims",
       "keywords": [
         "integritas",
@@ -1313,13 +1314,13 @@
       "exportsDescription": "IntegritasProvider, stampHash, checkStamp, verifyOnChain",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/proofgraph",
       "version": "1.1.1",
-      "description": "Local deterministic proof relationship graph — indexes proofs, identities, manifests into a content-addressed DAG",
+      "description": "Local deterministic proof relationship graph \u2014 indexes proofs, identities, manifests into a content-addressed DAG",
       "domain": "verifiable-claims",
       "keywords": [
         "proof",
@@ -1341,13 +1342,13 @@
       "exportsDescription": "ProofGraph, addProof, queryProofs, queryByIdentity, GraphNode, GraphEdge",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/provider-bond",
       "version": "0.2.2",
-      "description": "Provider trust layer — prove, record, score and filter infrastructure providers",
+      "description": "Provider trust layer \u2014 prove, record, score and filter infrastructure providers",
       "domain": "verifiable-claims",
       "keywords": [
         "provider",
@@ -1374,7 +1375,7 @@
     {
       "name": "@totemsdk/pubsub-transport",
       "version": "0.2.1",
-      "description": "Pub/sub transport interfaces — IPubSubTransport, EventEmitterTransport, MockPubSubTransport",
+      "description": "Pub/sub transport interfaces \u2014 IPubSubTransport, EventEmitterTransport, MockPubSubTransport",
       "domain": "edge-computing",
       "keywords": [
         "transport",
@@ -1389,13 +1390,13 @@
       "exportsDescription": "IPubSubTransport, EventEmitterTransport, MockPubSubTransport, PublishOptions, SubscribeOptions",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/p2p-hub",
       "version": "0.1.1",
-      "description": "Local P2P hub — one Hyperswarm instance shared by Totem apps over a loopback WebSocket bridge",
+      "description": "Local P2P hub \u2014 one Hyperswarm instance shared by Totem apps over a loopback WebSocket bridge",
       "domain": "edge-computing",
       "keywords": [
         "p2p",
@@ -1416,13 +1417,13 @@
       "exportsDescription": "P2PHub, createP2PHub, createWebSocketHubServer, createHyperswarmHubNetwork, deriveTopicKey",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/minima-rpc",
       "version": "0.5.1",
-      "description": "Fetch-based PureMinima RPC client — Bare/Pear/Node/browser compatible",
+      "description": "Fetch-based PureMinima RPC client \u2014 Bare/Pear/Node/browser compatible",
       "domain": "sovereignty-stack",
       "keywords": [
         "rpc",
@@ -1438,13 +1439,13 @@
       "exportsDescription": "PureMinimaRPC, createClient, getChainstate, sendTransaction",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/realtime",
       "version": "0.2.4",
-      "description": "Real-time balance streaming — WebSocket and HTTP fallback",
+      "description": "Real-time balance streaming \u2014 WebSocket and HTTP fallback",
       "domain": "sovereignty-stack",
       "keywords": [
         "realtime",
@@ -1462,13 +1463,13 @@
       "exportsDescription": "subscribeBalance, unsubscribeBalance, BalanceStream, BalanceUpdate",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/recursive-mast",
       "version": "0.4.0",
-      "description": "Recursive MAST + PREVSTATE — composable policy trees, proof chains, state transitions, delegation",
+      "description": "Recursive MAST + PREVSTATE \u2014 composable policy trees, proof chains, state transitions, delegation",
       "domain": "cryptographic-foundation",
       "keywords": [
         "mast",
@@ -1491,13 +1492,13 @@
       "exportsDescription": "PolicyTree, ProofChain, PrevState, Delegation, compilePolicy, templates for access-control, commercial, compliance, data-privacy, device-lifecycle, energy, firmware-update, healthcare, identity-verification, layers, legal, payment-channel, recovery, rwa-lifecycle, sensor-proof, state-machine, supply-chain, treasury, voting",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/root-identity",
       "version": "1.0.12",
-      "description": "Single root identity controlling up to 64 on-chain addresses — cryptographically linked via 3-level TreeKeys",
+      "description": "Single root identity controlling up to 64 on-chain addresses \u2014 cryptographically linked via 3-level TreeKeys",
       "domain": "verifiable-claims",
       "keywords": [
         "identity",
@@ -1515,13 +1516,13 @@
       "exportsDescription": "RootIdentity, createRootIdentity, deriveChildIdentity, getAddress",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/se-server",
       "version": "0.5.3",
-      "description": "Self-hostable Statechain Entity (SE) server — Mercury-protocol co-signer as Express app",
+      "description": "Self-hostable Statechain Entity (SE) server \u2014 Mercury-protocol co-signer as Express app",
       "domain": "payment-network",
       "keywords": [
         "statechain",
@@ -1552,7 +1553,7 @@
     {
       "name": "@totemsdk/server",
       "version": "1.0.6",
-      "description": "Server-side SDK — signing, transaction building and submission via Axia",
+      "description": "Server-side SDK \u2014 signing, transaction building and submission via Axia",
       "domain": "edge-computing",
       "keywords": [
         "server",
@@ -1573,13 +1574,13 @@
       "exportsDescription": "ServerTotem, createServerTotem, signTransaction, submitTransaction",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/statechain",
       "version": "0.3.3",
-      "description": "Mercury-protocol state chain — privacy-preserving off-chain UTXO custody transfer with blind SE co-signatures",
+      "description": "Mercury-protocol state chain \u2014 privacy-preserving off-chain UTXO custody transfer with blind SE co-signatures",
       "domain": "payment-network",
       "keywords": [
         "statechain",
@@ -1612,7 +1613,7 @@
     {
       "name": "@totemsdk/stream-transport",
       "version": "0.2.2",
-      "description": "Transport adapters — IStreamTransport, NodeStream, WebSocket, WebRTC, Stdio, Hyperswarm, in-memory",
+      "description": "Transport adapters \u2014 IStreamTransport, NodeStream, WebSocket, WebRTC, Stdio, Hyperswarm, in-memory",
       "domain": "edge-computing",
       "keywords": [
         "transport",
@@ -1631,13 +1632,13 @@
       "exportsDescription": "IStreamTransport, NodeStreamAdapter, WebSocketAdapter, WebRTCAdapter, StdioAdapter, HyperswarmAdapter, InMemoryTransport",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/tx-builder",
       "version": "0.4.0",
-      "description": "Transaction builder for Minima — local transaction/witness assembly, coin selection, fee/change, HTLC, signing, and submission",
+      "description": "Transaction builder for Minima \u2014 local transaction/witness assembly, coin selection, fee/change, HTLC, signing, and submission",
       "domain": "payment-network",
       "keywords": [
         "transaction",
@@ -1687,13 +1688,13 @@
       "exportsDescription": "TxPoW, mineTxPoW, serializeTxPoW, deserializeTxPoW, TxPoWConfig",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/wallet-adapter",
       "version": "2.0.3",
-      "description": "Abstract base class for Totem-compatible wallets — hardware bridges, mobile companions, institutional custody",
+      "description": "Abstract base class for Totem-compatible wallets \u2014 hardware bridges, mobile companions, institutional custody",
       "domain": "edge-computing",
       "keywords": [
         "wallet-adapter",
@@ -1708,7 +1709,7 @@
       "exports": {
         ".": "dist/index.{js,d.ts}"
       },
-      "exportsDescription": "Abstract TotemWalletAdapter over the shared connect/wallet runtime — fail-closed approvals, trusted origin, WOTS lease, input authorization, full 47-method connect surface",
+      "exportsDescription": "Abstract TotemWalletAdapter over the shared connect/wallet runtime \u2014 fail-closed approvals, trusted origin, WOTS lease, input authorization, full 47-method connect surface",
       "custody": {
         "classification": "non-custodial",
         "reason": "keys never leave the wallet; exports no key material"
@@ -1717,7 +1718,7 @@
     {
       "name": "@totemsdk/wots-lease",
       "version": "1.1.0",
-      "description": "WOTS key-use coordination — canonical v3 watermark, provider-based lease safety",
+      "description": "WOTS key-use coordination \u2014 canonical v3 watermark, provider-based lease safety",
       "domain": "cryptographic-foundation",
       "keywords": [
         "wots",
@@ -1738,13 +1739,13 @@
       "exportsDescription": "WotsLease, acquireLease, releaseLease, Watermark, WatermarkProvider",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/edge-email",
       "version": "0.2.2",
-      "description": "Edge runtime adapter for email — IMAP/SMTP polling, notification delivery, command parsing, and sensor ingestion via email",
+      "description": "Edge runtime adapter for email \u2014 IMAP/SMTP polling, notification delivery, command parsing, and sensor ingestion via email",
       "domain": "edge-computing",
       "keywords": [
         "email",
@@ -1763,13 +1764,13 @@
       "exportsDescription": "createEmailGateway, createEmailSensorBridge, EmailGatewayConfig, EmailTransportPort",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/act-core",
       "version": "0.6.0",
-      "description": "Deterministic industrial action lifecycle for Totem Edge — converts governed intent into context-aware, bounded, verifiably executed operations on field devices and protocols",
+      "description": "Deterministic industrial action lifecycle for Totem Edge \u2014 converts governed intent into context-aware, bounded, verifiably executed operations on field devices and protocols",
       "domain": "edge-computing",
       "keywords": [
         "industrial",
@@ -1794,13 +1795,13 @@
       "exportsDescription": "ActCoreDefinition, toEdgeActionDefinition, ExecutionPolicy, FailureMode, createDurableDeviceOperationStore, createIndustrialReceipt, createProposal, evaluateConditions",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/act-training",
       "version": "0.1.0",
-      "description": "Governed training action — binds a frozen TrainingRunDescriptor to the act-core lifecycle and a provider-neutral TrainingPort",
+      "description": "Governed training action \u2014 binds a frozen TrainingRunDescriptor to the act-core lifecycle and a provider-neutral TrainingPort",
       "domain": "intelligence",
       "keywords": [
         "training",
@@ -1821,13 +1822,13 @@
       "exportsDescription": "createTrainingActionDefinitions, TrainingPlan, sealTrainingPlan, computeTrainingPlanDigest, TRAINING_ACTION, TRAINING_CAPABILITY",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/mcp-server",
       "version": "0.6.0",
-      "description": "MCP server exposing the full Totem SDK package set — metadata, types, exports, dependency graphs, and scaffolding tools",
+      "description": "MCP server exposing the full Totem SDK package set \u2014 metadata, types, exports, dependency graphs, and scaffolding tools",
       "domain": "sovereignty-stack",
       "keywords": [
         "mcp",
@@ -1845,7 +1846,7 @@
       "exportsDescription": "TotemMcpServer, listPackages, getPackageMetadata, scaffold",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
@@ -1890,7 +1891,7 @@
     {
       "name": "@totemsdk/omnia-lsp",
       "version": "0.2.0",
-      "description": "Omnia Liquidity Service Provider protocol — signed provider manifests, capacity quotes and deterministic ranking",
+      "description": "Omnia Liquidity Service Provider protocol \u2014 signed provider manifests, capacity quotes and deterministic ranking",
       "domain": "payment-network",
       "keywords": [
         "omnia",
@@ -1918,7 +1919,7 @@
     {
       "name": "@totemsdk/omnia-lsp-provider",
       "version": "0.2.0",
-      "description": "Reference Omnia Liquidity Service Provider — policy, signed quotes and host adapter",
+      "description": "Reference Omnia Liquidity Service Provider \u2014 policy, signed quotes and host adapter",
       "domain": "payment-network",
       "keywords": [
         "omnia",
@@ -1930,7 +1931,8 @@
       ],
       "dependencies": {
         "@totemsdk/core": "^1.8.0",
-        "@totemsdk/omnia-lsp": "^0.2.0"
+        "@totemsdk/omnia-lsp": "^0.2.0",
+        "@totemsdk/storage": "^0.4.0"
       },
       "exports": {
         ".": "dist/index.{js,d.ts}"
@@ -1944,7 +1946,7 @@
     {
       "name": "@totemsdk/location-proof",
       "version": "1.0.2",
-      "description": "Generic location and movement proof primitives — device-neutral GPS/GNSS claims, confidence scoring, motion trails, and proof envelope integration",
+      "description": "Generic location and movement proof primitives \u2014 device-neutral GPS/GNSS claims, confidence scoring, motion trails, and proof envelope integration",
       "domain": "verifiable-claims",
       "keywords": [
         "location",
@@ -1969,13 +1971,13 @@
       "exportsDescription": "createLocationClaim, scoreLocationClaim, createMovementTrail, createUnsignedLocationProof, signLocationProof, verifyLocationProof",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/spatial-proof",
       "version": "1.0.2",
-      "description": "Generic spatial relationship proof primitives — geometry hashes, geofence relations, route checks, and proof envelope integration",
+      "description": "Generic spatial relationship proof primitives \u2014 geometry hashes, geofence relations, route checks, and proof envelope integration",
       "domain": "verifiable-claims",
       "keywords": [
         "spatial",
@@ -2000,13 +2002,13 @@
       "exportsDescription": "evaluateSpatialRelation, pointInPolygon, computeGeometryHash, spatialRelationFromLocationClaim, createUnsignedSpatialProof, signSpatialProof, verifySpatialProof",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/raster-proof",
       "version": "1.0.2",
-      "description": "Edge-capable raster and visual evidence proof primitives — asset hashes, tile Merkle roots, raster manifests, derived-layer provenance, and proof envelope integration",
+      "description": "Edge-capable raster and visual evidence proof primitives \u2014 asset hashes, tile Merkle roots, raster manifests, derived-layer provenance, and proof envelope integration",
       "domain": "verifiable-claims",
       "keywords": [
         "totem",
@@ -2035,7 +2037,7 @@
       "exportsDescription": "createRasterManifest, createRasterMerkleSummary, createMerkleProof, verifyMerkleProof, createDerivedRasterManifest, createUnsignedRasterProof, signRasterProof, verifyRasterProof",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
@@ -2085,7 +2087,7 @@
     {
       "name": "@totemsdk/omnia-relay",
       "version": "0.12.0",
-      "description": "Wallet-side Omnia client — browser-safe relay transport + routing/factory/splice composition",
+      "description": "Wallet-side Omnia client \u2014 browser-safe relay transport + routing/factory/splice composition",
       "domain": "payment-network",
       "keywords": [
         "omnia",
@@ -2124,13 +2126,13 @@
       "exportsDescription": "createOmniaRelayClient, RoutingPort, channelGraphEdges, buildGraph, queryRoute, createRelayOmniaSwarm",
       "custody": {
         "classification": "non-custodial",
-        "reason": "coordination transport; holds no on-chain value and cannot move funds — liveness and forwarding only (RFC-035)"
+        "reason": "coordination transport; holds no on-chain value and cannot move funds \u2014 liveness and forwarding only (RFC-035)"
       }
     },
     {
       "name": "@totemsdk/intelligence",
       "version": "0.3.0",
-      "description": "Provider-neutral intelligence contracts — capabilities, operations, receipts, errors for local self-hosted AI inference",
+      "description": "Provider-neutral intelligence contracts \u2014 capabilities, operations, receipts, errors for local self-hosted AI inference",
       "domain": "intelligence",
       "keywords": [
         "totem",
@@ -2176,16 +2178,16 @@
         },
         "./types": "dist/types.{js,d.ts}"
       },
-      "exportsDescription": "IntelligenceProvider, IntelligenceOperation/Result/StreamChunk/Receipt, port contract (EdgeIntelligencePort, createEdgeIntelligencePort), domain/capability constants, error codes; ./training — RFC-077 Slice 0 TrainingExample/Collection/Run/Evaluation/Release contracts",
+      "exportsDescription": "IntelligenceProvider, IntelligenceOperation/Result/StreamChunk/Receipt, port contract (EdgeIntelligencePort, createEdgeIntelligencePort), domain/capability constants, error codes; ./training \u2014 RFC-077 Slice 0 TrainingExample/Collection/Run/Evaluation/Release contracts",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/decision",
       "version": "0.3.2",
-      "description": "Provider-neutral decision runtime — typed, constrained, provenance-bound proposals over dynamic candidate spaces (AI proposes, Totem authorizes)",
+      "description": "Provider-neutral decision runtime \u2014 typed, constrained, provenance-bound proposals over dynamic candidate spaces (AI proposes, Totem authorizes)",
       "domain": "decision",
       "keywords": [
         "totem",
@@ -2248,13 +2250,13 @@
       "exportsDescription": "DecisionRequest/Result, DecisionProvider (DecisionProviderOutcome) + DecisionOutcome runtime trust split, createDecisionRuntime, canonical digests + freshness, DecisionReceipt, Laya/Jev/Intelligence adapters (/laya,/jev,/intelligence), EdgeDecisionPort + createEdgeDecisionPort, mock provider (/testing)",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/qvac",
       "version": "0.3.1",
-      "description": "QVAC intelligence adapter — wraps @qvac/sdk into @totemsdk/intelligence provider-neutral contracts (with /edge and /raw subpaths)",
+      "description": "QVAC intelligence adapter \u2014 wraps @qvac/sdk into @totemsdk/intelligence provider-neutral contracts (with /edge and /raw subpaths)",
       "domain": "intelligence",
       "keywords": [
         "totem",
@@ -2337,16 +2339,16 @@
         "./vla": "dist/domains/vla.{js,d.ts}",
         "./world": "dist/domains/world.{js,d.ts}"
       },
-      "exportsDescription": "createQvacIntelligenceProvider (runtime capability discovery), QvacSdkLike structural injection seam, /edge EdgeIntelligencePort binding, /raw genuine SDK passthrough, per-domain typed adapters /llm…/plugins",
+      "exportsDescription": "createQvacIntelligenceProvider (runtime capability discovery), QvacSdkLike structural injection seam, /edge EdgeIntelligencePort binding, /raw genuine SDK passthrough, per-domain typed adapters /llm\u2026/plugins",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/storage",
       "version": "0.4.0",
-      "description": "Provider-neutral storage contracts and adapters — StorageError taxonomy, versioned codec, namespaces, transactions + CAS, artifact-boundary types with a pluggable ArtifactStoreBackend port",
+      "description": "Provider-neutral storage contracts and adapters \u2014 StorageError taxonomy, versioned codec, namespaces, transactions + CAS, artifact-boundary types with a pluggable ArtifactStoreBackend port",
       "domain": "storage",
       "keywords": [
         "totem",
@@ -2402,13 +2404,13 @@
       "exportsDescription": "StorageError taxonomy, versioned codec, Namespace, Transaction/CAS + conditionalUpdate, WriteAckMode/FailurePolicy/StoreCapabilities, MemoryStore/FileStore/SqliteStore, ArtifactStore + pluggable ArtifactStoreBackend port, core + backend conformance harnesses",
       "custody": {
         "classification": "non-custodial",
-        "reason": "library — holds no on-chain value"
+        "reason": "library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/entity",
       "version": "0.2.0",
-      "description": "Disclosure-bounded entity resolution and projection — composes identity, manifests, proofs and authority into a privacy-preserving view",
+      "description": "Disclosure-bounded entity resolution and projection \u2014 composes identity, manifests, proofs and authority into a privacy-preserving view",
       "domain": "verifiable-claims",
       "keywords": [
         "entity",
@@ -2430,13 +2432,13 @@
       "exportsDescription": "EntityResolution, EntityView, resolveEntity(), projectEntity(), canonical view digests, disclosure levels and purposes",
       "custody": {
         "classification": "non-custodial",
-        "reason": "resolution/projection library — holds no on-chain value"
+        "reason": "resolution/projection library \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/eefi",
       "version": "0.3.0",
-      "description": "Neutral Eefi generic contracts — capital, market, risk and exercise agreement schemas with canonical digests",
+      "description": "Neutral Eefi generic contracts \u2014 capital, market, risk and exercise agreement schemas with canonical digests",
       "domain": "programmable-capital",
       "keywords": [
         "eefi",
@@ -2456,7 +2458,7 @@
       "exportsDescription": "EefiCapitalAgreement, EefiMarketAgreement, EefiRiskPolicyRef, EefiExerciseCovenant, canonical digests, fail-closed validators",
       "custody": {
         "classification": "non-custodial",
-        "reason": "schema/digest library — holds no on-chain value"
+        "reason": "schema/digest library \u2014 holds no on-chain value"
       }
     },
     {
@@ -2481,13 +2483,13 @@
       "exportsDescription": "ReplicationStatus, DistributedCapabilities, ReplicatedLog, DistributedIndex, CollaborativeStore, DatasetDescriptor, Checkpoint",
       "custody": {
         "classification": "non-custodial",
-        "reason": "replication contracts — holds no on-chain value"
+        "reason": "replication contracts \u2014 holds no on-chain value"
       }
     },
     {
       "name": "@totemsdk/replication-holepunch",
       "version": "0.2.0",
-      "description": "Holepunch adapters for @totemsdk/replication — Hypercore logs, Hyperbee indexes and Corestore lifecycle",
+      "description": "Holepunch adapters for @totemsdk/replication \u2014 Hypercore logs, Hyperbee indexes and Corestore lifecycle",
       "domain": "storage",
       "keywords": [
         "totem",
@@ -2522,13 +2524,13 @@
       "exportsDescription": "HypercoreReplicatedLog, HyperbeeDistributedIndex",
       "custody": {
         "classification": "non-custodial",
-        "reason": "Holepunch replication adapters — hold no on-chain value"
+        "reason": "Holepunch replication adapters \u2014 hold no on-chain value"
       }
     },
     {
       "name": "@totemsdk/experience",
       "version": "0.3.0",
-      "description": "Experience Spine (Phase 1) — typed activity, control origin, clock domains and independently verifiable Episode commitments over the Storage Journal",
+      "description": "Experience Spine (Phase 1) \u2014 typed activity, control origin, clock domains and independently verifiable Episode commitments over the Storage Journal",
       "domain": "experience",
       "keywords": [
         "experience",
@@ -2549,7 +2551,7 @@
       "exportsDescription": "ExperienceEpisode, ExperienceActivity, sealEpisode(), verifyEpisode(), control origin, clock domains and interval commitments",
       "custody": {
         "classification": "non-custodial",
-        "reason": "activity/episode library — holds no on-chain value"
+        "reason": "activity/episode library \u2014 holds no on-chain value"
       }
     }
   ]

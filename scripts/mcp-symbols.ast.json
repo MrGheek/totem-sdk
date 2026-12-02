@@ -1528,7 +1528,7 @@
       "symbols": {
         "ChainStateProvider": {
           "kind": "interface",
-          "signature": "export interface ChainStateProvider"
+          "signature": "export interface ChainStateProvider extends Partial<StateAnchorPort>"
         },
         "ChainTransaction": {
           "kind": "interface",
@@ -11723,6 +11723,11 @@
           "kind": "interface",
           "signature": "export interface ProgramTransition"
         },
+        "MutualCloseState": {
+          "kind": "interface",
+          "signature": "export interface MutualCloseState",
+          "doc": "R2-SET-6 / R2-SIGN-8: state of a cooperative close that has been broadcast but\nnot yet proven on chain. A broadcast is not a closure: the channel stays\n`closing_mutual` and only chain evidence of the signed settlement may move it\nto `closed`."
+        },
         "partyId": {
           "kind": "type",
           "signature": "export type partyId = string"
@@ -11775,6 +11780,11 @@
           "kind": "class",
           "signature": "export class SequenceError extends Error"
         },
+        "SequenceJumpError": {
+          "kind": "class",
+          "signature": "export class SequenceJumpError extends Error",
+          "doc": "R2-CH-3: a proposed sequence is further ahead than one update may legitimately\nbe. Co-signing only required `>`, so a peer could consume the channel's whole\nremaining sequence range (and its WOTS budget) with one message."
+        },
         "SigningIndexMonotonicityError": {
           "kind": "class",
           "signature": "export class SigningIndexMonotonicityError extends Error"
@@ -11782,6 +11792,16 @@
         "ChannelStatusError": {
           "kind": "class",
           "signature": "export class ChannelStatusError extends Error"
+        },
+        "ChannelFundingPublishedError": {
+          "kind": "class",
+          "signature": "export class ChannelFundingPublishedError extends Error",
+          "doc": "R2-CH-5: the funding transaction was published but a later step failed. The\nchannel may exist on chain, so a retry must not re-broadcast: this is an\n\"unknown outcome\" failure for the host to reconcile, not a retryable one."
+        },
+        "isChannelFundingPublished": {
+          "kind": "function",
+          "signature": "isChannelFundingPublished(error: unknown): error is ChannelFundingPublishedError",
+          "doc": "True when a failed opening already broadcast its funding transaction."
         },
         "SignerRefusalError": {
           "kind": "class",
@@ -11916,6 +11936,11 @@
         "WOTS_CAPACITY_TOTAL": {
           "kind": "const",
           "signature": "WOTS_CAPACITY_TOTAL = 4096"
+        },
+        "MAX_SEQUENCE_ADVANCE": {
+          "kind": "const",
+          "signature": "MAX_SEQUENCE_ADVANCE = 64",
+          "doc": "R2-CH-3: the largest sequence advance one update may claim.\n\nEvery signed state consumes two WOTS leaves (update + pre-signed settlement),\nbut the *sequence number* is the peer's choice: co-signing only required\n`sequence > currentSequence`. A peer could therefore propose a sequence close\nto the capacity ceiling against a channel at 0 and seal the whole remaining\nrange in one message, permanently disabling the channel while spending a\nsingle pair of leaves (the ledger's probe: `assessCapacity(1945)` accepts and\n`assessCapacity(1946)` rejects). A legitimate eltoo update advances by one; a\njump wider than this bound is never a normal update, and bounding it caps how\nmuch sequence range one message can destroy."
         },
         "CAPACITY_WARNING_APPROACHING": {
           "kind": "const",
@@ -12644,7 +12669,7 @@
         "createWalletFundingWitnessBuilder": {
           "kind": "function",
           "signature": "createWalletFundingWitnessBuilder(options: WalletFundingWitnessBuilderOptions): FundingWitnessBuilder",
-          "doc": "Reference wallet funding-witness builder.\n\nThe wallet signs the exact funding digest produced by `buildChannelOpening`\nand supplies the coin proof + address script. The lease is committed on\nsuccess and burned on failure, so a failed open never reuses a WOTS leaf."
+          "doc": "Reference wallet funding-witness builder.\n\nThe wallet signs the exact funding digest produced by `buildChannelOpening`\nand supplies the coin proof + address script. The lease is committed on\nsuccess and burned on failure, so a failed open never reuses a WOTS leaf.\n\nR2-WIT-2: every field the wallet trusts is re-derived here — the channel\nscript from the channel terms, the transaction shape from the channel total,\nand the broadcast bytes from the draft the digest covers. Nothing is checked\nagainst itself."
         },
         "createChainFundingProofProvider": {
           "kind": "function",
@@ -12736,8 +12761,8 @@
         },
         "REGISTRY_ROOT_STATE_PORT": {
           "kind": "const",
-          "signature": "REGISTRY_ROOT_STATE_PORT = 140",
-          "doc": "OMN-135: state port carrying the registry root. The root must live in the\nsigned state variables, not in the free-form transition field."
+          "signature": "REGISTRY_ROOT_STATE_PORT = 145",
+          "doc": "OMN-135: state port carrying the registry root. The root must live in the\nsigned state variables, not in the free-form transition field.\n\nR2-SIGN-11: 140 was already taken by the HTLC hashlock. A shared port makes\nthe two state sets overwrite each other, so the registry root moved to the\nfirst free slot after the HTLC block (140–144)."
         },
         "registryRootStateValue": {
           "kind": "function",
@@ -12766,7 +12791,8 @@
         },
         "recordMeterReading": {
           "kind": "function",
-          "signature": "recordMeterReading(channel: OmniaChannel, reading: bigint, unitPrice: bigint, leaseProvider: WotsLeaseProvider, signer?: ChannelSigner): Promise<UpdateStateResult>"
+          "signature": "recordMeterReading(channel: OmniaChannel, reading: bigint, unitPrice: bigint | undefined, leaseProvider: WotsLeaseProvider, signer?: ChannelSigner): Promise<UpdateStateResult>",
+          "doc": "Record a meter reading and charge usage at the channel's agreed rate.\n\nR2-SIGN-5: the rate is a channel term (STATE(132)), not a parameter. The old\nsignature took `unitPrice` from the caller and computed the payment from it,\nso whoever recorded a reading chose what the payer was charged — the program\nvalidator that compares `PAYMENT EQ USAGE MUL UNITPRICE` was never consulted\non the local signing path. `unitPrice` is now only a *confirmation* of the\nagreed price: a caller may restate it, but a different value is refused\nbefore any lease is reserved."
         },
         "proposeSettlement": {
           "kind": "function",
@@ -12822,6 +12848,11 @@
           "kind": "function",
           "signature": "advanceUnilateralClose(channel: OmniaChannel, chainProvider: ChainStateProvider, options?: AdvanceUnilateralCloseOptions): Promise<AdvanceUnilateralCloseResult>",
           "doc": "OMN-166 (exit path 3/5): advance a unilateral close one step.\n\n`closing_unilateral` was terminal: `recordUnilateralUpdateCoin`,\n`finalizeUnilateralClose` and `confirmUnilateralSettlement` had no caller\noutside this module, so a close could broadcast and then stop, leaving funds\nlocked in the channel coin until an operator intervened.\n\nEach call performs at most one step and is idempotent — it reads the recorded\nstate, decides which single transition is now legal, and returns the new\nchannel. Callers loop until `step` is `'none'`, inside their per-channel lock."
+        },
+        "settlementOutputsMismatch": {
+          "kind": "function",
+          "signature": "settlementOutputsMismatch(settlementTxHex: string, transaction: { outputs: Array<{ address: string; amount: string; tokenId?: string; }>; }): string | null",
+          "doc": "R2-SET-4: bind an observed settlement transaction to the *signed* settlement\ndraft, not just to its inputs.\n\nConfirmation used to check only that the transaction spent the recorded update\ncoin. Any transaction that spent it counted as \"the settlement\", so the output\nside (who is paid, how much, in which token) was unbound: the party that\nbroadcast the settlement could pay itself and the other party would still see\nthe channel close as confirmed. Every output of the signed draft must appear in\nthe observed transaction, exactly, and nothing else may appear.\n\nReturns `null` when they match, or a reason string."
         },
         "SettlementSigningRequest": {
           "kind": "interface",
@@ -13166,6 +13197,15 @@
           "signature": "export interface AcceptFactoryOptions",
           "doc": "Counterparty co-signs the factory proposal.\n\nEach non-proposing participant calls this once. When ALL N parties have\nsigned (proposer via `createFactory` + N-1 counterparties via `acceptFactory`),\nthe factory transitions from `'opening'` to `'active'`.\n\nUses the full WOTS lease cycle: reserve → sign → verify → commit."
         },
+        "ApplyFactorySignatureOptions": {
+          "kind": "interface",
+          "signature": "export interface ApplyFactorySignatureOptions",
+          "doc": "R2-FAC-3: options for the synchronous `applyFactorySignature`.\n\nThe local commit is a pure state-machine step, so it cannot read the chain\nitself. Either hand it already-verified `fundingEvidence`, or pass\n`chainProvider` — in which case the factory deliberately stays `'opening'`\nonce all signatures are in, and the caller must finish it with\n`activateFactoryWithChainEvidence`. Omitting both keeps the in-memory\nbehaviour."
+        },
+        "ReallocateOptions": {
+          "kind": "interface",
+          "signature": "export interface ReallocateOptions"
+        },
         "FactoryStatus": {
           "kind": "type",
           "signature": "export type FactoryStatus = 'opening' | 'active' | 'closing' | 'closed'"
@@ -13224,8 +13264,8 @@
         },
         "factoryBalanceStateVariables": {
           "kind": "function",
-          "signature": "factoryBalanceStateVariables(participants: FactoryParticipant[]): { port: number; value: bigint; type: \"number\"; scale: number; }[]",
-          "doc": "Per-party allocation state variables (port base+k = party k's balance), seeded\ninto the factory funding output so the timeout escape can pay each party its\ncommitted share."
+          "signature": "factoryBalanceStateVariables(participants: FactoryParticipant[], tokenScale?: number): { port: number; value: bigint; type: \"number\"; scale: number; }[]",
+          "doc": "Per-party allocation state variables (port base+k = party k's balance), seeded\ninto the factory funding output so the timeout escape can pay each party its\ncommitted share.\n\nR2-FAC-5 (OMN-141): the covenant compares these ports against the **raw coin\natoms** (`VERIFYOUT(k payout PREVSTATE(base+k))`, `share GT 0`,\n`@AMOUNT EQ share`), so the value must be `toRawMinima(contributionAmount,\ntokenScale)`. Seeding the scaled token amount (the previous behaviour) made a\ncoloured factory's escape pay `10^scale` times the share — unpayable out of a\ncoin holding raw atoms — so a coloured factory could never exit."
         },
         "factoryEscapeStateVariable": {
           "kind": "function",
@@ -13461,7 +13501,7 @@
         },
         "reallocate": {
           "kind": "function",
-          "signature": "reallocate(factory: ChannelFactory, fromPartyId: string, toPartyId: string, amount: bigint, leaseProviders: Record<string, WotsLeaseBundle>): Promise<ChannelFactory>",
+          "signature": "reallocate(factory: ChannelFactory, fromPartyId: string, toPartyId: string, amount: bigint, leaseProviders: Record<string, WotsLeaseBundle>, opts?: ReallocateOptions): Promise<ChannelFactory>",
           "doc": "Move factory allocation between two participants (atomic N-of-N).\n\nAll N leaseProviders must be supplied; each party signs the new state\ncommitment in turn.  The state commits atomically — no intermediate \"pending\"\nobject is returned."
         },
         "enforceConservation": {
@@ -13481,8 +13521,13 @@
         },
         "applyFactorySignature": {
           "kind": "function",
-          "signature": "applyFactorySignature(factory: ChannelFactory, partyId: string, signature: Uint8Array): ChannelFactory",
-          "doc": "Merge a co-signer's opening signature (RFC-035 B2). When all N participants\nhave signed, the opening commits (`'opening'` → `'active'`)."
+          "signature": "applyFactorySignature(factory: ChannelFactory, partyId: string, signature: Uint8Array, opts?: ApplyFactorySignatureOptions): ChannelFactory",
+          "doc": "Merge a co-signer's opening signature (RFC-035 B2). When all N participants\nhave signed, the opening commits (`'opening'` → `'active'`) — but only on a\nverified basis (R2-FAC-3): verified funding evidence, or an explicit\nin-memory factory. See `ApplyFactorySignatureOptions`."
+        },
+        "activateFactoryWithChainEvidence": {
+          "kind": "function",
+          "signature": "activateFactoryWithChainEvidence(factory: ChannelFactory, chainProvider: ChainStateProvider, options?: { minConfirmations?: number; fundingTxId?: string; }): Promise<ChannelFactory>",
+          "doc": "R2-FAC-3: activate an opening only when its funding coin is observed on chain\nand matches this factory.\n\nReturns the factory unchanged — still `'opening'`, every signature kept — when\nthe funding coin is invisible, does not match, or is not deep enough. That is\nthe resumable \"funding pending\" state: the caller can persist it and retry\nonce the funding transaction confirms."
         },
         "assertFactoryFinalized": {
           "kind": "function",
@@ -13491,13 +13536,13 @@
         },
         "assertFactoryFinalizedWithChain": {
           "kind": "function",
-          "signature": "assertFactoryFinalizedWithChain(known: ChannelFactory, incoming: ChannelFactory, senderPublicKeyDigest: string | undefined, chainProvider: ChainStateProvider, options?: Omit<FactoryFinalizedOptions, \"fundingEvidence\" | \"requireFundingEvidence\">): Promise<ChannelFactory>",
-          "doc": "OMN-169: the host-facing FACTORY_FINALIZED path. Reads the funding coin from\n`chainProvider`, then validates the transition with funding evidence\n**required** — an activation whose coin is missing, already spent, at the\nwrong address/value/token or below `minConfirmations` is refused.\n\nWire this where the host currently calls `assertFactoryFinalized` whenever a\nchain adapter is available:\n\n```ts\nconst validated = chainAdapter\n  ? await assertFactoryFinalizedWithChain(known, finalized, peer?.pubkey, chainAdapter)\n  : assertFactoryFinalized(known, finalized, peer?.pubkey, { allowInMemory: true });\n```\n\n`allowInMemory: true` remains the explicit opt-out for a deliberately\noff-chain factory."
+          "signature": "assertFactoryFinalizedWithChain(known: ChannelFactory, incoming: ChannelFactory, senderPublicKeyDigest: string | undefined, chainProvider: ChainStateProvider, options?: FactoryFinalizedWithChainOptions): Promise<ChannelFactory>",
+          "doc": "OMN-169: the host-facing FACTORY_FINALIZED path. Reads the funding coin from\n`chainProvider`, then validates the transition with funding evidence\n**required** — an activation whose coin is missing, already spent, at the\nwrong address/value/token or below `minConfirmations` is refused.\n\n```ts\nconst validated = chainAdapter\n  ? await assertFactoryFinalizedWithChain(known, finalized, peer?.pubkey, chainAdapter)\n  : assertFactoryFinalized(known, finalized, peer?.pubkey, { allowInMemory: true });\n```\n\nR2-FAC-8: the in-memory opt-out belongs to the non-chain variant only. This\nfunction refuses `allowInMemory` at runtime as well as in its type, so a\nJavaScript caller (or an `as any`) cannot reach the gate-off path: a missing\ncoin is an activation failure here, never a silent in-memory activation."
         },
         "readFactoryFundingEvidence": {
           "kind": "function",
-          "signature": "readFactoryFundingEvidence(chainProvider: ChainStateProvider, factory: ChannelFactory, coinId?: string | undefined): Promise<FactoryFundingEvidence | null>",
-          "doc": "Read the funding coin of `factory` as chain evidence. Returns `null` when the\ncoin is not visible (an unfunded activation), so callers fail closed."
+          "signature": "readFactoryFundingEvidence(chainProvider: ChainStateProvider, factory: ChannelFactory, coinId?: string | undefined, options?: { fundingTxId?: string; }): Promise<FactoryFundingEvidence | null>",
+          "doc": "Read the funding coin of `factory` as chain evidence. Returns `null` when the\ncoin is not visible (an unfunded activation), so callers fail closed.\n\nR2-FAC-2: the evidence also captures the coin's state ports and the body of\nthe transaction that created it, so `assertFactoryFundingEvidence` can bind\nthe coin to this factory instead of accepting any coin at the factory address\nwith the right amount. When the provider can serve transaction bodies but the\nfactory has no funding transaction id, the lineage is unprovable and `null`\nis returned (fail closed)."
         },
         "FactoryOpeningSignature": {
           "kind": "interface",
@@ -13509,9 +13554,19 @@
           "signature": "export interface FactoryFundingEvidence",
           "doc": "OMN-169: a factory funding coin as observed on chain.\n\n`amount` is in raw atoms (the value the funding output carries); read it with\n`readFactoryFundingEvidence` rather than from a peer payload."
         },
+        "FactoryFundingTransaction": {
+          "kind": "type",
+          "signature": "export type FactoryFundingTransaction = ChainTransaction",
+          "doc": "R2-FAC-2: the funding transaction body, as a provider serves it (OMN-074)."
+        },
         "FactoryFinalizedOptions": {
           "kind": "interface",
           "signature": "export interface FactoryFinalizedOptions"
+        },
+        "FactoryFinalizedWithChainOptions": {
+          "kind": "type",
+          "signature": "export type FactoryFinalizedWithChainOptions = Omit< FactoryFinalizedOptions, 'fundingEvidence' | 'requireFundingEvidence' | 'allowInMemory' >",
+          "doc": "R2-FAC-8: options for `assertFactoryFinalizedWithChain`.\n\n`allowInMemory`, `requireFundingEvidence` and `fundingEvidence` are *removed*\nfrom the type, not merely defaulted. The former two are owned by this helper:\nit always requires evidence and reads it from the chain. `allowInMemory` is\nthe in-memory opt-out and has no meaning on a chain-verifying path — passing\nit would switch the gate off exactly when the coin is missing."
         },
         "createFactoryCoordination": {
           "kind": "function",
@@ -13535,7 +13590,7 @@
         },
         "openVirtualChannel": {
           "kind": "function",
-          "signature": "openVirtualChannel(factory: ChannelFactory, parties: [string, string], amounts: Record<string, bigint>, leaseProviders: Record<string, WotsLeaseBundle>, channelId?: string): Promise<{ factory: ChannelFactory; channel: OmniaChannel; }>"
+          "signature": "openVirtualChannel(factory: ChannelFactory, parties: [string, string], amounts: Record<string, bigint>, leaseProviders: Record<string, WotsLeaseBundle>, channelId?: string, options?: VirtualChannelOpenOptions): Promise<{ factory: ChannelFactory; channel: OmniaChannel; checkpoint?: FactoryCheckpoint; successorCoinId?: string; }>"
         },
         "closeVirtualChannel": {
           "kind": "function",
@@ -13544,7 +13599,7 @@
         },
         "buildVirtualChannelOpen": {
           "kind": "function",
-          "signature": "buildVirtualChannelOpen(factory: ChannelFactory, parties: [string, string], amounts: Record<string, bigint>, channelId?: string): VirtualChannelOpenPlan",
+          "signature": "buildVirtualChannelOpen(factory: ChannelFactory, parties: [string, string], amounts: Record<string, bigint>, channelId?: string, options?: VirtualChannelOpenOptions): VirtualChannelOpenPlan",
           "doc": "Validate + build the VC-open plan (no signing). Exported so peers can bind."
         },
         "signVirtualChannelOpen": {
@@ -13554,7 +13609,7 @@
         },
         "buildVirtualChannelClose": {
           "kind": "function",
-          "signature": "buildVirtualChannelClose(factory: ChannelFactory, channel: OmniaChannel): VirtualChannelClosePlan"
+          "signature": "buildVirtualChannelClose(factory: ChannelFactory, channel: OmniaChannel, options?: VirtualChannelOpenOptions): VirtualChannelClosePlan"
         },
         "signVirtualChannelClose": {
           "kind": "function",
@@ -13572,8 +13627,8 @@
         },
         "assembleVirtualChannelOpen": {
           "kind": "function",
-          "signature": "assembleVirtualChannelOpen(factory: ChannelFactory, plan: VirtualChannelOpenPlan, signatures: Record<string, VirtualChannelOpenSignature>, verify?: (sig: Uint8Array, digest: Uint8Array, pkd: string) => boolean): { factory: ChannelFactory; channel: OmniaChannel; }",
-          "doc": "Assemble N-of-N VC-open signatures into the updated factory + virtual channel."
+          "signature": "assembleVirtualChannelOpen(factory: ChannelFactory, plan: VirtualChannelOpenPlan, signatures: Record<string, VirtualChannelOpenSignature>, verify?: (sig: Uint8Array, digest: Uint8Array, pkd: string) => boolean): { factory: ChannelFactory; channel: OmniaChannel; checkpoint?: FactoryCheckpoint; successorCoinId?: string; }",
+          "doc": "Assemble N-of-N VC-open signatures into the updated factory + virtual channel.\n\nR2-FAC-9: for a checkpoint-mode factory the plan carries the checkpoint that\ncommits the new allocation, and `commitment` is that transaction's digest — so\nthe returned `checkpoint` can be broadcast with the same signatures as its\nMULTISIG witness. A plan whose checkpoint does not rebuild from the current\nfactory is refused by the commitment comparison."
         },
         "VirtualChannelOpenPlan": {
           "kind": "interface",
@@ -13589,6 +13644,20 @@
           "kind": "interface",
           "signature": "export interface VirtualChannelClosePlan",
           "doc": "Deterministic VC-close plan (no signing). Exported for peer co-signing."
+        },
+        "VirtualChannelOpenOptions": {
+          "kind": "interface",
+          "signature": "export interface VirtualChannelOpenOptions"
+        },
+        "VirtualChannelBindingMode": {
+          "kind": "type",
+          "signature": "export type VirtualChannelBindingMode = 'checkpoint' | 'off-chain'",
+          "doc": "R2-FAC-9: how an allocation change is anchored on chain.\n\n- `checkpoint` — the factory is in checkpoint mode (OMN-058); the change is\n  only enforceable once the factory coin is replaced by a same-script,\n  same-value successor at `sequence + 1`. The plan therefore carries the\n  checkpoint transaction, and the signed commitment is its digest.\n- `off-chain` — the factory recorded `allocationEnforcement: 'none'` (the\n  OMN-095 release restriction), so there is no on-chain artifact and the plan\n  is bound by the N-of-N state commitment alone."
+        },
+        "FactoryCheckpointBinding": {
+          "kind": "interface",
+          "signature": "export interface FactoryCheckpointBinding",
+          "doc": "R2-FAC-9: the factory coin a checkpoint-bound plan consumes."
         },
         "closeFactory": {
           "kind": "function",
@@ -13645,6 +13714,26 @@
         "DurableFactoryStoreOptions": {
           "kind": "interface",
           "signature": "export interface DurableFactoryStoreOptions"
+        },
+        "assertFactoryWriteAllowed": {
+          "kind": "function",
+          "signature": "assertFactoryWriteAllowed(existing: ChannelFactory | undefined, next: ChannelFactory): void",
+          "doc": "R2-FAC-4 / OMN-115 / OMN-142: refuse a write that would roll the factory back\nor fork it at the same sequence.\n\nThrows a `StorageError` with code `write-failed` so callers (and the durable\nstore) surface one error shape. `existing === undefined` means \"no persisted\nrecord yet\" and always passes."
+        },
+        "persistFactoryTransition": {
+          "kind": "function",
+          "signature": "persistFactoryTransition(store: FactoryTransitionStore, next: ChannelFactory): Promise<void>",
+          "doc": "R2-FAC-4: apply the guard on the factory write path and persist the record.\n\nReads the persisted record first so the conflict is detected *before* the\nwrite rather than by whatever the adapter happens to do, then delegates the\nwrite to `store.saveFactory` (which applies the same guard again; the\nduplication is intentional — a store must not rely on its callers)."
+        },
+        "sameFactoryRecord": {
+          "kind": "function",
+          "signature": "sameFactoryRecord(a: ChannelFactory, b: ChannelFactory): boolean",
+          "doc": "True when two factory records carry identical content."
+        },
+        "FactoryTransitionStore": {
+          "kind": "interface",
+          "signature": "export interface FactoryTransitionStore",
+          "doc": "The minimal persistence surface the factory write path needs. A\n`DurableFactoryStore` satisfies this structurally, as does any host-owned\nstore the caller already has."
         }
       }
     },
@@ -14282,45 +14371,20 @@
     },
     "@totemsdk/omnia-lsp-provider": {
       "symbols": {
-        "evaluateOpenRequest": {
-          "kind": "function",
-          "signature": "evaluateOpenRequest(manifest: OmniaLspManifest, request: OmniaLspOpenRequest, policy?: OmniaLspProviderPolicy, now?: number): OmniaLspOpenDecision",
-          "doc": "Evaluate an open request against a provider manifest.\n\nThis is the provider's admission policy. It does not reserve capacity; the\nprovider MUST do that through the quote ledger (OMN-068).\n\nBoth sides of the channel are validated independently (OMN-067): the\nconsumer's `localAmount` and the provider's own `remoteAmount`, because the\nprovider is the party that funds the latter. `now` is the provider's trusted\nclock — never the requester's (OMN-069)."
-        },
-        "OmniaLspOpenDecision": {
-          "kind": "interface",
-          "signature": "export interface OmniaLspOpenDecision"
-        },
-        "OmniaLspOpenRequest": {
-          "kind": "interface",
-          "signature": "export interface OmniaLspOpenRequest"
-        },
-        "OmniaLspProviderPolicy": {
-          "kind": "interface",
-          "signature": "export interface OmniaLspProviderPolicy"
-        },
-        "createUnsignedOpenQuote": {
-          "kind": "function",
-          "signature": "createUnsignedOpenQuote(options: CreateQuoteOptions): UnsignedOmniaLspOpenQuote",
-          "doc": "Build the provider's unsigned open quote. The provider host signs it before\nreturning it to the consumer; a quote without a signature is not authoritative.\n\nThe quoted fees come from the shared schedule (OMN-072) and the terms object\nis built by `buildOpenTerms`, which is the same function the verifier uses to\nrecompute the hash."
-        },
-        "signOpenQuote": {
-          "kind": "function",
-          "signature": "signOpenQuote(quote: UnsignedOmniaLspOpenQuote, sign: (quote: UnsignedOmniaLspOpenQuote, payload: OpenQuoteSigningPayload) => Promise<string> | string): Promise<OmniaLspOpenQuote>",
-          "doc": "Sign an unsigned quote with a provider identity signer. The signer is injected\nso the package stays runtime-neutral and never holds a private key.\n\nThe second argument is the exact payload to sign (`domain|termsHash`). A\none-argument signer keeps working; a signer that ignores the payload must sign\nthis same string to produce quotes that `verifyOpenQuote` accepts."
-        },
-        "CreateQuoteOptions": {
-          "kind": "interface",
-          "signature": "export interface CreateQuoteOptions"
-        },
-        "UnsignedOmniaLspOpenQuote": {
-          "kind": "type",
-          "signature": "export type UnsignedOmniaLspOpenQuote = Omit<OmniaLspOpenQuote, 'signature'>"
-        },
         "createOmniaLspProvider": {
           "kind": "function",
           "signature": "createOmniaLspProvider(config: OmniaLspProviderConfig): OmniaLspProvider",
           "doc": "Reference provider facade.\n\nIt does not hold keys, open channels or broadcast. It applies policy, issues\nsigned quotes, reserves provider capacity and delegates the channel operation\nto the injected host."
+        },
+        "OmniaLspCapacityReleaseResult": {
+          "kind": "interface",
+          "signature": "export interface OmniaLspCapacityReleaseResult",
+          "doc": "Result of an evidence-gated capacity release (R2-LSP-3 / R2-LSP-4)."
+        },
+        "OmniaLspChannelSettlementEvidence": {
+          "kind": "interface",
+          "signature": "export interface OmniaLspChannelSettlementEvidence",
+          "doc": "R2-LSP-3: proof that channel capital is no longer at risk.\n\n`closeChannel()` returning `{ success: true }` means only that a local record\nchanged; it says nothing about whether a settlement transaction exists or has\nconfirmations. A release therefore requires an independently checkable\ntransaction id plus a confirmation depth, and the provider verifies it\nthrough the injected verifier before it frees the reservation."
         },
         "OmniaLspConsumerIdentity": {
           "kind": "interface",
@@ -14356,6 +14420,50 @@
           "signature": "export interface OmniaLspProviderHost",
           "doc": "Host port implemented by the provider runtime (for example an `omnia-host`\nwrapper). The LSP package owns policy and quotes; the host owns channel\nconstruction, signing and broadcast."
         },
+        "checkAvailableProviderFunds": {
+          "kind": "function",
+          "signature": "checkAvailableProviderFunds(policy: OmniaLspProviderPolicy, outstandingUnits: bigint, amountUnits: bigint): OmniaLspProviderFundsCheck",
+          "doc": "R2-LSP-10: apply `availableProviderFunds` to the capital already promised.\n\nOMN-148 made a redeemed quote count against the manifest's advertised\ncapacity, but `availableProviderFunds` was still evaluated per request, so a\nprovider with 1000 spendable units accepted any number of 400-unit opens as\nlong as each one, read alone, fit inside 1000. The ceiling has to be compared\nagainst `outstanding + amount`, where `outstanding` is the same aggregate the\ncapacity check uses. Callers pass `outstandingUnits: 0n` when they only want\nthe per-request check (the admission policy has no ledger)."
+        },
+        "evaluateOpenRequest": {
+          "kind": "function",
+          "signature": "evaluateOpenRequest(manifest: OmniaLspManifest, request: OmniaLspOpenRequest, policy?: OmniaLspProviderPolicy, now?: number): OmniaLspOpenDecision",
+          "doc": "Evaluate an open request against a provider manifest.\n\nThis is the provider's admission policy. It does not reserve capacity; the\nprovider MUST do that through the quote ledger (OMN-068).\n\nBoth sides of the channel are validated independently (OMN-067): the\nconsumer's `localAmount` and the provider's own `remoteAmount`, because the\nprovider is the party that funds the latter. `now` is the provider's trusted\nclock — never the requester's (OMN-069)."
+        },
+        "OmniaLspOpenDecision": {
+          "kind": "interface",
+          "signature": "export interface OmniaLspOpenDecision"
+        },
+        "OmniaLspOpenRequest": {
+          "kind": "interface",
+          "signature": "export interface OmniaLspOpenRequest"
+        },
+        "OmniaLspProviderFundsCheck": {
+          "kind": "interface",
+          "signature": "export interface OmniaLspProviderFundsCheck"
+        },
+        "OmniaLspProviderPolicy": {
+          "kind": "interface",
+          "signature": "export interface OmniaLspProviderPolicy"
+        },
+        "createUnsignedOpenQuote": {
+          "kind": "function",
+          "signature": "createUnsignedOpenQuote(options: CreateQuoteOptions): UnsignedOmniaLspOpenQuote",
+          "doc": "Build the provider's unsigned open quote. The provider host signs it before\nreturning it to the consumer; a quote without a signature is not authoritative.\n\nThe quoted fees come from the shared schedule (OMN-072) and the terms object\nis built by `buildOpenTerms`, which is the same function the verifier uses to\nrecompute the hash."
+        },
+        "signOpenQuote": {
+          "kind": "function",
+          "signature": "signOpenQuote(quote: UnsignedOmniaLspOpenQuote, sign: (quote: UnsignedOmniaLspOpenQuote, payload: OpenQuoteSigningPayload) => Promise<string> | string): Promise<OmniaLspOpenQuote>",
+          "doc": "Sign an unsigned quote with a provider identity signer. The signer is injected\nso the package stays runtime-neutral and never holds a private key.\n\nThe second argument is the exact payload to sign (`domain|termsHash`). A\none-argument signer keeps working; a signer that ignores the payload must sign\nthis same string to produce quotes that `verifyOpenQuote` accepts."
+        },
+        "CreateQuoteOptions": {
+          "kind": "interface",
+          "signature": "export interface CreateQuoteOptions"
+        },
+        "UnsignedOmniaLspOpenQuote": {
+          "kind": "type",
+          "signature": "export type UnsignedOmniaLspOpenQuote = Omit<OmniaLspOpenQuote, 'signature'>"
+        },
         "createMemoryQuoteLedger": {
           "kind": "function",
           "signature": "createMemoryQuoteLedger(): OmniaLspQuoteLedger",
@@ -14377,6 +14485,14 @@
           "kind": "type",
           "signature": "export type QuoteReservationState = 'reserved' | 'committed' | 'released'",
           "doc": "Quote reservations (OMN-068).\n\nAdmission validates a request against the manifest's advertised capacity, but\nthe manifest is static: without a ledger, N concurrent quotes each fit inside\ncapacity while their sum does not. The facade now reserves the provider-side\namount when it issues a quote, releases it on expiry or a failed open, and\nconsumes it atomically when a quote is redeemed.\n\nThe in-memory ledger is the default. A production provider injects an\nimplementation backed by durable storage; the interface is intentionally\nsmall so that the durable version can make `consume` a single transaction."
+        },
+        "createStorageQuoteLedger": {
+          "kind": "function",
+          "signature": "createStorageQuoteLedger(options: CreateStorageQuoteLedgerOptions): OmniaLspQuoteLedger"
+        },
+        "CreateStorageQuoteLedgerOptions": {
+          "kind": "interface",
+          "signature": "export interface CreateStorageQuoteLedgerOptions"
         },
         "createOmniaHostProviderHost": {
           "kind": "function",
@@ -14521,7 +14637,7 @@
         "computeUnclaimedFees": {
           "kind": "function",
           "signature": "computeUnclaimedFees(position: LiquidityPosition, registry: LiquidityBondRegistryState): bigint",
-          "doc": "Compute the total unclaimed LP fee entitlement for a position."
+          "doc": "Compute the total unclaimed LP fee entitlement for a position.\n\nR2-POOL-6: uses the same predicate as `computePoolNAV` — an unverified record\n(including an unverified manual adjustment) is audit data, not an entitlement."
         },
         "claimFees": {
           "kind": "function",
@@ -14822,6 +14938,11 @@
         "RELAY_SWAP_QUOTE_DOMAIN": {
           "kind": "const",
           "signature": "RELAY_SWAP_QUOTE_DOMAIN = 'totemsdk/omnia-relay/swap-quote/v1'"
+        },
+        "isFailedLink": {
+          "kind": "function",
+          "signature": "isFailedLink(link: Pick<HtlcLink, \"status\">): boolean",
+          "doc": "R2-RTR-4: a `failed` link is a tombstone, not an obligation.\n\nA forward reserves its intent *before* signing the outgoing HTLC (CAN-008), so\na failure in `addHTLC` used to leave an intent that every later attempt read as\n\"duplicate forward for hashlock\" — the hashlock was refused forever even\nthough nothing was ever locked. A terminal failure can be re-reserved and\ndropped by recovery; it must never be treated as a live association."
         },
         "MultiHopForwarder": {
           "kind": "interface",
@@ -15276,7 +15397,7 @@
         "SettledSegmentSink": {
           "kind": "interface",
           "signature": "export interface SettledSegmentSink",
-          "doc": "Durable settled-segment sink (OMN-199).\n\nThe host passes the router's durable ledger (`createDurableRouterLedger`), or\nany store with the same shape. Executors write each segment **after** the\npreimage reveal that settled it and **before** the next reveal, so a crash\nmid-route never loses which segments already settled. When `isSettled` is\npresent, a re-run skips a segment that is already recorded instead of\nlocking it a second time."
+          "doc": "Durable settled-segment sink (OMN-199).\n\nThe host passes the router's durable ledger (`createDurableRouterLedger`), or\nany store with the same shape. Executors write each segment **after** the\npreimage reveal that settled it and **before** the next reveal, so a crash\nmid-route never loses which segments already settled. When `isSettled` is\npresent, a re-run skips a segment that is already recorded instead of\nlocking it a second time.\n\nR2-RTR-3: a re-run normally starts from a route it has to rebuild, so its\nhops carry no `htlcId` and the htlcId-keyed `isSettled` above can never\nmatch — the re-run would lock and settle the same hashlock again. When\n`isSettledByHashlock` is present, a hop without an `htlcId` is checked by the\npayment hashlock it is about to lock instead."
         },
         "createCleartextRoutingCodec": {
           "kind": "function",
@@ -15350,6 +15471,11 @@
           "kind": "function",
           "signature": "spliceAmountToRaw(channel: Pick<OmniaChannel, \"tokenScale\">, scaledAmount: bigint): bigint",
           "doc": "Convert a channel (scaled token) amount into the raw atoms a splice draft\ncarries on chain (OMN-202).\n\n`tokenAmount = rawAtoms × 10^tokenScale`, so the on-chain amount is\n`amount / 10^tokenScale`. Native Minima channels (`tokenScale = 0`) are\nunchanged. Throws when the amount is not a whole number of raw units —\ntruncating would declare an amount the real coin cannot satisfy."
+        },
+        "assertSpliceAmountShape": {
+          "kind": "function",
+          "signature": "assertSpliceAmountShape(params: SpliceParams): void",
+          "doc": "OMN-156 / R2-SPL-4: the amount shape a splice may declare, independent of the\nchannel it runs on.\n\nA withdrawal (and therefore a `withdrawAddress`) belongs to a splice *out*:\n`buildSpliceTx` only emits the withdrawal output for `type === 'splice_out'`,\nso a `splice_in` that carries a positive `withdrawAmount` would fund a payout\nthe draft never creates. The value simply disappears from the successor coin\nwhile every conservation identity still balances — and an acceptor that\nvalidates with the same (type-blind) rule co-signs the burn.\n\nShared by the builder and by the acceptor's `validateProposalParams` so both\nsides reject the same shapes."
         },
         "proposeSpliceIn": {
           "kind": "function",
@@ -15596,6 +15722,11 @@
           "kind": "type",
           "signature": "export type SpliceFinalizeOptionsSource = | FinalizeSpliceOptions | ((context: SpliceFinalizeContext) => FinalizeSpliceOptions | Promise<FinalizeSpliceOptions>)",
           "doc": "Finalize options may be static or a per-splice factory. The factory form is\nhow a coordinator supplies data that only exists for a specific splice\n(spending proofs, a per-channel broadcaster) — OMN-203."
+        },
+        "SpliceFinalizedPayload": {
+          "kind": "interface",
+          "signature": "export interface SpliceFinalizedPayload",
+          "doc": "R2-SPL-2: the SPLICE_FINALIZED payload.\n\nThe proposer hands over the splice transaction id only. The successor coin id\nis deliberately absent: it cannot be derived from the draft (the channel\ninput floats, COINID_ELTOO) and a peer-named coin is not evidence, so the\nacceptor observes it itself. `channel`/`channelId`, when present, are treated\nas claims to validate against local state, never as authority."
         },
         "SpliceSpendingProofs": {
           "kind": "interface",
