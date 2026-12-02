@@ -160,3 +160,49 @@ describe('host operation results are not assumed to be successes', () => {
     expect(result.errorCode).toBe('HOST_CLOSE_FAILED');
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// R2-LSP-3 — close evidence is shaped and channel-bound, never trusted here
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('close settlement evidence', () => {
+  test('reported settlement evidence is bound to the channel that was closed', async () => {
+    const close = jest.fn(async () => ({
+      success: true,
+      settlement: {
+        channelId: 'someone-elses-channel',
+        settlementTxId: '0xsettled',
+        confirmations: 3,
+      },
+    }));
+    const host = createOmniaHostProviderHost({
+      methods: new Map([['totem_omniaCloseChannel', close]]),
+    });
+
+    const result = await host.closeChannel!('c1');
+
+    // The adapter normalises the evidence and binds it to `c1`; a host report
+    // about another channel cannot be used to release this reservation.
+    expect(result.success).toBe(true);
+    expect(result.settlement).toEqual({
+      channelId: 'c1',
+      settlementTxId: '0xsettled',
+      confirmations: 3,
+    });
+  });
+
+  test('a settlement without a confirmation depth is dropped, not trusted', async () => {
+    const close = jest.fn(async () => ({
+      success: true,
+      settlement: { settlementTxId: '0xsettled' },
+    }));
+    const host = createOmniaHostProviderHost({
+      methods: new Map([['totem_omniaCloseChannel', close]]),
+    });
+
+    const result = await host.closeChannel!('c1');
+
+    expect(result.success).toBe(true);
+    expect(result.settlement).toBeUndefined();
+  });
+});

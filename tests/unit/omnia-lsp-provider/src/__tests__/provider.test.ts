@@ -107,6 +107,7 @@ describe('provider facade', () => {
       manifest: manifest(),
       host,
       signQuote: () => '0xsigned',
+      requireConsumerBinding: false,
     });
 
     const quote = await provider.quote(baseRequest);
@@ -133,9 +134,20 @@ describe('provider facade', () => {
     let n = 0;
     const host = {
       openChannel: jest.fn(async () => ({ success: true, channelId: `0xchannel-${++n}` })),
-      closeChannel: jest.fn(async () => ({ success: true })),
+      // R2-LSP-3: capacity is released on settlement evidence, not on the
+      // local success flip, so the close reports the settlement it observed.
+      closeChannel: jest.fn(async (channelId: string) => ({
+        success: true,
+        settlement: { channelId, settlementTxId: `0xsettle-${channelId}`, confirmations: 2 },
+      })),
     };
-    const provider = createOmniaLspProvider({ manifest: bounded, host, signQuote: () => '0xsigned' });
+    const provider = createOmniaLspProvider({
+      manifest: bounded,
+      host,
+      signQuote: () => '0xsigned',
+      requireConsumerBinding: false,
+      verifyCloseEvidence: ({ confirmations }) => confirmations >= 1,
+    });
     const request = { ...baseRequest, localAmount: '500', remoteAmount: '500' };
 
     expect((await provider.open(request)).success).toBe(true);
@@ -176,6 +188,7 @@ describe('provider facade', () => {
       manifest: manifest(),
       host,
       signQuote: () => '0xsigned',
+      requireConsumerBinding: false,
     });
 
     const result = await provider.open(baseRequest);
@@ -193,6 +206,7 @@ describe('provider facade', () => {
       manifest: manifest(),
       host,
       signQuote: () => '0xsigned',
+      requireConsumerBinding: false,
     });
 
     await provider.open(baseRequest, {
@@ -257,6 +271,9 @@ function testProvider(overrides: Record<string, unknown> = {}) {
     signQuote: signWithHash,
     verifyQuoteSignature: verifyHash,
     now: () => NOW,
+    // These cases exercise admission, fees and redemption; capacity issuance
+    // authentication has its own regression tests (R2-LSP-6).
+    requireConsumerBinding: false,
     ...overrides,
   });
   return { provider, host };
@@ -438,8 +455,10 @@ describe('OMN-066 openQuote authenticates, binds and re-applies policy', () => {
   });
 
   test('refuses to redeem without the authenticated consumer', async () => {
-    const { provider, host } = testProvider();
-    const quote = await provider.quote(baseRequest);
+    const { provider, host } = testProvider({ requireConsumerBinding: true });
+    const quote = await provider.quote(baseRequest, {
+      consumer: { partyId: baseRequest.consumerPartyId },
+    });
     const result = await provider.openQuote(quote, '0xcoin');
     expect(result.success).toBe(false);
     expect(result.errorCode).toBe('QUOTE_CONSUMER_UNBOUND');
@@ -509,7 +528,8 @@ describe('R2-LSP-1 / R2-LSP-2 capacity and reservation integrity', () => {
       host: { openChannel: jest.fn(), closeChannel: jest.fn() },
       signQuote: signWithHash,
       verifyQuoteSignature: verifyHash,
-      ledger: createMemoryQuoteLedger(),
+      requireConsumerBinding: false,
+      quoteLedger: createMemoryQuoteLedger(),
     });
 
     const results = await Promise.allSettled([
@@ -534,7 +554,8 @@ describe('R2-LSP-1 / R2-LSP-2 capacity and reservation integrity', () => {
       host,
       signQuote: signWithHash,
       verifyQuoteSignature: verifyHash,
-      ledger: createMemoryQuoteLedger(),
+      requireConsumerBinding: false,
+      quoteLedger: createMemoryQuoteLedger(),
     });
 
     const quote = await provider.quote(baseRequest);

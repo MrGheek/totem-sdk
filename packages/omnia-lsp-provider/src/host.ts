@@ -1,4 +1,5 @@
 import type {
+  OmniaLspChannelSettlementEvidence,
   OmniaLspHostCloseResult,
   OmniaLspHostOpenInput,
   OmniaLspHostOpenResult,
@@ -41,6 +42,7 @@ interface HostCloseResponse {
   success?: boolean;
   error?: string;
   errorCode?: string;
+  settlement?: unknown;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -49,6 +51,27 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function text(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim().length > 0 ? value : undefined;
+}
+
+/**
+ * R2-LSP-3: normalise the settlement evidence a host method reports for a
+ * close. This adapter only shapes the evidence — it never decides that it is
+ * true. `closeChannel` binds the evidence to the channel id it was asked to
+ * close, so a host cannot return evidence for a different channel, and the
+ * provider facade still verifies the transaction against the chain before it
+ * releases capacity. A malformed or absent settlement leaves the field off, so
+ * the release fails closed.
+ */
+function closeEvidence(
+  channelId: string,
+  raw: unknown,
+): OmniaLspChannelSettlementEvidence | undefined {
+  if (!isRecord(raw)) return undefined;
+  const settlementTxId = text(raw.settlementTxId);
+  const confirmations = raw.confirmations;
+  if (!settlementTxId) return undefined;
+  if (typeof confirmations !== 'number' || !Number.isFinite(confirmations)) return undefined;
+  return { channelId, settlementTxId, confirmations };
 }
 
 /**
@@ -173,7 +196,13 @@ export function createOmniaHostProviderHost(
               : 'HOST_CLOSE_FAILED',
           };
         }
-        return { success: true };
+        // R2-LSP-3: pass settlement evidence through when the host reports it.
+        // Only the facade's verifier decides whether it proves the close.
+        const settlement = closeEvidence(channelId, result.settlement);
+        return {
+          success: true,
+          ...(settlement ? { settlement } : {}),
+        };
       } catch (error) {
         return {
           success: false,

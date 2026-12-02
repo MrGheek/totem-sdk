@@ -6,6 +6,7 @@ import {
   type OpenQuoteSigningPayload,
 } from '@totemsdk/omnia-lsp';
 import {
+  checkAvailableProviderFunds,
   evaluateOpenRequest,
   hasCapacity,
   type OmniaLspOpenDecision,
@@ -57,6 +58,46 @@ export interface OmniaLspHostCloseResult {
   success: boolean;
   error?: string;
   errorCode?: string;
+  /**
+   * R2-LSP-3: evidence the host observed that the channel's capital actually
+   * moved. A bare `success: true` is a local status flip, so it is not
+   * evidence; only a result carrying a settlement transaction that the provider
+   * can verify releases capacity.
+   */
+  settlement?: OmniaLspChannelSettlementEvidence;
+  /**
+   * R2-LSP-3: true only when capacity was released against verified settlement
+   * evidence. `undefined`/`false` after a successful close means the
+   * reservation is still committed and can only be freed by `releaseChannel`.
+   */
+  capacityReleased?: boolean;
+  /** Why a successful close did not release capacity (R2-LSP-3). */
+  capacityReleaseError?: string;
+}
+
+/**
+ * R2-LSP-3: proof that channel capital is no longer at risk.
+ *
+ * `closeChannel()` returning `{ success: true }` means only that a local record
+ * changed; it says nothing about whether a settlement transaction exists or has
+ * confirmations. A release therefore requires an independently checkable
+ * transaction id plus a confirmation depth, and the provider verifies it
+ * through the injected verifier before it frees the reservation.
+ */
+export interface OmniaLspChannelSettlementEvidence {
+  /** The channel this evidence settles. Must match the release target. */
+  channelId: string;
+  /** Transaction id of the close/settlement transaction. */
+  settlementTxId: string;
+  /** Confirmation depth observed for `settlementTxId`. */
+  confirmations: number;
+}
+
+/** Result of an evidence-gated capacity release (R2-LSP-3 / R2-LSP-4). */
+export interface OmniaLspCapacityReleaseResult {
+  released: boolean;
+  error?: string;
+  errorCode?: string;
 }
 
 /**
@@ -99,11 +140,24 @@ export interface OmniaLspProviderConfig {
    */
   quoteLedger?: OmniaLspQuoteLedger;
   /**
-   * Require `openQuote` to be given the authenticated consumer so the quote can
-   * be bound to it. Default true — pass false only for a caller that has
-   * already authenticated the quote's consumer outside this facade.
+   * Require `quote`/`open` and `openQuote` to be given the authenticated
+   * consumer so the quote can be bound to it and capacity cannot be reserved by
+   * an anonymous caller (OMN-066, R2-LSP-6). Default true — pass false only for
+   * a caller that has already authenticated the quote's consumer outside this
+   * facade.
    */
   requireConsumerBinding?: boolean;
+  /**
+   * R2-LSP-3: verify channel-close settlement evidence, normally with a chain
+   * lookup for `settlementTxId` at the claimed depth. Capacity is released only
+   * when this returns true. When it is absent, `close()` and `releaseChannel()`
+   * never release capacity: a local status flip is not settlement evidence.
+   */
+  verifyCloseEvidence?: (
+    evidence: OmniaLspChannelSettlementEvidence,
+  ) => boolean | Promise<boolean>;
+  /** R2-LSP-3: minimum confirmation depth for close evidence. Default 1. */
+  minCloseConfirmations?: number;
   /** Default quote TTL. Default 60s. */
   quoteTtlMs?: number;
   /** Clock injection for deterministic tests. The provider clock is authoritative. */
@@ -118,17 +172,44 @@ export interface OmniaLspOpenQuoteOptions {
 export interface OmniaLspProvider {
   manifest(): OmniaLspManifest;
   evaluate(request: OmniaLspOpenRequest): OmniaLspOpenDecision;
-  quote(request: OmniaLspOpenRequest): Promise<OmniaLspOpenQuote>;
+  /**
+   * Issue a signed quote and reserve the provider-side amount. When
+   * `requireConsumerBinding` is not false (the default), `options.consumer` must
+   * be the authenticated caller (R2-LSP-6).
+   */
+  quote(
+    request: OmniaLspOpenRequest,
+    options?: OmniaLspOpenQuoteOptions,
+  ): Promise<OmniaLspOpenQuote>;
+  /** Quote then redeem in one step; `options` is the quote's consumer binding. */
   open(
     request: OmniaLspOpenRequest,
     funding?: OmniaLspHostFunding | string,
+    options?: OmniaLspOpenQuoteOptions,
   ): Promise<OmniaLspHostOpenResult>;
   openQuote(
     quote: OmniaLspOpenQuote,
     funding?: OmniaLspHostFunding | string,
     options?: OmniaLspOpenQuoteOptions,
   ): Promise<OmniaLspHostOpenResult>;
-  close(channelId: string): Promise<OmniaLspHostCloseResult>;
+  /**
+   * Ask the host to close a channel. Capacity is released only when the host
+   * result (or `evidence`) carries settlement evidence this provider verifies
+   * (R2-LSP-3).
+   */
+  close(
+    channelId: string,
+    evidence?: OmniaLspChannelSettlementEvidence,
+  ): Promise<OmniaLspHostCloseResult>;
+  /**
+   * R2-LSP-4: release capacity for a channel this provider did not close — a
+   * peer-initiated cooperative or unilateral close, or a lost close response.
+   * This is the release path that does not depend on who initiated the close;
+   * it requires verified settlement evidence and fails closed otherwise.
+   */
+  releaseChannel(
+    evidence: OmniaLspChannelSettlementEvidence,
+  ): Promise<OmniaLspCapacityReleaseResult>;
 }
 
 function assertAllowed(decision: OmniaLspOpenDecision): void {
@@ -146,6 +227,38 @@ function fundingInput(funding?: OmniaLspHostFunding | string): OmniaLspHostFundi
 }
 
 /**
+ * R2-LSP-6: bind a capacity-reserving quote to the identity the API layer
+ * authenticated.
+ *
+ * `request.consumerAddress` / `partyId` / `publicKeyDigest` are caller-supplied.
+ * Before this check, anyone could ask for a quote, reserve the provider's whole
+ * advertised capacity for the quote TTL, and never redeem it — a cheap denial of
+ * service for every real consumer. Redemption already required the bound
+ * consumer (OMN-066); issuance must not reserve capital without one.
+ */
+function consumerBindingError(
+  request: OmniaLspOpenRequest,
+  consumer?: OmniaLspConsumerIdentity,
+): string | undefined {
+  if (!consumer || (!consumer.address && !consumer.partyId && !consumer.publicKeyDigest)) {
+    return 'the authenticated consumer identity is required to reserve provider capacity';
+  }
+  if (consumer.address !== undefined && consumer.address !== request.consumerAddress) {
+    return 'consumerAddress does not match the authenticated consumer';
+  }
+  if (consumer.partyId !== undefined && consumer.partyId !== request.consumerPartyId) {
+    return 'consumerPartyId does not match the authenticated consumer';
+  }
+  if (
+    consumer.publicKeyDigest !== undefined
+    && consumer.publicKeyDigest !== request.consumerPublicKeyDigest
+  ) {
+    return 'consumerPublicKeyDigest does not match the authenticated consumer';
+  }
+  return undefined;
+}
+
+/**
  * Reference provider facade.
  *
  * It does not hold keys, open channels or broadcast. It applies policy, issues
@@ -155,6 +268,10 @@ function fundingInput(funding?: OmniaLspHostFunding | string): OmniaLspHostFundi
 export function createOmniaLspProvider(config: OmniaLspProviderConfig): OmniaLspProvider {
   const now = config.now ?? Date.now;
   const ledger = config.quoteLedger ?? createMemoryQuoteLedger();
+  // R2-LSP-3: one confirmation in the default policy; embedders that need a
+  // settlement depth can raise it and are expected to check depth again inside
+  // `verifyCloseEvidence`.
+  const minCloseConfirmations = config.minCloseConfirmations ?? 1;
   let quoteCounter = 0;
 
   // R2-LSP-2: serialise "read outstanding, then reserve" so concurrent quotes
@@ -191,8 +308,17 @@ export function createOmniaLspProvider(config: OmniaLspProviderConfig): OmniaLsp
     };
   }
 
-  async function quote(request: OmniaLspOpenRequest): Promise<OmniaLspOpenQuote> {
+  async function quote(
+    request: OmniaLspOpenRequest,
+    options?: OmniaLspOpenQuoteOptions,
+  ): Promise<OmniaLspOpenQuote> {
     const issuedAt = now();
+    // R2-LSP-6: a quote reserves capacity, so it needs an authenticated
+    // consumer for the same reason redemption does (OMN-066).
+    if (config.requireConsumerBinding !== false) {
+      const binding = consumerBindingError(request, options?.consumer);
+      if (binding) throw new Error(`Quote rejected: ${binding}`);
+    }
     const decision = evaluateOpenRequest(config.manifest, request, config.policy, issuedAt);
     assertAllowed(decision);
 
@@ -212,6 +338,12 @@ export function createOmniaLspProvider(config: OmniaLspProviderConfig): OmniaLsp
     // Two concurrent quotes otherwise both see the pre-reservation total, both
     // pass, and their sum exceeds the advertised capacity.
     return withReservationLock(async () => {
+      // R2-LSP-6: a durable ledger only reclaims expired and released records
+      // when it is asked to, and nothing ever asked. Prune under the lock before
+      // measuring, so a TTL that has already elapsed cannot keep counting (or
+      // keep occupying durable rows) against a new reservation.
+      await ledger.prune(issuedAt);
+
       // Outstanding reservations count against the same capacity the manifest
       // advertises, so concurrent quotes cannot collectively exceed it (OMN-068).
       if (decision.asset) {
@@ -223,6 +355,19 @@ export function createOmniaLspProvider(config: OmniaLspProviderConfig): OmniaLsp
         if (!hasCapacity(decision.asset, request.direction, outstanding + remote.units)) {
           throw new Error(
             'Open request rejected: provider capacity is exhausted by outstanding quotes',
+          );
+        }
+        // R2-LSP-10: `availableProviderFunds` is provider-wide. The per-request
+        // check in admission passes for every 400-unit request against 1000
+        // spendable units; only this aggregate stops the third.
+        const funds = checkAvailableProviderFunds(
+          config.policy ?? {},
+          outstanding,
+          remote.units,
+        );
+        if (!funds.ok) {
+          throw new Error(
+            `Open request rejected: ${funds.error} (outstanding reservations count against availableProviderFunds)`,
           );
         }
       }
@@ -272,12 +417,98 @@ export function createOmniaLspProvider(config: OmniaLspProviderConfig): OmniaLsp
     if (result?.success === true && typeof result.channelId === 'string') {
       // OMN-148: the commitment becomes real here; keep it counting until the
       // channel closes.
-      await ledger.commit?.(quote.quoteId, result.channelId, now());
+      await ledger.commit(quote.quoteId, result.channelId, now());
     } else if (result?.success !== true) {
       // Nothing was funded, so the capacity goes back rather than being burned.
       await ledger.release(quote.quoteId, now());
     }
     return result;
+  }
+
+  /**
+   * R2-LSP-3 / R2-LSP-4: the single capacity-release gate.
+   *
+   * Every release — the provider's own close, a peer-initiated close seen by an
+   * operator, or a lost close response — passes through here, and nothing is
+   * released unless the settlement evidence is well formed, deep enough and
+   * approved by the injected chain verifier. The two failure modes this closes:
+   *
+   *  - a host `{ success: true }` is a local status flip, not proof that capital
+   *    moved, so releasing on it can hand the same capacity to a second
+   *    consumer while the first channel still holds the provider's funds;
+   *  - without a release path that ignores who initiated the close, a
+   *    peer-initiated close leaves the reservation committed forever.
+   *
+   * It fails closed on every missing piece: no evidence, no verifier, a
+   * verifier that throws, or a ledger that cannot release by channel.
+   */
+  async function releaseChannelCapacity(
+    evidence: OmniaLspChannelSettlementEvidence | undefined,
+  ): Promise<OmniaLspCapacityReleaseResult> {
+    if (!evidence || typeof evidence.channelId !== 'string' || evidence.channelId.trim() === '') {
+      return {
+        released: false,
+        error: 'no channel settlement evidence was supplied',
+        errorCode: 'EVIDENCE_MISSING',
+      };
+    }
+    if (
+      typeof evidence.settlementTxId !== 'string'
+      || evidence.settlementTxId.trim() === ''
+    ) {
+      return {
+        released: false,
+        error: 'settlement evidence has no settlementTxId',
+        errorCode: 'EVIDENCE_INVALID',
+      };
+    }
+    if (
+      !Number.isInteger(evidence.confirmations)
+      || evidence.confirmations < minCloseConfirmations
+    ) {
+      return {
+        released: false,
+        error: `settlement evidence has ${String(evidence.confirmations)} confirmation(s), policy requires ${minCloseConfirmations}`,
+        errorCode: 'EVIDENCE_UNCONFIRMED',
+      };
+    }
+    if (!config.verifyCloseEvidence) {
+      return {
+        released: false,
+        error: 'no close-evidence verifier is configured, so settlement cannot be established',
+        errorCode: 'EVIDENCE_UNVERIFIED',
+      };
+    }
+    let verified = false;
+    try {
+      verified = await config.verifyCloseEvidence(evidence);
+    } catch (error) {
+      return {
+        released: false,
+        error: `close evidence could not be verified: ${error instanceof Error ? error.message : String(error)}`,
+        errorCode: 'EVIDENCE_UNVERIFIED',
+      };
+    }
+    if (!verified) {
+      return {
+        released: false,
+        error: 'close evidence was rejected by the verifier',
+        errorCode: 'EVIDENCE_REJECTED',
+      };
+    }
+
+    // R2-LSP-4: a ledger that cannot release by channel would otherwise report
+    // a successful release while the commitment stays counted (the R2-LSP-8
+    // silent-never-release shape). Fail closed and say so instead.
+    if (typeof ledger.releaseChannel !== 'function') {
+      return {
+        released: false,
+        error: 'the quote ledger cannot release capacity by channel',
+        errorCode: 'LEDGER_RELEASE_UNSUPPORTED',
+      };
+    }
+    await ledger.releaseChannel(evidence.channelId, now());
+    return { released: true };
   }
 
   return {
@@ -291,8 +522,8 @@ export function createOmniaLspProvider(config: OmniaLspProviderConfig): OmniaLsp
 
     quote,
 
-    async open(request, funding) {
-      const issued = await quote(request);
+    async open(request, funding, options) {
+      const issued = await quote(request, options);
       return redeem(issued, funding);
     },
 
@@ -358,15 +589,52 @@ export function createOmniaLspProvider(config: OmniaLspProviderConfig): OmniaLsp
       return redeem(quote, funding);
     },
 
-    async close(channelId) {
+    async close(channelId, evidence) {
       if (!config.host.closeChannel) {
         return reject('Host does not implement closeChannel', 'UNSUPPORTED');
       }
       const result = await config.host.closeChannel(channelId);
-      if (result?.success === true) {
-        await ledger.releaseChannel?.(channelId, now());
+      // A failed close proves nothing either way; leave the reservation alone.
+      if (result?.success !== true) return result;
+
+      // R2-LSP-3: `success` is the host's local status flip. Capacity is only
+      // freed against settlement evidence — supplied by the caller or reported
+      // by the host — and only after `releaseChannelCapacity` verifies it.
+      const settlement = evidence ?? result.settlement;
+      if (!settlement) {
+        return {
+          ...result,
+          capacityReleased: false,
+          capacityReleaseError:
+            'NO_SETTLEMENT_EVIDENCE: the host closed the channel locally but reported no settlement transaction',
+        };
       }
-      return result;
+      if (settlement.channelId !== channelId) {
+        return {
+          ...result,
+          capacityReleased: false,
+          capacityReleaseError:
+            `EVIDENCE_CHANNEL_MISMATCH: evidence is for ${settlement.channelId}, not ${channelId}`,
+        };
+      }
+      const release = await releaseChannelCapacity(settlement);
+      return {
+        ...result,
+        capacityReleased: release.released,
+        ...(release.released
+          ? {}
+          : { capacityReleaseError: `${release.errorCode}: ${release.error}` }),
+      };
+    },
+
+    /**
+     * R2-LSP-4: the peer-initiated release path. A cooperative or unilateral
+     * close the provider did not perform still frees the channel's capital on
+     * chain; without this method the reservation stayed committed for the
+     * lifetime of the ledger.
+     */
+    releaseChannel(evidence) {
+      return releaseChannelCapacity(evidence);
     },
   };
 }

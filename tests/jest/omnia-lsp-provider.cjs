@@ -17,6 +17,9 @@ module.exports = {
   moduleNameMapper: {
     '^@totemsdk/omnia-lsp$': '<rootDir>/packages/omnia-lsp/src/index.ts',
     '^@totemsdk/core$': '<rootDir>/packages/core/src/index.ts',
+    '^@totemsdk/storage$': '<rootDir>/packages/storage/src/index.ts',
+    '^@totemsdk/storage/memory$': '<rootDir>/packages/storage/src/adapters/memory-store.ts',
+    '^@totemsdk/storage/(.*)$': '<rootDir>/packages/storage/src/$1',
     '^(\\.{1,2}/.*)\\.js$': '$1',
   },
 };

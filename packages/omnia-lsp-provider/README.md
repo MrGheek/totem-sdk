@@ -43,6 +43,72 @@ const decision = provider.evaluate({
 });
 ```
 
+### Quotes reserve capacity, so they need the authenticated consumer
+
+`quote()` and `open()` reserve the provider-side amount until the quote expires
+or the channel closes. Pass the identity your API layer authenticated; without
+one both fail closed (`Quote rejected: the authenticated consumer identity is
+required to reserve provider capacity`) so an anonymous caller cannot squat the
+advertised capacity for a quote TTL. `openQuote()` has always required the same
+identity. Set `requireConsumerBinding: false` only behind a caller that has
+already authenticated the consumer.
+
+```ts
+await provider.quote(request, { consumer: { partyId: session.partyId } });
+await provider.open(request, funding, { consumer: { partyId: session.partyId } });
+```
+
+### Releasing capacity requires settlement evidence
+
+A host `closeChannel` result of `{ success: true }` is a local status flip, not
+proof that the capital moved, so it does not release capacity. Configure
+`verifyCloseEvidence` (normally a chain lookup) and pass `minCloseConfirmations`
+if one confirmation is not enough:
+
+```ts
+const provider = createOmniaLspProvider({
+  manifest,
+  host,
+  signQuote,
+  verifyCloseEvidence: async ({ settlementTxId, confirmations }) =>
+    (await chain.confirmations(settlementTxId)) >= confirmations,
+});
+
+// The host may report the settlement it observed…
+const closed = await provider.close('0xchannel');
+if (closed.success && !closed.capacityReleased) {
+  // …or your operator can supply it later. Capacity is still committed.
+}
+
+// A peer-initiated close the provider never performed:
+await provider.releaseChannel({
+  channelId: '0xchannel',
+  settlementTxId: '0x…',
+  confirmations: 3,
+});
+```
+
+`releaseChannel` is the release path that does not depend on who initiated the
+close. Both paths fail closed: no verifier, too few confirmations, a verifier
+that rejects or throws, evidence for another channel, or a ledger that cannot
+release by channel all leave the reservation committed and report an error code.
+
+### Durable capacity accounting
+
+The default quote ledger is in-process. Inject `createStorageQuoteLedger` to
+keep reservations, the quote→channel binding and the release path across a
+restart, on top of any CAS-capable `@totemsdk/storage` adapter:
+
+```ts
+import { createStorageQuoteLedger } from '@totemsdk/omnia-lsp-provider';
+import { SqliteStore } from '@totemsdk/storage/sqlite';
+
+const quoteLedger = createStorageQuoteLedger({ adapter: new SqliteStore(dbPath) });
+```
+
+It requires a durable acknowledgement and CAS by default and refuses a
+`MemoryStore` unless you explicitly pass `requireAckMode: 'volatile'` for tests.
+
 ## omnia-host adapter
 
 `createOmniaHostProviderHost` adapts an `omnia-host` method registry:

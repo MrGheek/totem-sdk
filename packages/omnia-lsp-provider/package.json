@@ -30,7 +30,8 @@
   ],
   "dependencies": {
     "@totemsdk/core": "workspace:^",
-    "@totemsdk/omnia-lsp": "workspace:^"
+    "@totemsdk/omnia-lsp": "workspace:^",
+    "@totemsdk/storage": "workspace:^"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

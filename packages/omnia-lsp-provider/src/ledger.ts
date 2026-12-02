@@ -53,13 +53,23 @@ export interface OmniaLspQuoteLedger {
    * OMN-148: bind a redeemed reservation to the channel it funded. A committed
    * reservation keeps counting toward capacity until that channel closes.
    */
-  commit?(quoteId: string, channelId: string, now?: number): Promise<void> | void;
-  /** Release the reservation bound to a closed channel. */
-  releaseChannel?(channelId: string, now?: number): Promise<void> | void;
+  commit(quoteId: string, channelId: string, now?: number): Promise<void> | void;
+  /**
+   * R2-LSP-3 / R2-LSP-4: release the reservation bound to a closed channel.
+   * Required, not optional: a ledger that cannot do this would silently keep
+   * capacity committed after the provider proved the channel settled, which is
+   * the leak `releaseChannel` exists to close. Callers fail closed when it is
+   * missing (the facade checks at runtime as well as at the type level).
+   */
+  releaseChannel(channelId: string, now?: number): Promise<void> | void;
   /** Sum of live reservations for a token and provider, in integer units. */
   outstanding(tokenId: string, providerId: string, now?: number): Promise<bigint> | bigint;
-  /** Optional: drop final or expired entries. */
-  prune?(now?: number): Promise<void> | void;
+  /**
+   * R2-LSP-6: drop final or expired entries. Required, not optional: a durable
+   * ledger only reclaims expired reservations here, and the facade calls it
+   * before every reservation so an elapsed TTL cannot keep squatting rows.
+   */
+  prune(now?: number): Promise<void> | void;
 }
 
 /**

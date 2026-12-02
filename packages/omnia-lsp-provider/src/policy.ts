@@ -49,9 +49,43 @@ export interface OmniaLspProviderPolicy {
   minProviderScore?: number;
   /**
    * Spendable provider funds for the requested asset, decimal units. When set,
-   * the provider-side contribution must fit inside it (OMN-067).
+   * the provider-side contribution must fit inside it (OMN-067) and the sum of
+   * every outstanding reservation must fit inside it too (R2-LSP-10): this is a
+   * provider-wide ceiling, not a per-request one.
    */
   availableProviderFunds?: string;
+}
+
+export interface OmniaLspProviderFundsCheck {
+  ok: boolean;
+  error?: string;
+}
+
+/**
+ * R2-LSP-10: apply `availableProviderFunds` to the capital already promised.
+ *
+ * OMN-148 made a redeemed quote count against the manifest's advertised
+ * capacity, but `availableProviderFunds` was still evaluated per request, so a
+ * provider with 1000 spendable units accepted any number of 400-unit opens as
+ * long as each one, read alone, fit inside 1000. The ceiling has to be compared
+ * against `outstanding + amount`, where `outstanding` is the same aggregate the
+ * capacity check uses. Callers pass `outstandingUnits: 0n` when they only want
+ * the per-request check (the admission policy has no ledger).
+ */
+export function checkAvailableProviderFunds(
+  policy: OmniaLspProviderPolicy,
+  outstandingUnits: bigint,
+  amountUnits: bigint,
+): OmniaLspProviderFundsCheck {
+  if (policy.availableProviderFunds === undefined) return { ok: true };
+  const available = parseDecimalUnits(policy.availableProviderFunds, { allowZero: true });
+  if (!available.ok) {
+    return { ok: false, error: `availableProviderFunds: ${available.error}` };
+  }
+  if (outstandingUnits + amountUnits > available.units) {
+    return { ok: false, error: 'provider-side amount exceeds the provider available funds' };
+  }
+  return { ok: true };
 }
 
 function hasCapacity(asset: OmniaLspAsset, direction: OmniaLspDirection, amount: bigint): boolean {
@@ -143,13 +177,13 @@ export function evaluateOpenRequest(
       errors.push('insufficient capacity for the provider contribution in the requested direction');
     }
 
-    if (remote.ok && policy.availableProviderFunds !== undefined) {
-      const available = parseDecimalUnits(policy.availableProviderFunds, { allowZero: true });
-      if (!available.ok) {
-        errors.push(`availableProviderFunds: ${available.error}`);
-      } else if (remote.units > available.units) {
-        errors.push('provider-side amount exceeds the provider available funds');
-      }
+    if (remote.ok) {
+      // R2-LSP-10: admission can only apply the per-request half of the ceiling
+      // because it has no ledger. `quote()` re-checks the aggregate (outstanding
+      // reservations plus this one) before it reserves, which is the real
+      // provider-wide guarantee.
+      const funds = checkAvailableProviderFunds(policy, 0n, remote.units);
+      if (!funds.ok) errors.push(funds.error!);
     }
 
     if (local.ok && remote.ok) {

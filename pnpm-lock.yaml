@@ -1572,6 +1572,9 @@ importers:
       '@totemsdk/omnia-lsp':
         specifier: workspace:^
         version: link:../omnia-lsp
+      '@totemsdk/storage':
+        specifier: workspace:^
+        version: link:../storage
     devDependencies:
       '@types/node':
         specifier: ^20.0.0

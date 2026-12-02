@@ -1,5 +1,6 @@
 import type { OmniaLspManifest } from './manifest.js';
-import { parseDecimalUnits } from './decimal.js';
+import { applyBpsUnits, parseDecimalUnits } from './decimal.js';
+import { computeOpenFees, DEFAULT_FEE_BASIS } from './fees.js';
 
 export type OmniaLspDirection = 'send' | 'receive' | 'both';
 
@@ -68,8 +69,23 @@ function hasCapacity(candidate: OmniaLspCandidate, direction: OmniaLspDirection,
   return gte(candidate.inboundCapacity, amount) && gte(candidate.outboundCapacity, amount);
 }
 
-function openFeeBps(manifest: OmniaLspManifest): number {
-  return manifest.fees.openBps ?? 0;
+/**
+ * R2-LSP-5: the open fee a candidate would actually charge for `amount`.
+ *
+ * The old helper returned `fees.openBps ?? 0`, so a manifest that priced with
+ * `openFlat` presented as 0 bps: it passed every `maxOpenFeeBps` ceiling and
+ * won every fee tiebreak against providers that charged an honest percentage.
+ * The shared schedule resolves flat and percentage fees into one atom amount
+ * (`total` basis, the same basis quotes and admission use), so both forms are
+ * compared as the consumer would pay them.
+ */
+function openFeeUnits(manifest: OmniaLspManifest, amount: string): bigint | undefined {
+  const fees = computeOpenFees(
+    manifest,
+    { localAmount: amount, remoteAmount: '0' },
+    DEFAULT_FEE_BASIS,
+  );
+  return fees.ok ? fees.schedule.openFeeUnits : undefined;
 }
 
 function uptimeBps(candidate: OmniaLspCandidate): number {
@@ -79,16 +95,22 @@ function uptimeBps(candidate: OmniaLspCandidate): number {
 function compareCandidates(
   a: OmniaLspRankedProvider,
   b: OmniaLspRankedProvider,
-  direction: OmniaLspDirection,
+  request: OmniaLspRankingRequest,
 ): number {
   if (a.score !== b.score) return b.score - a.score;
 
-  const feeA = openFeeBps(a.candidate.manifest);
-  const feeB = openFeeBps(b.candidate.manifest);
-  if (feeA !== feeB) return feeA - feeB;
+  // R2-LSP-5: compare the fee in atoms, not the bps field. Unpriceable
+  // candidates sort last (and are rejected outright when a ceiling is set).
+  const feeA = openFeeUnits(a.candidate.manifest, request.amount);
+  const feeB = openFeeUnits(b.candidate.manifest, request.amount);
+  if (feeA !== feeB) {
+    if (feeA === undefined) return 1;
+    if (feeB === undefined) return -1;
+    return feeA < feeB ? -1 : 1;
+  }
 
-  const capA = unitsOf(capacityFor(a.candidate, direction)) ?? -1n;
-  const capB = unitsOf(capacityFor(b.candidate, direction)) ?? -1n;
+  const capA = unitsOf(capacityFor(a.candidate, request.direction)) ?? -1n;
+  const capB = unitsOf(capacityFor(b.candidate, request.direction)) ?? -1n;
   if (capA !== capB) return capB > capA ? 1 : -1;
 
   const uptimeA = uptimeBps(a.candidate);
@@ -158,8 +180,17 @@ export function rankProviders(
     if (uptimeBps(candidate) < minUptime) {
       reasons.push('uptime below policy minimum');
     }
-    if (request.maxOpenFeeBps !== undefined && openFeeBps(manifest) > request.maxOpenFeeBps) {
-      reasons.push('open fee above request maximum');
+    if (request.maxOpenFeeBps !== undefined) {
+      // R2-LSP-5: the ceiling applies to the fee the candidate would charge,
+      // whatever form the manifest prices it in. Rejecting an unpriceable
+      // schedule is deliberate: it cannot be shown to obey the ceiling.
+      const amountUnits = unitsOf(request.amount);
+      const fee = openFeeUnits(manifest, request.amount);
+      if (amountUnits === undefined || fee === undefined) {
+        reasons.push('open fee cannot be priced against the request ceiling');
+      } else if (fee > applyBpsUnits(amountUnits, request.maxOpenFeeBps)) {
+        reasons.push('open fee above request maximum');
+      }
     }
 
     if (reasons.length === 0) {
@@ -172,5 +203,5 @@ export function rankProviders(
     }
   }
 
-  return ranked.sort((a, b) => compareCandidates(a, b, request.direction));
+  return ranked.sort((a, b) => compareCandidates(a, b, request));
 }
