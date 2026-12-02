@@ -69,10 +69,35 @@ export function formatDecimalUnits(units: bigint): string {
   return `${negative ? '-' : ''}${whole.toString()}${fractionText ? `.${fractionText}` : ''}`;
 }
 
+export type BpsParseResult =
+  | { ok: true; bps: number }
+  | { ok: false; error: string };
+
+/**
+ * Validate a rate supplied as basis points (R2-LSP-7).
+ *
+ * `applyBpsUnits` throws on anything that is not a whole non-negative rate, and
+ * `maxOpenFeeBps` reaches `applyBpsUnits` from three untrusted places: an open
+ * request, the consumer options of `verifyOpenQuote`, and a ranking request.
+ * Callers must be able to turn a malformed ceiling into their own structured
+ * refusal (`allowed: false` / `errors`), so the validity test lives here and the
+ * throwing `applyBpsUnits` is built on top of it — one definition, not two.
+ */
+export function parseBps(value: unknown, label = 'basis points'): BpsParseResult {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return { ok: false, error: `${label} must be a finite number, got ${String(value)}` };
+  }
+  if (!Number.isInteger(value) || value < 0) {
+    return { ok: false, error: `${label} must be a non-negative integer, got ${String(value)}` };
+  }
+  return { ok: true, bps: value };
+}
+
 /** Whole-number basis points of an integer-unit amount, floored. */
 export function applyBpsUnits(units: bigint, bps: number): bigint {
-  if (!Number.isInteger(bps) || bps < 0) {
-    throw new Error(`basis points must be a non-negative integer, got ${bps}`);
+  const parsed = parseBps(bps);
+  if (!parsed.ok) {
+    throw new Error(`basis points must be a non-negative integer, got ${String(bps)}`);
   }
-  return (units * BigInt(bps)) / 10_000n;
+  return (units * BigInt(parsed.bps)) / 10_000n;
 }

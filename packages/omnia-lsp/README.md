@@ -80,6 +80,18 @@ Ranking is a policy filter plus a stable sort. It treats capacity as a hint, not
 reservation. Callers MUST verify the manifest signature and identity binding
 before ranking.
 
+### Rate ceilings cover every fee charged at open
+
+`maxOpenFeeBps` bounds the total the consumer pays at open, so a lease fee
+counts against it: comparing the opening percentage alone let a `leaseBps`
+schedule sit outside every ceiling (R2-LSP-12). The ceiling is a whole
+non-negative rate — a fractional value is refused as a policy reason rather than
+throwing out of the ranker or `verifyOpenQuote` (R2-LSP-7).
+
+An advertised capacity of `"0"` is a valid quantity meaning "nothing available
+in this direction"; it is filtered for sufficiency only on the side the
+requested direction draws on (R2-LSP-11).
+
 ## Test vectors
 
 `test-vectors/` contains canonical valid and invalid manifest/quote fixtures for

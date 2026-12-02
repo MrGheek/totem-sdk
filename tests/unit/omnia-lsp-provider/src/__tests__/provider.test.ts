@@ -108,6 +108,9 @@ describe('provider facade', () => {
       host,
       signQuote: () => '0xsigned',
       requireConsumerBinding: false,
+      // R2-LSP-9: `open()` now redeems through the same gate as `openQuote()`,
+      // so it needs a quote verifier too.
+      verifyQuoteSignature: () => true,
     });
 
     const quote = await provider.quote(baseRequest);
@@ -147,6 +150,8 @@ describe('provider facade', () => {
       signQuote: () => '0xsigned',
       requireConsumerBinding: false,
       verifyCloseEvidence: ({ confirmations }) => confirmations >= 1,
+      // R2-LSP-9: `open()` verifies the quote it issued before funding it.
+      verifyQuoteSignature: () => true,
     });
     const request = { ...baseRequest, localAmount: '500', remoteAmount: '500' };
 
@@ -189,6 +194,7 @@ describe('provider facade', () => {
       host,
       signQuote: () => '0xsigned',
       requireConsumerBinding: false,
+      verifyQuoteSignature: () => true,
     });
 
     const result = await provider.open(baseRequest);
@@ -207,6 +213,7 @@ describe('provider facade', () => {
       host,
       signQuote: () => '0xsigned',
       requireConsumerBinding: false,
+      verifyQuoteSignature: () => true,
     });
 
     await provider.open(baseRequest, {
@@ -376,6 +383,68 @@ describe('OMN-072 fees are bounded and priced on an explicit basis', () => {
   });
 });
 
+// ─────────────────────────────────────────────────────────────────────────────
+// R2-LSP-7 / R2-LSP-12 — admission's rate ceiling is untrusted and complete
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('R2-LSP-7 a fractional request rate ceiling cannot throw out of admission', () => {
+  test('a fractional maxOpenFeeBps returns a decision error', () => {
+    // OMN-212 fixed the manifest side (isBps requires an integer) but the
+    // caller-supplied ceiling still reached the throwing applyBpsUnits, so the
+    // documented `allowed: false` became an exception (R2-LSP-7 residual).
+    const decision = evaluateOpenRequest(
+      manifestWith({ fees: { openBps: 100 } }),
+      { ...baseRequest, maxOpenFeeBps: 12.5 },
+      {},
+      NOW,
+    );
+    expect(decision.allowed).toBe(false);
+    expect(decision.errors.join(' ')).toMatch(/maxOpenFeeBps/);
+    expect(decision.errors.join(' ')).toMatch(/integer/);
+  });
+
+  test('an integer ceiling inside the fee still admits', () => {
+    const decision = evaluateOpenRequest(
+      manifestWith({ fees: { openBps: 100 } }),
+      { ...baseRequest, maxOpenFeeBps: 100 },
+      {},
+      NOW,
+    );
+    expect(decision).toMatchObject({ allowed: true, errors: [] });
+  });
+});
+
+describe('R2-LSP-12 admission counts the lease fee against the rate ceiling', () => {
+  const leaseManifest = manifestWith({
+    fees: { openBps: 0, leaseBps: 100 },
+    terms: { ...manifest().terms, lease: true },
+  });
+  const leaseRequest = { ...baseRequest, lease: true, remoteAmount: '300' };
+
+  test('a lease fee above the rate ceiling is refused', () => {
+    // 10 bps of the 400-unit basis is 0.4; the lease alone is 4. Admission
+    // compared openFeeUnits (0), so the lease sat outside every ceiling.
+    const decision = evaluateOpenRequest(
+      leaseManifest,
+      { ...leaseRequest, maxOpenFeeBps: 10 },
+      {},
+      NOW,
+    );
+    expect(decision.allowed).toBe(false);
+    expect(decision.errors.join(' ')).toMatch(/maximum rate/);
+  });
+
+  test('a lease fee inside the rate ceiling is admitted', () => {
+    const decision = evaluateOpenRequest(
+      leaseManifest,
+      { ...leaseRequest, maxOpenFeeBps: 100 },
+      {},
+      NOW,
+    );
+    expect(decision).toMatchObject({ allowed: true, errors: [] });
+  });
+});
+
 describe('OMN-068 quotes reserve provider capacity', () => {
   test('concurrent quotes cannot collectively exceed the manifest capacity', async () => {
     const { provider, host } = testProvider();
@@ -506,6 +575,89 @@ describe('OMN-066 openQuote authenticates, binds and re-applies policy', () => {
     expect(result.success).toBe(false);
     expect(result.errorCode).toBe('QUOTE_POLICY_REJECTED');
     expect(result.error).toMatch(/available funds/);
+    expect(host.openChannel).not.toHaveBeenCalled();
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// R2-LSP-9 — open() must not bypass the redemption gate openQuote() enforces
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('R2-LSP-9 open() redeems through the same gate as openQuote()', () => {
+  test('open() refuses the authenticated-consumer gap', async () => {
+    // The binding half of the finding is closed at issuance (R2-LSP-6): with
+    // the default `requireConsumerBinding` and no consumer, `open()` cannot
+    // reserve capacity, so it cannot reach the host either.
+    const host = {
+      openChannel: jest.fn(async () => ({ success: true, channelId: '0xchannel' })),
+    };
+    const provider = createOmniaLspProvider({
+      manifest: manifest(),
+      host,
+      signQuote: signWithHash,
+      verifyQuoteSignature: verifyHash,
+      now: () => NOW,
+      quoteLedger: createMemoryQuoteLedger(),
+    });
+
+    await expect(provider.open(baseRequest, '0xcoin')).rejects.toThrow(/authenticated consumer/);
+    expect(host.openChannel).not.toHaveBeenCalled();
+  });
+
+  test('open() does not fund a channel against a quote it cannot verify', async () => {
+    // The remaining half: open() issued and immediately redeemed, so it never
+    // verified the signature/terms (or re-applied policy) that openQuote()
+    // checks. A signer that produces a signature this provider's verifier
+    // rejects still funded a channel — the OMN-066 authorization boundary was
+    // missing on exactly the path that mints and spends capacity in one call.
+    const host = {
+      openChannel: jest.fn(async () => ({ success: true, channelId: '0xchannel' })),
+    };
+    const provider = createOmniaLspProvider({
+      manifest: manifest(),
+      host,
+      signQuote: () => '0xsignature-over-something-else',
+      verifyQuoteSignature: verifyHash,
+      requireConsumerBinding: false,
+      now: () => NOW,
+      quoteLedger: createMemoryQuoteLedger(),
+    });
+
+    const result = await provider.open(baseRequest, '0xcoin');
+    expect(result.success).toBe(false);
+    expect(result.errorCode).toBe('QUOTE_INVALID');
+    expect(result.error).toMatch(/signature does not verify/);
+    expect(host.openChannel).not.toHaveBeenCalled();
+  });
+
+  test('open() applies the redemption-time policy re-check', async () => {
+    // The quote is issued and redeemed in one call, but the await between them
+    // is enough for policy to change (an operator can lower the funds ceiling).
+    // open() used to fund regardless because it skipped the gate.
+    const host = {
+      openChannel: jest.fn(async () => ({ success: true, channelId: '0xchannel' })),
+    };
+    const policy: { availableProviderFunds?: string } = {};
+    const provider = createOmniaLspProvider({
+      manifest: manifest(),
+      host,
+      policy,
+      signQuote: signWithHash,
+      // The ceiling drops while the quote is being verified at redemption:
+      // only the redemption gate ever calls this verifier, so the change lands
+      // between redemption's verification and its policy re-check.
+      verifyQuoteSignature: (input) => {
+        policy.availableProviderFunds = '10';
+        return verifyHash(input);
+      },
+      requireConsumerBinding: false,
+      now: () => NOW,
+      quoteLedger: createMemoryQuoteLedger(),
+    });
+
+    const result = await provider.open(baseRequest, '0xcoin');
+    expect(result.success).toBe(false);
+    expect(result.errorCode).toBe('QUOTE_POLICY_REJECTED');
     expect(host.openChannel).not.toHaveBeenCalled();
   });
 });

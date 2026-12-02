@@ -22,7 +22,10 @@ import { createOmniaLspProvider } from '@totemsdk/omnia-lsp-provider';
 
 const provider = createOmniaLspProvider({
   manifest,
-  signQuote: (quote) => signWithProviderIdentity(quote),
+  signQuote: (quote, payload) => signWithProviderIdentity(payload),
+  // `open()` and `openQuote()` fund a channel only against a quote they can
+  // verify, so the provider's public key verifier is required for both.
+  verifyQuoteSignature: (input) => verifyProviderSignature(input),
   host: {
     async openChannel({ quote, fundingCoinId }) {
       return openChannelWithOmniaHost({ quote, fundingCoinId });
@@ -57,6 +60,24 @@ already authenticated the consumer.
 await provider.quote(request, { consumer: { partyId: session.partyId } });
 await provider.open(request, funding, { consumer: { partyId: session.partyId } });
 ```
+
+### One redemption gate for `open()` and `openQuote()`
+
+`open()` issues and redeems a quote in one call, but it does not skip the
+checks `openQuote()` performs: expiry, the provider identity binding, signature
+and terms verification (`verifyQuoteSignature`), and the redemption-time policy
+re-check all run on both paths (R2-LSP-9). A provider whose signer produces a
+signature its own verifier rejects funds nothing — the channel is only opened
+against a quote that verifies. Configure `verifyQuoteSignature` for either
+method; without it, redemption fails closed (`QUOTE_INVALID`).
+
+### The quote ledger contract is checked at construction
+
+`commit`, `releaseChannel` and `prune` are required of every
+`OmniaLspQuoteLedger`. The facade also checks them at runtime and refuses to
+construct with a ledger that lacks them, naming the missing methods (R2-LSP-8):
+a pre-OMN-148 store would otherwise never release a settled channel, or throw
+after a channel was already funded.
 
 ### Releasing capacity requires settlement evidence
 

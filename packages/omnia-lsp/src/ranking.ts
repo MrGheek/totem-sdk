@@ -1,5 +1,5 @@
 import type { OmniaLspManifest } from './manifest.js';
-import { applyBpsUnits, parseDecimalUnits } from './decimal.js';
+import { applyBpsUnits, parseBps, parseDecimalUnits } from './decimal.js';
 import { computeOpenFees, DEFAULT_FEE_BASIS } from './fees.js';
 
 export type OmniaLspDirection = 'send' | 'receive' | 'both';
@@ -41,14 +41,33 @@ export interface OmniaLspRankedProvider {
   reasons: string[];
 }
 
-function unitsOf(value: string): bigint | undefined {
-  const parsed = parseDecimalUnits(value);
+/**
+ * Parse a capacity/amount quantity (R2-LSP-11).
+ *
+ * `"0"` is a legitimate advertisement — "nothing available in this direction" —
+ * and `parseDecimalUnits` rejects zero by default. Validating capacity with
+ * `unitsOf` therefore classified an honest `"0"` as malformed and dropped the
+ * provider with `invalid capacity`, including for a direction that only reads
+ * the *other* side of its advertisement. Zero stays legal here; the capacity
+ * comparison then decides sufficiency for the direction actually requested.
+ */
+function quantityUnits(value: string): bigint | undefined {
+  const parsed = parseDecimalUnits(value, { allowZero: true });
   return parsed.ok ? parsed.units : undefined;
 }
 
+/** The candidate capacity fields the requested direction actually depends on. */
+function requiredCapacitySides(
+  direction: OmniaLspDirection,
+): Array<'inboundCapacity' | 'outboundCapacity'> {
+  if (direction === 'send') return ['outboundCapacity'];
+  if (direction === 'receive') return ['inboundCapacity'];
+  return ['inboundCapacity', 'outboundCapacity'];
+}
+
 function gte(a: string, b: string): boolean {
-  const left = unitsOf(a);
-  const right = unitsOf(b);
+  const left = quantityUnits(a);
+  const right = quantityUnits(b);
   return left !== undefined && right !== undefined && left >= right;
 }
 
@@ -70,22 +89,28 @@ function hasCapacity(candidate: OmniaLspCandidate, direction: OmniaLspDirection,
 }
 
 /**
- * R2-LSP-5: the open fee a candidate would actually charge for `amount`.
+ * R2-LSP-5 / R2-LSP-12: the opening fee a candidate would actually charge.
  *
  * The old helper returned `fees.openBps ?? 0`, so a manifest that priced with
  * `openFlat` presented as 0 bps: it passed every `maxOpenFeeBps` ceiling and
  * won every fee tiebreak against providers that charged an honest percentage.
  * The shared schedule resolves flat and percentage fees into one atom amount
  * (`total` basis, the same basis quotes and admission use), so both forms are
- * compared as the consumer would pay them.
+ * compared as the consumer would pay them. A lease-requiring request also pays
+ * `leaseBps` at open, so `lease` folds that component in — leaving it out let a
+ * lease fee sit outside the rate ceiling (R2-LSP-12).
  */
-function openFeeUnits(manifest: OmniaLspManifest, amount: string): bigint | undefined {
+function chargedFeeUnits(
+  manifest: OmniaLspManifest,
+  amount: string,
+  lease = false,
+): bigint | undefined {
   const fees = computeOpenFees(
     manifest,
-    { localAmount: amount, remoteAmount: '0' },
+    { localAmount: amount, remoteAmount: '0', lease },
     DEFAULT_FEE_BASIS,
   );
-  return fees.ok ? fees.schedule.openFeeUnits : undefined;
+  return fees.ok ? fees.schedule.totalFeeUnits : undefined;
 }
 
 function uptimeBps(candidate: OmniaLspCandidate): number {
@@ -101,16 +126,17 @@ function compareCandidates(
 
   // R2-LSP-5: compare the fee in atoms, not the bps field. Unpriceable
   // candidates sort last (and are rejected outright when a ceiling is set).
-  const feeA = openFeeUnits(a.candidate.manifest, request.amount);
-  const feeB = openFeeUnits(b.candidate.manifest, request.amount);
+  const lease = request.requireLease === true;
+  const feeA = chargedFeeUnits(a.candidate.manifest, request.amount, lease);
+  const feeB = chargedFeeUnits(b.candidate.manifest, request.amount, lease);
   if (feeA !== feeB) {
     if (feeA === undefined) return 1;
     if (feeB === undefined) return -1;
     return feeA < feeB ? -1 : 1;
   }
 
-  const capA = unitsOf(capacityFor(a.candidate, request.direction)) ?? -1n;
-  const capB = unitsOf(capacityFor(b.candidate, request.direction)) ?? -1n;
+  const capA = quantityUnits(capacityFor(a.candidate, request.direction)) ?? -1n;
+  const capB = quantityUnits(capacityFor(b.candidate, request.direction)) ?? -1n;
   if (capA !== capB) return capB > capA ? 1 : -1;
 
   const uptimeA = uptimeBps(a.candidate);
@@ -155,8 +181,9 @@ export function rankProviders(
     }
 
     if (
-      unitsOf(candidate.inboundCapacity) === undefined
-      || unitsOf(candidate.outboundCapacity) === undefined
+      requiredCapacitySides(request.direction).some(
+        (side) => quantityUnits(candidate[side]) === undefined,
+      )
     ) {
       reasons.push('invalid capacity');
     } else if (!hasCapacity(candidate, request.direction, request.amount)) {
@@ -184,11 +211,17 @@ export function rankProviders(
       // R2-LSP-5: the ceiling applies to the fee the candidate would charge,
       // whatever form the manifest prices it in. Rejecting an unpriceable
       // schedule is deliberate: it cannot be shown to obey the ceiling.
-      const amountUnits = unitsOf(request.amount);
-      const fee = openFeeUnits(manifest, request.amount);
-      if (amountUnits === undefined || fee === undefined) {
+      // R2-LSP-7: a fractional ceiling is malformed input, not a reason to
+      // throw out of `rankProviders`; every candidate is refused instead.
+      // R2-LSP-12: the ceiling covers the lease component too.
+      const rate = parseBps(request.maxOpenFeeBps, 'maxOpenFeeBps');
+      const amountUnits = quantityUnits(request.amount);
+      const fee = chargedFeeUnits(manifest, request.amount, request.requireLease === true);
+      if (!rate.ok) {
+        reasons.push(rate.error);
+      } else if (amountUnits === undefined || fee === undefined) {
         reasons.push('open fee cannot be priced against the request ceiling');
-      } else if (fee > applyBpsUnits(amountUnits, request.maxOpenFeeBps)) {
+      } else if (fee > applyBpsUnits(amountUnits, rate.bps)) {
         reasons.push('open fee above request maximum');
       }
     }

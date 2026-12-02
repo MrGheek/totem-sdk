@@ -47,9 +47,10 @@ export {
   LSP_DECIMAL_SCALE,
   parseDecimalUnits,
   formatDecimalUnits,
+  parseBps,
   applyBpsUnits,
 } from './decimal.js';
-export type { DecimalParseResult } from './decimal.js';
+export type { BpsParseResult, DecimalParseResult } from './decimal.js';
 
 export {
   computeOpenFees,

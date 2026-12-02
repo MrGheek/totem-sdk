@@ -2,7 +2,7 @@ import { hashCanonical } from '@totemsdk/core';
 import type { OmniaLspFeeBasis } from './fees.js';
 import type { OmniaLspManifest } from './manifest.js';
 import { computeOpenFees } from './fees.js';
-import { applyBpsUnits, parseDecimalUnits } from './decimal.js';
+import { applyBpsUnits, parseBps, parseDecimalUnits } from './decimal.js';
 
 export const OMNIA_LSP_OPEN_QUOTE_VERSION = 'omnia-lsp/open-quote/v1' as const;
 
@@ -404,10 +404,20 @@ export async function verifyOpenQuote(
       }
     }
     if (options.maxOpenFeeBps !== undefined) {
+      // R2-LSP-7: `maxOpenFeeBps` is caller-supplied and `applyBpsUnits` throws
+      // on a fractional rate, so a ceiling of `12.5` escaped the structured
+      // result as an exception at the verification boundary (the residual
+      // OMN-212 shape). Validate the rate like every other option.
+      const rate = parseBps(options.maxOpenFeeBps, 'maxOpenFeeBps');
       const basis = parseDecimalUnits(schedule.basisAmount, { allowZero: true });
-      if (!basis.ok) {
+      if (!rate.ok) {
+        errors.push(rate.error);
+      } else if (!basis.ok) {
         errors.push(`fee basis: ${basis.error}`);
-      } else if (schedule.openFeeUnits > applyBpsUnits(basis.units, options.maxOpenFeeBps)) {
+      } else if (schedule.totalFeeUnits > applyBpsUnits(basis.units, rate.bps)) {
+        // R2-LSP-12: the ceiling bounds what the consumer pays at open, which
+        // includes the lease fee. Comparing `openFeeUnits` alone let a manifest
+        // price an unbounded lease under an honest-looking open rate.
         errors.push('quoted fee exceeds the consumer rate maximum');
       }
     }

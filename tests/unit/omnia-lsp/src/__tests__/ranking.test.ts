@@ -88,3 +88,99 @@ describe('R2-LSP-5 maxOpenFeeBps bounds the fee actually charged', () => {
     expect(ranked).toHaveLength(0);
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// R2-LSP-7 — a caller-supplied rate ceiling cannot throw out of the ranker
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('R2-LSP-7 a fractional rate ceiling is a refusal, not an exception', () => {
+  test('rankProviders refuses every candidate instead of throwing', () => {
+    const good = candidate('prov-bps', { openBps: 10 });
+    // The residual OMN-212 shape: applyBpsUnits throws on 12.5, so one
+    // malformed caller option aborted discovery for the whole candidate list.
+    expect(() => rankProviders([good], { ...request, maxOpenFeeBps: 12.5 }, {}))
+      .not.toThrow();
+    expect(rankProviders([good], { ...request, maxOpenFeeBps: 12.5 }, {})).toHaveLength(0);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// R2-LSP-11 — an advertised "0" capacity is a quantity, not malformed input
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('R2-LSP-11 an advertised zero capacity is not malformed', () => {
+  /** A candidate whose two advertised sides are exactly what the test gives. */
+  function directional(inboundCapacity: string, outboundCapacity: string): OmniaLspCandidate {
+    const base = candidate('prov-directional', { openBps: 0 });
+    const asset = base.manifest.assets[0];
+    return {
+      ...base,
+      inboundCapacity,
+      outboundCapacity,
+      manifest: {
+        ...base.manifest,
+        assets: [{ ...asset, inboundCapacity, outboundCapacity }],
+      },
+    };
+  }
+
+  const providerIds = (ranked: ReturnType<typeof rankProviders>) =>
+    ranked.map((entry) => entry.candidate.manifest.providerId);
+
+  test('"0" on the unused side does not disqualify the direction that can serve', () => {
+    // A provider with no inbound room but 5000 units of outbound capacity is a
+    // valid send-direction provider. Validating both sides with a parser that
+    // rejects zero dropped it with `invalid capacity` (OMN-182 regression).
+    const ranked = rankProviders([directional('0', '5000')], request, {});
+    expect(providerIds(ranked)).toEqual(['prov-directional']);
+    expect(ranked[0]?.reasons).toEqual([]);
+  });
+
+  test('"0" on the side the request needs is insufficient, not invalid', () => {
+    expect(rankProviders([directional('5000', '0')], request, {})).toHaveLength(0);
+  });
+
+  test('a malformed capacity on the side the direction needs is still excluded', () => {
+    expect(rankProviders([directional('5000', 'lots')], request, {})).toHaveLength(0);
+    expect(rankProviders([directional('lots', '5000')], { ...request, direction: 'both' }, {}))
+      .toHaveLength(0);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// R2-LSP-12 — the rate ceiling covers the lease fee
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('R2-LSP-12 the ranked fee includes the lease component', () => {
+  /** A lease-pricing candidate: `terms.lease` true, 10% lease fee. */
+  function leaseCandidate(providerId: string): OmniaLspCandidate {
+    const base = candidate(providerId, { openBps: 0, leaseBps: 100 });
+    return {
+      ...base,
+      manifest: { ...base.manifest, terms: { ...base.manifest.terms, lease: true } },
+    };
+  }
+
+  const leaseRequest = { ...request, requireLease: true };
+
+  test('a lease fee above the rate ceiling is filtered out', () => {
+    // 10 bps of 1000 is 1 unit; the lease alone is 100. Comparing the opening
+    // component (0) ranked the provider as if the lease were free.
+    const ranked = rankProviders(
+      [leaseCandidate('prov-lease')],
+      { ...leaseRequest, maxOpenFeeBps: 10 },
+      {},
+    );
+    expect(ranked).toHaveLength(0);
+  });
+
+  test('a lease fee inside the rate ceiling is ranked', () => {
+    // 1000 bps of 1000 = 1000, which is the whole advertised capacity.
+    const ranked = rankProviders(
+      [leaseCandidate('prov-lease')],
+      { ...leaseRequest, maxOpenFeeBps: 1000 },
+      {},
+    );
+    expect(ranked.map((entry) => entry.candidate.manifest.providerId)).toEqual(['prov-lease']);
+  });
+});

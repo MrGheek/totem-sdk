@@ -2,6 +2,7 @@ import {
   applyBpsUnits,
   computeOpenFees,
   DEFAULT_FEE_BASIS,
+  parseBps,
   parseDecimalUnits,
 } from '@totemsdk/omnia-lsp';
 import type {
@@ -203,10 +204,19 @@ export function evaluateOpenRequest(
         if (request.maxOpenFeeBps !== undefined) {
           // A flat fee is bounded by converting the ceiling onto the fee basis,
           // so a manifest with openFlat can no longer bypass the check (OMN-072).
+          // R2-LSP-7: the request rate is untrusted input and `applyBpsUnits`
+          // throws on a fractional rate — a decision function must refuse, never
+          // throw (OMN-212 / R2-LSP-7).
+          // R2-LSP-12: the ceiling bounds the total the consumer pays at open,
+          // so the lease fee counts against it as well.
+          const rate = parseBps(request.maxOpenFeeBps, 'maxOpenFeeBps');
           const basis = parseDecimalUnits(schedule.basisAmount, { allowZero: true });
-          const bpsCeiling = basis.ok ? applyBpsUnits(basis.units, request.maxOpenFeeBps) : 0n;
-          if (schedule.openFeeUnits > bpsCeiling) {
-            errors.push('provider open fee exceeds the request maximum rate');
+          if (!rate.ok) {
+            errors.push(rate.error);
+          } else if (!basis.ok) {
+            errors.push(`fee basis: ${basis.error}`);
+          } else if (schedule.totalFeeUnits > applyBpsUnits(basis.units, rate.bps)) {
+            errors.push('provider total open fee exceeds the request maximum rate');
           }
         }
       }

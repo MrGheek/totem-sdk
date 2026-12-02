@@ -335,6 +335,58 @@ function ttlBlindLedger(): { ledger: OmniaLspQuoteLedger; entries: Map<string, O
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// R2-LSP-8 — an incomplete ledger is refused at construction, not at release
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('R2-LSP-8 an incomplete quote ledger cannot be installed', () => {
+  /**
+   * The pre-OMN-148 durable ledger shape: reserve/consume/release/outstanding
+   * only. `commit` and `releaseChannel` are what bind a quote to the channel it
+   * funded and free that channel's capacity; `prune` reclaims elapsed TTLs.
+   */
+  function legacyDurableLedger(): OmniaLspQuoteLedger {
+    const entries = new Map<string, OmniaLspQuoteReservation>();
+    return {
+      reserve(entry) {
+        entries.set(entry.quoteId, { ...entry });
+      },
+      consume(quoteId, at = Date.now()) {
+        const entry = entries.get(quoteId);
+        if (!entry) return 'unknown';
+        if (entry.state !== 'reserved') return 'already-consumed';
+        if (entry.expiresAt <= at) return 'expired';
+        entry.state = 'committed';
+        entry.updatedAt = at;
+        return 'consumed';
+      },
+      release() {},
+      outstanding(tokenId, providerId) {
+        let total = 0n;
+        for (const entry of entries.values()) {
+          if (entry.tokenId !== tokenId || entry.providerId !== providerId) continue;
+          if (entry.state === 'released') continue;
+          total += entry.amountUnits;
+        }
+        return total;
+      },
+    } as unknown as OmniaLspQuoteLedger;
+  }
+
+  test('construction fails naming the methods a legacy ledger lacks', () => {
+    // A TypeScript interface is erased at runtime, so an older durable store
+    // (or a JS adapter) is still accepted unless it is checked. Accepted, it
+    // never releases a settled channel and throws in `commit` *after* a
+    // channel is funded — a silent capacity leak either way.
+    expect(() => providerWith({ ledger: legacyDurableLedger() }))
+      .toThrow(/commit, releaseChannel, prune/);
+  });
+
+  test('a ledger with the full contract is still accepted', () => {
+    expect(() => providerWith({ ledger: createMemoryQuoteLedger() })).not.toThrow();
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
 // R2-LSP-10 — availableProviderFunds is provider-wide, not per request
 // ─────────────────────────────────────────────────────────────────────────────
 

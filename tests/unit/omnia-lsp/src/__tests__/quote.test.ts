@@ -154,6 +154,97 @@ describe('OMN-071 verifyOpenQuote', () => {
   });
 });
 
+// ─────────────────────────────────────────────────────────────────────────────
+// R2-LSP-7 / R2-LSP-12 — the consumer rate ceiling is untrusted and complete
+// ─────────────────────────────────────────────────────────────────────────────
+
+const ceilingNow = 1_700_000_000_000;
+
+/** A manifest that prices a lease, so the lease component is non-zero. */
+function leaseManifest(): OmniaLspManifest {
+  const base = manifest();
+  return {
+    ...base,
+    // 1% lease, no opening percentage: the lease is the whole fee.
+    fees: { openBps: 0, leaseBps: 100 },
+    terms: { ...base.terms, lease: true },
+  };
+}
+
+/** A quote that matches `leaseManifest()`: 1% of 400 (consumer + provider). */
+function leaseQuote(): OmniaLspOpenQuote {
+  const m = leaseManifest();
+  const base = {
+    version: 'omnia-lsp/open-quote/v1' as const,
+    quoteId: 'quote-lease-1',
+    providerId: m.providerId,
+    consumerAddress: 'MxCONSUMER000000000000000000000000000000000000000000000000000001',
+    consumerPartyId: 'party-consumer-1',
+    consumerPublicKeyDigest: `0x${'55'.repeat(32)}`,
+    tokenId: '0x00',
+    localAmount: '100',
+    remoteAmount: '300',
+    openFee: '0',
+    leaseFee: '4',
+    feeBasis: 'total' as const,
+    providerPartyId: m.channel.partyId,
+    providerPublicKeyDigest: m.channel.publicKeyDigest,
+    providerSettlementAddress: m.channel.settlementAddress,
+    expiresAt: ceilingNow + 60_000,
+  };
+  const termsHash = openQuoteTermsHash({ ...base, termsHash: '', signature: '' } as OmniaLspOpenQuote);
+  return { ...base, termsHash, signature: termsHash };
+}
+
+describe('R2-LSP-7 a caller-supplied rate ceiling cannot throw', () => {
+  test('a fractional maxOpenFeeBps is a structured refusal, not an exception', async () => {
+    // The residual OMN-212 shape: `applyBpsUnits` throws on 12.5, so a
+    // verification call that is documented to return `{ ok, errors }` rejected
+    // the promise instead. A consumer-supplied ceiling is untrusted input.
+    const result = await verifyOpenQuote(signedQuote(), manifest(), {
+      now: ceilingNow,
+      verifySignature: verifier,
+      maxOpenFeeBps: 12.5,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.errors.join(' ')).toMatch(/maxOpenFeeBps/);
+    expect(result.errors.join(' ')).toMatch(/integer/);
+  });
+
+  test('an integer ceiling still admits a quote inside it', async () => {
+    const result = await verifyOpenQuote(signedQuote(), manifest(), {
+      now: ceilingNow,
+      verifySignature: verifier,
+      maxOpenFeeBps: 100,
+    });
+    expect(result).toMatchObject({ ok: true, errors: [] });
+  });
+});
+
+describe('R2-LSP-12 the rate ceiling covers the lease fee', () => {
+  test('a lease fee above the rate ceiling rejects the quote', async () => {
+    // 10 bps of the 400-unit basis is 0.4; the lease alone is 4. Comparing
+    // `openFeeUnits` (0 here) let the lease sit entirely outside the ceiling.
+    const result = await verifyOpenQuote(leaseQuote(), leaseManifest(), {
+      now: ceilingNow,
+      verifySignature: verifier,
+      maxOpenFeeBps: 10,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.errors.join(' ')).toMatch(/rate maximum/);
+  });
+
+  test('a lease fee inside the rate ceiling is admitted', async () => {
+    // 100 bps of 400 = 4, exactly the lease.
+    const result = await verifyOpenQuote(leaseQuote(), leaseManifest(), {
+      now: ceilingNow,
+      verifySignature: verifier,
+      maxOpenFeeBps: 100,
+    });
+    expect(result).toMatchObject({ ok: true, errors: [] });
+  });
+});
+
 describe('OMN-073 strict decimal parsing', () => {
   test('parses a canonical decimal', () => {
     expect(parseDecimalUnits('0.5')).toMatchObject({ ok: true, units: 500_000_000_000_000_000n });

@@ -128,8 +128,11 @@ export interface OmniaLspProviderConfig {
   ) => Promise<string> | string;
   /**
    * Verify a provider quote signature over `domain|termsHash` (OMN-066).
-   * Required to redeem a quote with `openQuote`; when absent, redemption fails
-   * closed rather than trusting an unverified quote.
+   * Required to redeem a quote with `openQuote` or `open`; when absent,
+   * redemption fails closed rather than trusting an unverified quote. `open()`
+   * issues and redeems in one call, but that is not a reason to skip the check
+   * (R2-LSP-9): a provider that signs its own quotes still has to prove the
+   * signed terms are the ones it funds.
    */
   verifyQuoteSignature?: (
     input: OpenQuoteSigningPayload & { signature: string; quote: OmniaLspOpenQuote },
@@ -181,7 +184,12 @@ export interface OmniaLspProvider {
     request: OmniaLspOpenRequest,
     options?: OmniaLspOpenQuoteOptions,
   ): Promise<OmniaLspOpenQuote>;
-  /** Quote then redeem in one step; `options` is the quote's consumer binding. */
+  /**
+   * Quote then redeem in one step; `options` is the quote's consumer binding.
+   * Issuing and redeeming internally does not relax the redemption checks:
+   * `open()` goes through the same verification gate as `openQuote()` (R2-LSP-9),
+   * so `verifyQuoteSignature` must be configured for either path.
+   */
   open(
     request: OmniaLspOpenRequest,
     funding?: OmniaLspHostFunding | string,
@@ -215,6 +223,42 @@ export interface OmniaLspProvider {
 function assertAllowed(decision: OmniaLspOpenDecision): void {
   if (!decision.allowed) {
     throw new Error(`Open request rejected: ${decision.errors.join('; ')}`);
+  }
+}
+
+/**
+ * R2-LSP-8: the ledger contract is enforced at construction, not at release.
+ *
+ * `commit`, `releaseChannel` and `prune` are required on `OmniaLspQuoteLedger`
+ * now, but a TypeScript interface is erased at runtime: an older durable ledger
+ * object (a pre-OMN-148 store injected from another package, a JS adapter, a
+ * serialized proxy) still type-checks when cast and is accepted here. Without
+ * `releaseChannel` such a ledger silently never frees a settled channel; without
+ * `commit` the failure is worse — `redeem()` throws a TypeError *after* the host
+ * has funded the channel, leaving a committed reservation that no channel can
+ * release. Refuse the ledger up front so the misconfiguration is a startup
+ * error naming the missing methods instead of a silent capacity leak.
+ */
+const REQUIRED_LEDGER_METHODS = [
+  'reserve',
+  'consume',
+  'release',
+  'commit',
+  'releaseChannel',
+  'outstanding',
+  'prune',
+] as const;
+
+function assertQuoteLedgerContract(ledger: OmniaLspQuoteLedger): void {
+  const missing = REQUIRED_LEDGER_METHODS.filter(
+    (method) => typeof (ledger as unknown as Record<string, unknown>)[method] !== 'function',
+  );
+  if (missing.length > 0) {
+    throw new Error(
+      `quote ledger is missing required method(s): ${missing.join(', ')} — `
+      + 'a ledger without commit/releaseChannel cannot bind a quote to the channel it funded '
+      + 'or release that channel\'s capacity, so it would leak provider capacity silently (R2-LSP-8)',
+    );
   }
 }
 
@@ -268,6 +312,8 @@ function consumerBindingError(
 export function createOmniaLspProvider(config: OmniaLspProviderConfig): OmniaLspProvider {
   const now = config.now ?? Date.now;
   const ledger = config.quoteLedger ?? createMemoryQuoteLedger();
+  // R2-LSP-8: reject an incomplete ledger before it can reserve anything.
+  assertQuoteLedgerContract(ledger);
   // R2-LSP-3: one confirmation in the default policy; embedders that need a
   // settlement depth can raise it and are expected to check depth again inside
   // `verifyCloseEvidence`.
@@ -511,6 +557,85 @@ export function createOmniaLspProvider(config: OmniaLspProviderConfig): OmniaLsp
     return { released: true };
   }
 
+  /**
+   * R2-LSP-9: the one redemption gate.
+   *
+   * `open()` used to call `redeem()` directly after issuing a quote, so it
+   * skipped every check `openQuote()` performs: quote expiry, the provider
+   * identity binding, signature/terms verification and the redemption-time
+   * policy re-check. The consumer binding was the visible half of the finding —
+   * the quote was reserved for the caller-supplied request fields with nothing
+   * tying it back to the authenticated caller — and the quote-verification half
+   * meant a channel could be funded against a signature this provider could not
+   * verify. Both paths now redeem through this function, so there is one
+   * definition of "this quote may open a channel" (OMN-066).
+   */
+  async function redeemQuote(
+    quote: OmniaLspOpenQuote,
+    funding?: OmniaLspHostFunding | string,
+    options?: OmniaLspOpenQuoteOptions,
+  ): Promise<OmniaLspHostOpenResult> {
+    const currentTime = now();
+    if (quote.expiresAt <= currentTime) {
+      return reject('Quote expired', 'QUOTE_EXPIRED');
+    }
+    if (quote.providerId !== config.manifest.providerId) {
+      return reject('Quote provider mismatch', 'QUOTE_PROVIDER_MISMATCH');
+    }
+
+    // Bind the quote to the authenticated caller before anything else can act
+    // on it. Without this the LSP authorization boundary is missing (OMN-066).
+    const consumer = options?.consumer;
+    const consumerBound = Boolean(
+      consumer && (consumer.address || consumer.partyId || consumer.publicKeyDigest),
+    );
+    if (!consumerBound && config.requireConsumerBinding !== false) {
+      return reject(
+        'openQuote requires the authenticated consumer identity',
+        'QUOTE_CONSUMER_UNBOUND',
+      );
+    }
+
+    const verified = await verifyOpenQuote(quote, config.manifest, {
+      now: currentTime,
+      ...(config.verifyQuoteSignature
+        ? { verifySignature: config.verifyQuoteSignature }
+        : {}),
+      ...(consumer?.partyId !== undefined
+        ? { expectedConsumerPartyId: consumer.partyId }
+        : {}),
+      ...(consumer?.publicKeyDigest !== undefined
+        ? { expectedConsumerPublicKeyDigest: consumer.publicKeyDigest }
+        : {}),
+      ...(consumer?.address !== undefined
+        ? { expectedConsumerAddress: consumer.address }
+        : {}),
+    });
+    if (!verified.ok) {
+      return reject(
+        `Quote rejected: ${verified.errors.join('; ')}`,
+        'QUOTE_INVALID',
+      );
+    }
+
+    // Re-apply the current policy: the manifest, custody mode and capacity may
+    // have changed since the quote was issued.
+    const policyDecision = evaluateOpenRequest(
+      config.manifest,
+      quoteAsRequest(quote),
+      config.policy,
+      currentTime,
+    );
+    if (!policyDecision.allowed) {
+      return reject(
+        `Quote no longer satisfies provider policy: ${policyDecision.errors.join('; ')}`,
+        'QUOTE_POLICY_REJECTED',
+      );
+    }
+
+    return redeem(quote, funding);
+  }
+
   return {
     manifest() {
       return config.manifest;
@@ -524,70 +649,12 @@ export function createOmniaLspProvider(config: OmniaLspProviderConfig): OmniaLsp
 
     async open(request, funding, options) {
       const issued = await quote(request, options);
-      return redeem(issued, funding);
+      // R2-LSP-9: redeem through the same gate as `openQuote` so an issued
+      // quote is never treated as authoritative without verification.
+      return redeemQuote(issued, funding, options);
     },
 
-    async openQuote(quote, funding, options) {
-      const currentTime = now();
-      if (quote.expiresAt <= currentTime) {
-        return reject('Quote expired', 'QUOTE_EXPIRED');
-      }
-      if (quote.providerId !== config.manifest.providerId) {
-        return reject('Quote provider mismatch', 'QUOTE_PROVIDER_MISMATCH');
-      }
-
-      // Bind the quote to the authenticated caller before anything else can act
-      // on it. Without this the LSP authorization boundary is missing (OMN-066).
-      const consumer = options?.consumer;
-      const consumerBound = Boolean(
-        consumer && (consumer.address || consumer.partyId || consumer.publicKeyDigest),
-      );
-      if (!consumerBound && config.requireConsumerBinding !== false) {
-        return reject(
-          'openQuote requires the authenticated consumer identity',
-          'QUOTE_CONSUMER_UNBOUND',
-        );
-      }
-
-      const verified = await verifyOpenQuote(quote, config.manifest, {
-        now: currentTime,
-        ...(config.verifyQuoteSignature
-          ? { verifySignature: config.verifyQuoteSignature }
-          : {}),
-        ...(consumer?.partyId !== undefined
-          ? { expectedConsumerPartyId: consumer.partyId }
-          : {}),
-        ...(consumer?.publicKeyDigest !== undefined
-          ? { expectedConsumerPublicKeyDigest: consumer.publicKeyDigest }
-          : {}),
-        ...(consumer?.address !== undefined
-          ? { expectedConsumerAddress: consumer.address }
-          : {}),
-      });
-      if (!verified.ok) {
-        return reject(
-          `Quote rejected: ${verified.errors.join('; ')}`,
-          'QUOTE_INVALID',
-        );
-      }
-
-      // Re-apply the current policy: the manifest, custody mode and capacity may
-      // have changed since the quote was issued.
-      const policyDecision = evaluateOpenRequest(
-        config.manifest,
-        quoteAsRequest(quote),
-        config.policy,
-        currentTime,
-      );
-      if (!policyDecision.allowed) {
-        return reject(
-          `Quote no longer satisfies provider policy: ${policyDecision.errors.join('; ')}`,
-          'QUOTE_POLICY_REJECTED',
-        );
-      }
-
-      return redeem(quote, funding);
-    },
+    openQuote: redeemQuote,
 
     async close(channelId, evidence) {
       if (!config.host.closeChannel) {
