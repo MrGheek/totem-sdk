@@ -43,6 +43,7 @@ jobs:
           node scripts/check-wiring.mjs --strict
           node scripts/verify-invariants.mjs --strict
           node scripts/audit-ledger.mjs
+          npx tsc --noEmit -p tests/typecheck/tsconfig.json
 
   publish:
     name: Publish ${{ matrix.npm_name }}
