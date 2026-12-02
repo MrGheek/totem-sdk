@@ -5,11 +5,8 @@
  * does not load Hypercore/Hyperbee/Hyperdrive/Autobase. Bare apps opt in.
  */
 
-import type {
-  DatasetDescriptor,
-  DistributedIndex,
-  ReplicatedLog,
-} from '@totemsdk/replication';
+import type { DatasetDescriptor, ReplicatedLog } from '@totemsdk/replication';
+import type { HyperbeeDistributedIndex } from '@totemsdk/replication-holepunch';
 
 export interface PearReplicatedLogOptions {
   storagePath: string;
@@ -26,7 +23,7 @@ export async function openPearReplicatedLog<T>(
 
 export async function openPearReplicatedIndex(
   options: PearReplicatedLogOptions,
-): Promise<DistributedIndex> {
+): Promise<HyperbeeDistributedIndex> {
   const mod = await import('@totemsdk/replication-holepunch');
   return mod.HyperbeeDistributedIndex.open(options);
 }
