@@ -48,7 +48,7 @@ proof-anchor coin or its state port.
 import { FileStore } from '@totemsdk/storage/fs';
 import { createDurableAnchorJournal } from '@totemsdk/proof-anchor';
 
-const journal = createDurableAnchorJournal(new FileStore({ file: '.state/proof-anchor.json' }));
+const journal = createDurableAnchorJournal(new FileStore('.state/proof-anchor'));
 ```
 
 The journal stores intents, records, idempotency/proof/status indexes and worker leases. `saveRecord` is CAS-guarded so a confirmed anchor cannot be downgraded; `recover()` repairs indexes and expires stale leases. Exactly-once provider submission is the remaining P1 item.
