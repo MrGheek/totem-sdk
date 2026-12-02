@@ -1,0 +1,681 @@
+{
+  "$comment": "Reviewed exceptions for scripts/check-wiring.mjs. Every entry needs a reason. A stale entry (symbol gone, or now wired) fails the gate, so remove entries when a control gets wired.",
+  "entries": [
+    {
+      "symbol": "packages/act-core/src/approvals.ts#createDurableApprovalRegistry",
+      "kind": "public-api",
+      "reason": "Published API: re-exported from packages/act-core/src/index.ts for embedders; the SDK has no in-repo consumer by design."
+    },
+    {
+      "symbol": "packages/act-core/src/commitment.ts#verifyCommitmentBinding",
+      "reason": "Public API: @totemsdk/act-core re-exports it from packages/act-core/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/act-core/src/events.ts#createDurableActionEventSink",
+      "kind": "public-api",
+      "reason": "Published API: re-exported from packages/act-core/src/index.ts for embedders; the SDK has no in-repo consumer by design."
+    },
+    {
+      "symbol": "packages/act-core/src/industrial-receipt.ts#verifyIndustrialReceipt",
+      "reason": "Public API: @totemsdk/act-core re-exports it from packages/act-core/src/index.ts and packages/act-core/README.md documents it; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/act-core/src/locks.ts#createDurableResourceLockManager",
+      "kind": "public-api",
+      "reason": "Published API: re-exported from packages/act-core/src/index.ts for embedders; the SDK has no in-repo consumer by design."
+    },
+    {
+      "symbol": "packages/act-core/src/operation-store.ts#createDurableDeviceOperationStore",
+      "kind": "public-api",
+      "reason": "Published API: re-exported from packages/act-core/src/index.ts for embedders; the SDK has no in-repo consumer by design."
+    },
+    {
+      "symbol": "packages/act-core/src/profiles.ts#assertProfileConformance",
+      "reason": "Public API: @totemsdk/act-core re-exports it from packages/act-core/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/act-core/src/proposal.ts#assertValidProposal",
+      "reason": "Public API: @totemsdk/act-core re-exports it from packages/act-core/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/act-core/src/proposal.ts#verifyCommitment",
+      "reason": "Public API: @totemsdk/act-core re-exports it from packages/act-core/src/index.ts and packages/act-core/README.md documents it; no in-repo caller by design because it is part of the package's published verification surface. Called in-module at packages/act-core/src/proposal.ts:45."
+    },
+    {
+      "symbol": "packages/act-core/src/scheduling.ts#createDurableRateLimiter",
+      "kind": "public-api",
+      "reason": "Published API: re-exported from packages/act-core/src/index.ts for embedders; the SDK has no in-repo consumer by design."
+    },
+    {
+      "symbol": "packages/agent-policy/src/grant-usage.ts#MemoryGrantUsageStore",
+      "reason": "Public in-memory implementation of `GrantUsageStore` (exported from @totemsdk/agent-policy); hosts choose the SQLite-backed run-state store for production."
+    },
+    {
+      "symbol": "packages/agent-policy/src/receipt-store.ts#MemoryReceiptStore",
+      "reason": "Public in-memory reference implementation of `ReceiptStore` (re-exported from @totemsdk/agent-policy) used by embedders and small deployments."
+    },
+    {
+      "symbol": "packages/agent-policy/src/replicated-receipt-store.ts#ReplicatedReceiptStore",
+      "reason": "Public replication adapter for receipts; it is constructed by the replication layer that owns the hypercore plumbing, not by the policy engine."
+    },
+    {
+      "symbol": "packages/agent-policy/src/settlement-attempt-store.ts#MemorySettlementAttemptStore",
+      "reason": "Public in-memory implementation of the settlement-attempt store, exported as the simple backend for embedders."
+    },
+    {
+      "symbol": "packages/agent-policy/src/settlement-evidence.ts#assertSettlementEvidenceShape",
+      "reason": "Public API: @totemsdk/agent-policy re-exports it from packages/agent-policy/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/agent-policy/src/settlement-reconcile.ts#assertSingleDischarge",
+      "reason": "Public API: @totemsdk/agent-policy re-exports it from packages/agent-policy/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/agent-policy/src/sqlite-run-state-store.ts#SqliteRunStateStore",
+      "kind": "public-api",
+      "reason": "Published API: re-exported from packages/agent-policy/src/index.ts for embedders; the SDK has no in-repo consumer by design."
+    },
+    {
+      "symbol": "packages/chain-provider/src/resolve.ts#assertConsentedNodeUrl",
+      "reason": "Public API: @totemsdk/chain-provider re-exports it from packages/chain-provider/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface. Called in-module at packages/chain-provider/src/verify-deposit.ts:203."
+    },
+    {
+      "symbol": "packages/chain-provider/src/verify-deposit.ts#verifyDepositMmrProof",
+      "reason": "Public API: @totemsdk/chain-provider re-exports it from packages/chain-provider/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface. Called in-module at packages/chain-provider/src/verify-deposit.ts:206."
+    },
+    {
+      "symbol": "packages/claim/src/envelope.ts#assertClaimEnvelope",
+      "reason": "Public API: @totemsdk/claim re-exports it from packages/claim/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/core/src/address-derivation.ts#verifyDeterministicAddress",
+      "reason": "Public API: @totemsdk/core re-exports it from packages/core/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface. Called in-module at packages/core/src/verify.ts:139."
+    },
+    {
+      "symbol": "packages/core/src/lease/WatermarkStore.ts#WatermarkStore",
+      "reason": "Public lease primitive exported from @totemsdk/core/lease; hosts construct it with their own storage key, so the library ships the implementation only."
+    },
+    {
+      "symbol": "packages/core/src/tx/TransactionReceiptStore.ts#TransactionReceiptStore",
+      "reason": "Public transaction-history store exported from @totemsdk/core/tx; construction belongs to the wallet/host that owns the storage path."
+    },
+    {
+      "symbol": "packages/core/src/wots.ts#assert32",
+      "reason": "Public API: @totemsdk/core re-exports it from packages/core/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface. Called in-module at packages/core/src/wots.ts:632."
+    },
+    {
+      "symbol": "packages/decision/src/canonical.ts#assertDecisionFresh",
+      "reason": "Public API: @totemsdk/decision re-exports it from packages/decision/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface. Called in-module at packages/decision/src/canonical.ts:187."
+    },
+    {
+      "symbol": "packages/decision/src/decision-ref.ts#verifyDecisionRef",
+      "reason": "Public API: @totemsdk/decision re-exports it from packages/decision/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface. Called in-module at packages/decision/src/decision-ref.ts:95."
+    },
+    {
+      "symbol": "packages/decision/src/receipts.ts#verifyDecisionReceiptId",
+      "reason": "Public API: @totemsdk/decision re-exports it from packages/decision/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/edge-adapters/src/sqlite-commerce-store.ts#createSQLiteCommerceStore",
+      "kind": "public-api",
+      "reason": "Published API: re-exported from packages/edge-adapters/src/index.ts for embedders; the SDK has no in-repo consumer by design."
+    },
+    {
+      "symbol": "packages/edge-lorawan/src/gateway.ts#LorawanGatewayConfig.replayStore",
+      "reason": "Safe default: gateway.ts uses `config.replayStore ?? createMemoryLorawanReplayStore()` and always claims every frame; replay protection runs, only durability is optional."
+    },
+    {
+      "symbol": "packages/edge-lorawan/src/replay.ts#createStorageLorawanReplayStore",
+      "kind": "public-api",
+      "reason": "Published API: re-exported from packages/edge-lorawan/src/index.ts for embedders; the SDK has no in-repo consumer by design."
+    },
+    {
+      "symbol": "packages/edge-lorawan/src/sensor-bridge.ts#LorawanSensorBridgeConfig.replayStore",
+      "reason": "Safe default: sensor-bridge.ts falls back to `createMemoryLorawanReplayStore()` and always calls claimFrame; the check runs, only the ledger is in-memory."
+    },
+    {
+      "symbol": "packages/edge-mqtt/src/durable-queue.ts#createDurableMqttEdgeQueue",
+      "kind": "public-api",
+      "reason": "Published API: re-exported from packages/edge-mqtt/src/index.ts for embedders; the SDK has no in-repo consumer by design."
+    },
+    {
+      "symbol": "packages/edge-mqtt/src/storage-replay-store.ts#createStorageMqttReplayStore",
+      "kind": "public-api",
+      "reason": "Published API: re-exported from packages/edge-mqtt/src/index.ts for embedders; the SDK has no in-repo consumer by design."
+    },
+    {
+      "symbol": "packages/edge-mqtt/src/types.ts#MqttCommandHandlerConfig.replayStore",
+      "reason": "Safe default: command-handler.ts constructs `new ReplayLedger(..., config.replayStore)`; without a store the ledger keeps an in-memory claim map, so the replay check still runs."
+    },
+    {
+      "symbol": "packages/edge/src/create-edge.ts#CreateEdgeOptions.commerceStore",
+      "reason": "Aggregate convenience option: create-edge.ts resolves the individual `outboxStore`/`purchaseStore`/`negotiationStore`/`principalStore` options (and defaults) when `commerceStore` is absent, so no control is skipped."
+    },
+    {
+      "symbol": "packages/edge/src/purchasing/store.ts#InMemoryUsageStatementLogStore",
+      "reason": "Public in-memory usage-statement log exported from the purchasing surface; the seller takes it as an optional `usageStatementLog` port."
+    },
+    {
+      "symbol": "packages/entity/src/types.ts#EntityResolverOptions.proofVerifier",
+      "reason": "Fail-closed: resolve.ts:154 marks a supplied `rootIdentityProof` invalid (`status.children = invalid` + error) when no verifier is configured, so proof claims are never accepted unverified."
+    },
+    {
+      "symbol": "packages/experience/src/episode.ts#verifyEpisode",
+      "reason": "Public API: @totemsdk/experience re-exports it from packages/experience/src/index.ts and packages/experience/README.md documents it; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/experience/src/episode.ts#verifyEpisodeEntries",
+      "reason": "Public API: @totemsdk/experience re-exports it from packages/experience/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface. Called in-module at packages/identity/src/manifest-binding.ts:210."
+    },
+    {
+      "symbol": "packages/governance/src/usage.ts#UsageStore",
+      "reason": "Public mandate-usage reservation store exported from @totemsdk/governance; hosts instantiate it next to their mandate evaluator."
+    },
+    {
+      "symbol": "packages/intelligence/src/rag/memory-store.ts#createMemoryRagDocumentStore",
+      "reason": "Public in-memory RAG document store factory; the package is provider-neutral contracts plus reference stores, so construction belongs to the embedding app."
+    },
+    {
+      "symbol": "packages/kissvm/src/invariants.ts#assertMonotonic",
+      "reason": "Public API: @totemsdk/kissvm re-exports it from packages/kissvm/src/index.ts and packages/kissvm/README.md documents it; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/kissvm/src/invariants.ts#assertNonEmpty",
+      "reason": "Public API: @totemsdk/kissvm re-exports it from packages/kissvm/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface. Called in-module at packages/kissvm/src/invariants.ts:50."
+    },
+    {
+      "symbol": "packages/kissvm/src/invariants.ts#assertStateUnchanged",
+      "reason": "Public API: @totemsdk/kissvm re-exports it from packages/kissvm/src/index.ts and packages/kissvm/README.md documents it; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/kissvm/src/mast/proof-chain.ts#verifyProofChain",
+      "reason": "Public API: @totemsdk/kissvm re-exports it from packages/kissvm/src/index.ts and packages/kissvm/README.md documents it; no in-repo caller by design because it is part of the package's published verification surface. Called in-module at packages/liquidity-bond/src/fees.ts:277."
+    },
+    {
+      "symbol": "packages/kissvm/src/templates/provider-bond.ts#ProviderBondConfig.probeSignerPort",
+      "reason": "False positive: `probeSignerPort` is a numeric TCP port, not a signer dependency; it only collides with the `SignerPort` suffix."
+    },
+    {
+      "symbol": "packages/liquidity-bond/src/durable-store.ts#createDurableLiquidityBondStore",
+      "kind": "public-api",
+      "reason": "Published API: re-exported from packages/liquidity-bond/src/index.ts for embedders; the SDK has no in-repo consumer by design."
+    },
+    {
+      "symbol": "packages/liquidity-bond/src/identity.ts#verifyIdentityChallengeProof",
+      "reason": "Public API of @totemsdk/liquidity-bond (re-exported from packages/liquidity-bond/src/index.ts); exercised by packages/sdk-tests/test/chaos/spoof-hardening.chaos.test.ts, with no product call site because identity challenges are verified by the embedding host."
+    },
+    {
+      "symbol": "packages/liquidity-bond/src/identity.ts#verifyLpIdentity",
+      "reason": "Public API: @totemsdk/liquidity-bond re-exports it from packages/liquidity-bond/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/liquidity-bond/src/identity.ts#verifyPoolOperatorIdentity",
+      "reason": "Public API: @totemsdk/liquidity-bond re-exports it from packages/liquidity-bond/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/liquidity-bond/src/identity.ts#verifyReceiptOwnerIdentity",
+      "reason": "Public API: @totemsdk/liquidity-bond re-exports it from packages/liquidity-bond/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/liquidity-bond/src/memory-store.ts#MemoryLiquidityBondStore",
+      "reason": "Public in-memory registry/store implementation exported for embedders and tests; the durable variant is `createDurableLiquidityBondStore`."
+    },
+    {
+      "symbol": "packages/liquidity-bond/src/pool-manifest.ts#assertLiquidityPoolManifestNotExpired",
+      "reason": "Public API: @totemsdk/liquidity-bond re-exports it from packages/liquidity-bond/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/liquidity-bond/src/pool-manifest.ts#verifyLiquidityPoolManifest",
+      "reason": "Public API: @totemsdk/liquidity-bond re-exports it from packages/liquidity-bond/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/liquidity-bond/src/pool-manifest.ts#verifyOperatorAutobond",
+      "reason": "Public API: @totemsdk/liquidity-bond re-exports it from packages/liquidity-bond/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface. Called in-module at packages/liquidity-bond/src/pool-manifest.ts:141."
+    },
+    {
+      "symbol": "packages/liquidity-bond/src/position.ts#verifyLiquidityPosition",
+      "reason": "Public API: @totemsdk/liquidity-bond re-exports it from packages/liquidity-bond/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/liquidity-bond/src/receipt.ts#verifyLiquidityReceipt",
+      "reason": "Public API of @totemsdk/liquidity-bond (re-exported from packages/liquidity-bond/src/index.ts); exercised by packages/sdk-tests/test/chaos/spoof-hardening.chaos.test.ts, with no product call site because receipts are verified at the embedding host boundary."
+    },
+    {
+      "symbol": "packages/liquidity-bond/src/root.ts#verifyRegistryRoot",
+      "reason": "Public API: @totemsdk/liquidity-bond re-exports it from packages/liquidity-bond/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/liquidity-bond/src/root.ts#verifyRegistryTransition",
+      "reason": "Public API: @totemsdk/liquidity-bond re-exports it from packages/liquidity-bond/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface. Called in-module at packages/liquidity-bond/src/root.ts:387."
+    },
+    {
+      "symbol": "packages/lookup-client/src/identity.ts#verifyIdentitySignature",
+      "reason": "Public API: @totemsdk/lookup-client re-exports it from packages/lookup-client/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/lookup-node/src/session.ts#NodeDispatcher.agentRegistry",
+      "reason": "Opt-in runtime field: NodeDispatcher is populated by LookupNode from `LookupNodeConfig.agentRegistry` when the registry feature is enabled; absence disables an opt-in feature, not a check."
+    },
+    {
+      "symbol": "packages/lookup-node/src/session.ts#NodeDispatcher.appRegistry",
+      "reason": "Opt-in runtime field: NodeDispatcher is populated by LookupNode from `LookupNodeConfig.appRegistry` when the registry feature is enabled; absence disables an opt-in feature, not a check."
+    },
+    {
+      "symbol": "packages/lookup-node/src/types.ts#LookupNodeConfig.agentRegistry",
+      "reason": "Opt-in feature flag: node.ts:103 constructs `AgentRegistry` only when `enabled` is true; embedders turn the feature on through this config, and the default is off by design."
+    },
+    {
+      "symbol": "packages/lookup-node/src/types.ts#LookupNodeConfig.appRegistry",
+      "reason": "Opt-in feature flag: node.ts:96 constructs `AppRegistry` only when `enabled` is true; embedders turn the feature on through this config, and the default is off by design."
+    },
+    {
+      "symbol": "packages/manifest/src/replicated-announcements.ts#ReplicatedAnnouncementStore",
+      "reason": "Public replication adapter for announcements (exported from @totemsdk/manifest); it is wired by the replication host, not by the manifest package."
+    },
+    {
+      "symbol": "packages/omnia-factory/src/checkpoint.ts#assertFactoryCheckpointTransition",
+      "reason": "Public API: @totemsdk/omnia-factory re-exports it from packages/omnia-factory/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/omnia-factory/src/distribution.ts#assertFactoryDistributable",
+      "reason": "Public API: @totemsdk/omnia-factory re-exports it from packages/omnia-factory/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface. Called in-module at packages/omnia-factory/src/virtual.ts:781."
+    },
+    {
+      "symbol": "packages/omnia-host/src/api/methods.ts#HostApiContext.allocationRecoveryVerifier",
+      "kind": "known-gap",
+      "reason": "Known gap: HostApiContext accepts this optional verifier but no host construction supplies it, so the check can never run. Tracked by --strict until the host wires a verifier."
+    },
+    {
+      "symbol": "packages/omnia-host/src/api/methods.ts#HostApiContext.vtxoClaimVerifier",
+      "kind": "known-gap",
+      "reason": "Known gap: HostApiContext accepts this optional verifier but no host construction supplies it, so the check can never run. Tracked by --strict until the host wires a verifier."
+    },
+    {
+      "symbol": "packages/omnia-host/src/lifecycle.ts#OmniaHostDependencies.signingJournal",
+      "reason": "Safe fallback with warning: lifecycle.ts:403 keeps `MemorySigningJournal` unless a journal is supplied and logs that a production host must set one; signing still works, only restart durability is optional."
+    },
+    {
+      "symbol": "packages/omnia-host/src/lifecycle.ts#verifyVirtualChannelOpenPlan",
+      "reason": "Public API: @totemsdk/omnia-host re-exports it from packages/omnia-host/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface. Called in-module at packages/omnia-host/src/lifecycle.ts:1296."
+    },
+    {
+      "symbol": "packages/omnia-host/src/mfa.ts#assertMfaAssertion",
+      "reason": "Public API: @totemsdk/omnia-host re-exports it from packages/omnia-host/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/omnia-host/src/mfa.ts#verifyMfaAssertion",
+      "reason": "Public API: @totemsdk/omnia-host re-exports it from packages/omnia-host/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface. Called in-module at packages/omnia-host/src/mfa.ts:215."
+    },
+    {
+      "symbol": "packages/omnia-host/src/mfa.ts#verifyTotp",
+      "reason": "Public API: @totemsdk/omnia-host re-exports it from packages/omnia-host/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface. Called in-module at packages/omnia-host/src/mfa.ts:192."
+    },
+    {
+      "symbol": "packages/omnia-host/src/observe/store.ts#createMemoryObservationStore",
+      "reason": "Public in-memory observation backend; lifecycle.ts wires the durable `createSqliteObservationStore` instead, and this is the lightweight alternative for embedders."
+    },
+    {
+      "symbol": "packages/omnia-host/src/observe/store.ts#DisabledObservationStore",
+      "reason": "Public no-op observation backend for deployments that disable observability; the SQLite backend (`createSqliteObservationStore`) is the wired default in lifecycle.ts:469."
+    },
+    {
+      "symbol": "packages/omnia-host/src/stores/analytics.ts#DisabledAnalyticsStore",
+      "reason": "Public no-op analytics backend explicitly documented as the phase-9 default when DuckDB is disabled; analytics is optional by design."
+    },
+    {
+      "symbol": "packages/omnia-host/src/stores/analytics.ts#DuckDbAnalyticsStore",
+      "reason": "Public adapter behind the `DuckDbConnection` port: the host cannot construct it without a DuckDB driver, which is an optional dependency supplied by the deployment."
+    },
+    {
+      "symbol": "packages/omnia-host/src/stores/audit.ts#SqliteAuditStore",
+      "kind": "public-api",
+      "reason": "Published API: re-exported from packages/omnia-host/src/index.ts for embedders; the SDK has no in-repo consumer by design."
+    },
+    {
+      "symbol": "packages/omnia-lsp/src/manifest.ts#assertValidManifest",
+      "reason": "Public API: @totemsdk/omnia-lsp re-exports it from packages/omnia-lsp/src/index.ts and packages/omnia-lsp/README.md documents it; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/omnia-lsp/src/quote.ts#assertValidOpenQuote",
+      "reason": "Public API: @totemsdk/omnia-lsp re-exports it from packages/omnia-lsp/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface. Called in-module at packages/omnia-pool/src/allocate.ts:483."
+    },
+    {
+      "symbol": "packages/omnia-pool/src/durable-channel-store.ts#createDurableChannelSnapshotStore",
+      "kind": "public-api",
+      "reason": "Published API: re-exported from packages/omnia-pool/src/index.ts for embedders; the SDK has no in-repo consumer by design."
+    },
+    {
+      "symbol": "packages/omnia-pool/src/types.ts#OmniaPoolAllocationContext.recoveryVerifier",
+      "reason": "Fail-closed: without a verifier allocate.ts:482 leaves `recovery` unbranded, and releaseAllocation only treats verifier-branded evidence as recovered (OMN-150/152)."
+    },
+    {
+      "symbol": "packages/omnia-pool/src/types.ts#OmniaPoolDeploymentContext.fundingVerifier",
+      "reason": "Effectively required: deposit.ts:124/224 throws `acceptCommitment/depositToPool requires a chainProvider` unless the verifier is passed through `AcceptCommitmentParams.chainProvider` / `DepositToPoolParams.chainProvider`."
+    },
+    {
+      "symbol": "packages/omnia-pool/src/types.ts#RecordPoolFeeParams.adjustmentVerifier",
+      "reason": "Fail-closed: fees.ts:73 returns `false` (adjustment stays unverified and is not counted toward entitlement) when no verifier is supplied."
+    },
+    {
+      "symbol": "packages/omnia-pool/src/types.ts#ReleaseAllocationParams.recoveryVerifier",
+      "reason": "Fail-closed: releaseAllocation only accepts `VERIFIED_RECOVERY`-branded evidence (allocate.ts:386/451), so a missing verifier can never mark an allocation recovered."
+    },
+    {
+      "symbol": "packages/omnia-relay/src/identity.ts#verifyChannelParticipantIdentity",
+      "reason": "Public API: @totemsdk/omnia-relay re-exports it from packages/omnia-relay/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface. Called in-module at packages/omnia-router/src/bounded-search.ts:198."
+    },
+    {
+      "symbol": "packages/omnia-relay/src/link-journal.ts#createDurableHtlcLinkJournal",
+      "kind": "public-api",
+      "reason": "Published API: re-exported from packages/omnia-relay/src/index.ts for embedders; the SDK has no in-repo consumer by design."
+    },
+    {
+      "symbol": "packages/omnia-router/src/execute.ts#verifyRouterFeeProof",
+      "reason": "Public API: @totemsdk/omnia-router re-exports it from packages/omnia-router/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface. Called in-module at packages/omnia-splice/src/splice-tx.ts:114."
+    },
+    {
+      "symbol": "packages/omnia/src/composition-planner.ts#verifyCompositionPlan",
+      "reason": "Public API: @totemsdk/omnia re-exports it from packages/omnia/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/omnia/src/coordination/proposals.ts#createStorageCoordinationStore",
+      "kind": "public-api",
+      "reason": "Published API: re-exported from packages/omnia/src/index.ts for embedders; the SDK has no in-repo consumer by design."
+    },
+    {
+      "symbol": "packages/omnia/src/custody.ts#assertCustodyAcknowledgement",
+      "reason": "Public API: @totemsdk/omnia re-exports it from packages/omnia/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface. Called in-module at packages/omnia/src/custody.ts:349."
+    },
+    {
+      "symbol": "packages/omnia/src/htlc.ts#verifyHtlcFulfillmentReceipt",
+      "kind": "known-gap",
+      "reason": "Known gap: not re-exported from packages/omnia/src/index.ts and constructed nowhere, so nothing can use it. Tracked by --strict until it is wired or deleted."
+    },
+    {
+      "symbol": "packages/omnia/src/program-manifests.ts#verifyProgramScriptTemplate",
+      "reason": "Public API: @totemsdk/omnia re-exports it from packages/omnia/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface. Called in-module at packages/omnia/src/program-manifests.ts:224."
+    },
+    {
+      "symbol": "packages/omnia/src/rust-mirror.ts#verifyStateWithRustMirror",
+      "reason": "Public API: @totemsdk/omnia re-exports it from packages/omnia/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface. Called in-module at packages/omnia/src/sign.ts:1020."
+    },
+    {
+      "symbol": "packages/omnia/src/state-vars.ts#assertProgramStatePort",
+      "reason": "Public API: @totemsdk/omnia re-exports it from packages/omnia/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface. Called in-module at packages/omnia/src/state-vars.ts:85."
+    },
+    {
+      "symbol": "packages/pear/src/hyperdrive.ts#RemoteDriveDeps.Corestore",
+      "reason": "Dependency-injection seam: hyperdrive.ts:186 falls back to a dynamic `import(\"corestore\")` when no constructor is injected; the production path is the dynamic import, the option exists for hosts and tests."
+    },
+    {
+      "symbol": "packages/pear/src/storage/BareFileStore.ts#BareFileStore",
+      "reason": "Public Bare-runtime storage adapter exported from @totemsdk/pear/storage; it is constructed inside the Bare app that owns the filesystem."
+    },
+    {
+      "symbol": "packages/pear/src/storage/BareKVStore.ts#BareKVStore",
+      "reason": "Public Bare-runtime KV adapter exported from @totemsdk/pear/storage; it is constructed inside the Bare app that owns the Hyperbee instance."
+    },
+    {
+      "symbol": "packages/proof/src/anchor.ts#verifyAnchorRef",
+      "reason": "Public API: @totemsdk/proof re-exports it from packages/proof/src/index.ts and packages/proof/README.md documents it; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/proof/src/identity-proof.ts#verifyIdentityProof",
+      "reason": "Public API: @totemsdk/proof re-exports it from packages/proof/src/index.ts and packages/proof/README.md documents it; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/proof/src/manifest-proof.ts#verifyManifestProof",
+      "reason": "Public API: @totemsdk/proof re-exports it from packages/proof/src/index.ts and packages/proof/README.md documents it; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/proof/src/proof.ts#verifyProofIdIntegrity",
+      "reason": "Public API: @totemsdk/proof re-exports it from packages/proof/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface. Called in-module at packages/proof/src/proof.ts:260."
+    },
+    {
+      "symbol": "packages/proof/src/proof.ts#verifyProofPayload",
+      "reason": "Public API: @totemsdk/proof re-exports it from packages/proof/src/index.ts and packages/proof/README.md documents it; no in-repo caller by design because it is part of the package's published verification surface. Called in-module at packages/proof/src/proof.ts:268."
+    },
+    {
+      "symbol": "packages/proof/src/proof.ts#verifyProofSignature",
+      "reason": "Public API: @totemsdk/proof re-exports it from packages/proof/src/index.ts and packages/proof/README.md documents it; no in-repo caller by design because it is part of the package's published verification surface. Called in-module at packages/proof/src/proof.ts:278."
+    },
+    {
+      "symbol": "packages/proofgraph/src/durable-store.ts#createDurableProofGraphStore",
+      "kind": "public-api",
+      "reason": "Published API: re-exported from packages/proofgraph/src/index.ts for embedders; the SDK has no in-repo consumer by design."
+    },
+    {
+      "symbol": "packages/proofgraph/src/evidence.ts#assertEvidenceBinding",
+      "reason": "Public API: @totemsdk/proofgraph re-exports it from packages/proofgraph/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface. Called in-module at packages/proofgraph/src/evidence.ts:208."
+    },
+    {
+      "symbol": "packages/proofgraph/src/evidence.ts#createProofGraphEvidenceStore",
+      "kind": "public-api",
+      "reason": "Published API: re-exported from packages/proofgraph/src/index.ts for embedders; the SDK has no in-repo consumer by design."
+    },
+    {
+      "symbol": "packages/proofgraph/src/replicated-evidence.ts#createReplicatedProofGraphEvidenceStore",
+      "kind": "known-gap",
+      "reason": "Known gap: not re-exported from packages/proofgraph/src/index.ts and constructed nowhere, so nothing can use it. Tracked by --strict until it is wired or deleted."
+    },
+    {
+      "symbol": "packages/proofgraph/src/verify.ts#verifyGraphProofs",
+      "reason": "Public API: @totemsdk/proofgraph re-exports it from packages/proofgraph/src/index.ts and packages/proofgraph/README.md documents it; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/proofgraph/src/verify.ts#verifyProofGraph",
+      "reason": "Public API: @totemsdk/proofgraph re-exports it from packages/proofgraph/src/index.ts and packages/proofgraph/README.md documents it; no in-repo caller by design because it is part of the package's published verification surface. Called in-module at packages/proofgraph/src/verify.ts:49."
+    },
+    {
+      "symbol": "packages/provider-bond/src/bond-proof.ts#assertBondMeetsMinimum",
+      "reason": "Public API: @totemsdk/provider-bond re-exports it from packages/provider-bond/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/provider-bond/src/bond-proof.ts#verifyBondProof",
+      "reason": "Public API: @totemsdk/provider-bond re-exports it from packages/provider-bond/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface. Called in-module at packages/provider-bond/src/bond-proof.ts:92."
+    },
+    {
+      "symbol": "packages/provider-bond/src/bond-proof.ts#verifyBondStack",
+      "reason": "Public API: @totemsdk/provider-bond re-exports it from packages/provider-bond/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/provider-bond/src/durable-store.ts#createDurableProviderBondStore",
+      "kind": "public-api",
+      "reason": "Published API: re-exported from packages/provider-bond/src/index.ts for embedders; the SDK has no in-repo consumer by design."
+    },
+    {
+      "symbol": "packages/provider-bond/src/identity.ts#assertProviderControlsAddress",
+      "reason": "Public API: @totemsdk/provider-bond re-exports it from packages/provider-bond/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/provider-bond/src/identity.ts#verifyProviderBondAddresses",
+      "reason": "Public API: @totemsdk/provider-bond re-exports it from packages/provider-bond/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/provider-bond/src/identity.ts#verifyProviderManifestIdentity",
+      "reason": "Public API: @totemsdk/provider-bond re-exports it from packages/provider-bond/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/provider-bond/src/manifest.ts#assertManifestNotExpired",
+      "reason": "Public API: @totemsdk/provider-bond re-exports it from packages/provider-bond/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/provider-bond/src/manifest.ts#verifyProviderBondManifest",
+      "reason": "Public API: @totemsdk/provider-bond re-exports it from packages/provider-bond/src/index.ts and packages/provider-bond/README.md documents it; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/provider-bond/src/memory-store.ts#MemoryProviderBondStore",
+      "reason": "Public in-memory provider-bond store; the durable variant is `createDurableProviderBondStore` and the memory one is the embedder/test backend."
+    },
+    {
+      "symbol": "packages/qvac/src/native-qualification.ts#assertNativeQualified",
+      "reason": "Public API: @totemsdk/qvac re-exports it from packages/qvac/src/index.ts and packages/qvac/README.md documents it; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/qvac/src/provider-verification.ts#verifyQvacRuntimeBehavior",
+      "reason": "Public API: @totemsdk/qvac re-exports it from packages/qvac/src/index.ts and packages/qvac/README.md documents it; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/raster-proof/src/proof.ts#verifyRasterProof",
+      "reason": "Public API: @totemsdk/raster-proof re-exports it from packages/raster-proof/src/index.ts and packages/raster-proof/README.md documents it; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/raster-proof/src/provenance.ts#verifyRasterDerivation",
+      "reason": "Public API: @totemsdk/raster-proof re-exports it from packages/raster-proof/src/index.ts and packages/raster-proof/README.md documents it; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/recursive-mast/src/availability-receipts.ts#verifyAvailabilityReceipt",
+      "reason": "Public API: @totemsdk/recursive-mast re-exports it from packages/recursive-mast/src/index.ts and packages/recursive-mast/README.md documents it; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/recursive-mast/src/branch-capsule.ts#verifyBranchMembership",
+      "reason": "Public API: @totemsdk/recursive-mast re-exports it from packages/recursive-mast/src/index.ts and packages/recursive-mast/README.md documents it; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/recursive-mast/src/branch-capsule.ts#verifyBranchPackage",
+      "reason": "Public API: @totemsdk/recursive-mast re-exports it from packages/recursive-mast/src/index.ts and packages/recursive-mast/README.md documents it; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/recursive-mast/src/delegation.ts#verifyDelegationChain",
+      "reason": "Public API: @totemsdk/recursive-mast re-exports it from packages/recursive-mast/src/index.ts and packages/recursive-mast/README.md documents it; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/recursive-mast/src/policy-signing.ts#SigningRequestVerificationOptions.branchVerifier",
+      "kind": "known-gap",
+      "reason": "Known gap: HostApiContext accepts this optional verifier but no host construction supplies it, so the check can never run. Tracked by --strict until the host wires a verifier."
+    },
+    {
+      "symbol": "packages/recursive-mast/src/policy-signing.ts#SigningRequestVerificationOptions.replayStore",
+      "kind": "known-gap",
+      "reason": "Known gap: HostApiContext accepts this optional verifier but no host construction supplies it, so the check can never run. Tracked by --strict until the host wires a verifier."
+    },
+    {
+      "symbol": "packages/recursive-mast/src/policy-signing.ts#SigningRequestVerificationOptions.requesterSignatureVerifier",
+      "reason": "Safe default: policy-signing.ts:612 uses `options.requesterSignatureVerifier ?? defaultRequesterSignatureVerifier`; the requester signature is always checked."
+    },
+    {
+      "symbol": "packages/recursive-mast/src/policy-signing.ts#SigningRequestVerificationOptions.transactionDigestVerifier",
+      "kind": "known-gap",
+      "reason": "Known gap: HostApiContext accepts this optional verifier but no host construction supplies it, so the check can never run. Tracked by --strict until the host wires a verifier."
+    },
+    {
+      "symbol": "packages/recursive-mast/src/policy-signing.ts#verifySigningRequest",
+      "reason": "Public API: @totemsdk/recursive-mast re-exports it from packages/recursive-mast/src/index.ts and packages/recursive-mast/README.md documents it; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/recursive-mast/src/proof-chain.ts#verifyProofChain",
+      "kind": "public-api",
+      "reason": "Published API: re-exported from packages/recursive-mast/src/index.ts for embedders; the SDK has no in-repo consumer by design."
+    },
+    {
+      "symbol": "packages/recursive-mast/src/signing-session.ts#AcceptResponseOptions.signatureVerifier",
+      "reason": "Safe default: signing-session.ts:240 uses `options.signatureVerifier ?? defaultResponseSignatureVerifier`; the counter-signature is always checked."
+    },
+    {
+      "symbol": "packages/recursive-mast/src/store-http.ts#HttpPolicyStore",
+      "reason": "Public HTTP policy store adapter (documented in packages/recursive-mast/README.md); the embedder supplies the base URL and constructs it."
+    },
+    {
+      "symbol": "packages/recursive-mast/src/store-memory.ts#MemoryPolicyStore",
+      "reason": "Public in-memory policy store adapter (documented in packages/recursive-mast/README.md); the embedder chooses it for local/offline operation."
+    },
+    {
+      "symbol": "packages/replication-holepunch/src/consumers.ts#ReplicatedManifestStore",
+      "kind": "known-gap",
+      "reason": "Known gap: not re-exported from packages/replication-holepunch/src/index.ts and constructed nowhere, so nothing can use it. Tracked by --strict until it is wired or deleted."
+    },
+    {
+      "symbol": "packages/replication-holepunch/src/hyperdrive-artifacts.ts#HyperdriveArtifactOptions.Corestore",
+      "reason": "Dependency-injection seam: hyperdrive-artifacts.ts:62 falls back to a dynamic `import(\"corestore\")`; the option only replaces the module loader for hosts that bundle Corestore themselves."
+    },
+    {
+      "symbol": "packages/replication-holepunch/src/qvac-artifacts.ts#verifyModelAssetBytes",
+      "reason": "Public API: @totemsdk/replication-holepunch re-exports it from packages/replication-holepunch/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/replication/src/checkpoint.ts#verifyCheckpoint",
+      "reason": "Public API: @totemsdk/replication re-exports it from packages/replication/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/replication/src/dataset.ts#assertCompatibleDataset",
+      "reason": "Public API: @totemsdk/replication re-exports it from packages/replication/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface. Called in-module at packages/replication/src/dataset.ts:69."
+    },
+    {
+      "symbol": "packages/spatial-proof/src/proof.ts#verifySpatialProof",
+      "reason": "Public API: @totemsdk/spatial-proof re-exports it from packages/spatial-proof/src/index.ts and packages/spatial-proof/README.md documents it; no in-repo caller by design because it is part of the package's published verification surface. Called in-module at packages/statechain/src/verify.ts:250."
+    },
+    {
+      "symbol": "packages/statechain/src/durable-store.ts#createDurableStateChainStore",
+      "kind": "public-api",
+      "reason": "Published API: re-exported from packages/statechain/src/index.ts for embedders; the SDK has no in-repo consumer by design."
+    },
+    {
+      "symbol": "packages/storage/src/adapters/idb-store.ts#IdbStore",
+      "reason": "Public browser adapter exported from @totemsdk/storage/idb; it must be constructed in a browser context, which this Node-only repo cannot do."
+    },
+    {
+      "symbol": "packages/storage/src/artifacts/artifact-store.ts#ArtifactStore",
+      "reason": "Public artifact-store wrapper exported from @totemsdk/storage/artifacts; it is a storage primitive parameterised by an `ArtifactStoreBackend` that the host supplies."
+    },
+    {
+      "symbol": "packages/storage/src/rag/sqlite-store.ts#createSqliteRagDocumentStore",
+      "reason": "Published API: documented in packages/storage/README.md as the SQLite RAG adapter for embedders; the SDK does not open that store itself."
+    },
+    {
+      "symbol": "packages/tx-builder/src/fund-tx.ts#verifyPoolFundTx",
+      "reason": "Public API of @totemsdk/tx-builder (exported via `export * from \"./fund-tx.js\"`); exercised by packages/sdk-tests/test/chaos/spoof-hardening.chaos.test.ts, and pool-fund transactions are verified by the pool operator, not by the builder."
+    },
+    {
+      "symbol": "packages/txpow/src/verify.ts#verifyProofOfWork",
+      "reason": "Public API: @totemsdk/txpow re-exports it from packages/txpow/src/index.ts and packages/txpow/README.md documents it; no in-repo caller by design because it is part of the package's published verification surface. Called in-module at packages/txpow/src/verify.ts:284."
+    },
+    {
+      "symbol": "packages/txpow/src/verify.ts#verifyTxPoWParts",
+      "reason": "Public API: @totemsdk/txpow re-exports it from packages/txpow/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface. Called in-module at packages/txpow/src/verify.ts:269."
+    },
+    {
+      "symbol": "packages/vtxo/src/claim-policy.ts#verifyClaimPolicy",
+      "reason": "Public API: @totemsdk/vtxo re-exports it from packages/vtxo/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface. Called in-module at packages/vtxo/src/claim-policy.ts:240."
+    },
+    {
+      "symbol": "packages/vtxo/src/claim-policy.ts#verifyVtxoClaimSignatures",
+      "reason": "Public API: @totemsdk/vtxo re-exports it from packages/vtxo/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface. Called in-module at packages/vtxo/src/receipt.ts:122."
+    },
+    {
+      "symbol": "packages/vtxo/src/durable-store.ts#createDurableOmniaVtxoStore",
+      "reason": "Published API: documented in the generated SDK reference (Totemsdk-vtxo createDurableOmniaVtxoStore) for embedders that supply their own storage; no in-repo consumer by design."
+    },
+    {
+      "symbol": "packages/vtxo/src/memory-store.ts#MemoryOmniaVtxoStore",
+      "reason": "Public in-memory VTXO store; the durable variant is `createDurableOmniaVtxoStore` and this is the embedder/test backend."
+    },
+    {
+      "symbol": "packages/vtxo/src/receipt.ts#verifyVtxoReceiptForPool",
+      "reason": "Public API: @totemsdk/vtxo re-exports it from packages/vtxo/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/vtxo/src/verify.ts#verifyConservation",
+      "reason": "Public API: @totemsdk/vtxo re-exports it from packages/vtxo/src/index.ts and packages/vtxo/README.md documents it; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/vtxo/src/verify.ts#verifyVtxo",
+      "reason": "Public API: @totemsdk/vtxo re-exports it from packages/vtxo/src/index.ts and packages/vtxo/README.md documents it; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/vtxo/src/verify.ts#verifyVtxoMembership",
+      "reason": "Public API: @totemsdk/vtxo re-exports it from packages/vtxo/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/vtxo/src/verify.ts#verifyVtxoProof",
+      "reason": "Public API: @totemsdk/vtxo re-exports it from packages/vtxo/src/index.ts and packages/vtxo/README.md documents it; no in-repo caller by design because it is part of the package's published verification surface. Called in-module at packages/vtxo/src/verify.ts:89."
+    },
+    {
+      "symbol": "packages/vtxo/src/verify.ts#verifyVtxoTransfer",
+      "reason": "Public API: @totemsdk/vtxo re-exports it from packages/vtxo/src/index.ts and packages/vtxo/README.md documents it; no in-repo caller by design because it is part of the package's published verification surface."
+    },
+    {
+      "symbol": "packages/wots-lease/src/watermark.ts#assertValidSigningIndices",
+      "reason": "Public API: @totemsdk/wots-lease re-exports it from packages/wots-lease/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface. Called in-module at packages/wots-lease/src/watermark.ts:33."
+    }
+  ]
+}

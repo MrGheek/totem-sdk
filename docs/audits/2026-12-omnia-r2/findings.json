@@ -1,0 +1,990 @@
+{
+  "schemaVersion": 1,
+  "audit": "2026-12-omnia-r2",
+  "commit": "da23185026f3f17f058b246e71956abcbd838db2",
+  "findings": [
+    {
+      "id": "R2-LSP-1",
+      "severity": "high",
+      "package": "lsp-provider",
+      "title": "Failed open releases reservation before funding is known → one quote funds two channels (OMN-185 regression)",
+      "status": "fixed",
+      "probe": "probes/lsp-auditor-A-concurrency.cjs",
+      "commit": "5fe3882"
+    },
+    {
+      "id": "R2-LSP-2",
+      "severity": "high",
+      "package": "lsp-provider",
+      "title": "quote() checks capacity then reserves in a separate await → concurrent over-admission (OMN-148)",
+      "status": "fixed",
+      "probe": "probes/lsp-auditor-A-concurrency.cjs",
+      "commit": "5fe3882"
+    },
+    {
+      "id": "R2-LSP-3",
+      "severity": "medium",
+      "package": "lsp-provider",
+      "title": "close() releases capacity on a local status flip with no settlement evidence",
+      "status": "fixed",
+      "invariant": "EVIDENCE-6",
+      "commit": "2a17868"
+    },
+    {
+      "id": "R2-LSP-4",
+      "severity": "medium",
+      "package": "lsp-provider",
+      "title": "No release path except provider.close(); peer-initiated close leaks capacity forever",
+      "status": "fixed",
+      "commit": "2a17868"
+    },
+    {
+      "id": "R2-LSP-5",
+      "severity": "medium",
+      "package": "omnia-lsp",
+      "title": "OMN-183 ranking half unfixed: openBps-only ceiling + tiebreak lets openFlat bypass maxOpenFeeBps",
+      "status": "fixed",
+      "commit": "2a17868"
+    },
+    {
+      "id": "R2-LSP-6",
+      "severity": "medium",
+      "package": "lsp-provider",
+      "title": "Unauthenticated quote can squat the entire capacity for a TTL; prune never called",
+      "status": "fixed",
+      "commit": "2a17868"
+    },
+    {
+      "id": "R2-LSP-7",
+      "severity": "low",
+      "package": "omnia-lsp",
+      "title": "OMN-212 reproduction still throws for caller-supplied fractional maxOpenFeeBps",
+      "status": "fixed",
+      "commit": "73a0e9e"
+    },
+    {
+      "id": "R2-LSP-8",
+      "severity": "low",
+      "package": "lsp-provider",
+      "title": "commit?/releaseChannel? optional; legacy durable ledger silently never releases",
+      "status": "fixed",
+      "commit": "73a0e9e"
+    },
+    {
+      "id": "R2-LSP-9",
+      "severity": "low",
+      "package": "lsp-provider",
+      "title": "provider.open() bypasses the OMN-066 consumer binding that openQuote enforces",
+      "status": "fixed",
+      "invariant": "AUTH-5",
+      "commit": "73a0e9e"
+    },
+    {
+      "id": "R2-SPL-1",
+      "severity": "high",
+      "package": "splice/host",
+      "title": "OMN-131 rollback restores the channel object but leaves the signing watermark sealed → any post-quiesce failure or operator decline bricks off-chain updates",
+      "status": "fixed",
+      "invariant": "CONC-10",
+      "probe": "probes/probe-r2-rollback-watermark.cjs",
+      "commit": "07453e5"
+    },
+    {
+      "id": "R2-SPL-2",
+      "severity": "high",
+      "package": "splice/relay",
+      "title": "Coordination acceptor never observes/stores the successor on SPLICE_FINALIZED (OMN-158 fixed only in host)",
+      "status": "fixed",
+      "commit": "90d8bda"
+    },
+    {
+      "id": "R2-SPL-3",
+      "severity": "high",
+      "package": "splice/host",
+      "title": "Successor keeps the predecessor's latestCoinId/onChainSequence → second splice can never activate (OMN-216 single-use)",
+      "status": "fixed",
+      "invariant": "STATE-5",
+      "probe": "probes/r2-exit-block.cjs",
+      "commit": "07453e5"
+    },
+    {
+      "id": "R2-SPL-4",
+      "severity": "medium",
+      "package": "splice",
+      "title": "OMN-156 withdraw guard is scoped to splice_out → splice_in with withdrawAmount burns the withdrawal and passes acceptor validation",
+      "status": "fixed",
+      "probe": "probes/probe-r2-splicein-burn.cjs",
+      "commit": "e72226e"
+    },
+    {
+      "id": "R2-SPL-5",
+      "severity": "medium",
+      "package": "splice",
+      "title": "autoAccept + no-op authorize callback lets a peer take any part of the acceptor balance (OMN-157 bypass)",
+      "status": "fixed",
+      "invariant": "AUTH-9",
+      "commit": "e72226e"
+    },
+    {
+      "id": "R2-SPL-6",
+      "severity": "medium",
+      "package": "omnia",
+      "title": "OMN-160 still open: acceptChannel never validates the funding coin's STATE(103) domain",
+      "status": "fixed",
+      "commit": "baa19f2"
+    },
+    {
+      "id": "R2-SPL-7",
+      "severity": "medium",
+      "package": "splice",
+      "title": "OMN-201 mutex keyed per spliceId, not per channel → concurrent proposals can un-quiesce each other",
+      "status": "fixed",
+      "invariant": "CONC-9",
+      "commit": "e72226e"
+    },
+    {
+      "id": "R2-SPL-8",
+      "severity": "low",
+      "package": "splice",
+      "title": "OMN-203 publishability gate accepts one proof pair for a two-input splice",
+      "status": "fixed",
+      "commit": "2cb6926"
+    },
+    {
+      "id": "R2-SPL-9",
+      "severity": "low",
+      "package": "splice",
+      "title": "Post-sign failures (recordAcceptance/send) leak the lease and leave the channel quiesced outside recovery",
+      "status": "fixed",
+      "probe": "probes/r2-quiesce-stuck.cjs",
+      "commit": "2cb6926"
+    },
+    {
+      "id": "R2-POOL-1",
+      "severity": "high",
+      "package": "pool/bond",
+      "title": "OMN-152 does not hold: releaseAllocation keeps `settling` in `remaining` then sums with an active-only helper, so parked capital becomes withdrawable",
+      "status": "fixed",
+      "commit": "d8bc322"
+    },
+    {
+      "id": "R2-POOL-2",
+      "severity": "high",
+      "package": "pool/bond",
+      "title": "OMN-149 replay control keyed on caller-chosen `evidenceRef`; `txpowId` never read → one payment settles two withdrawals",
+      "status": "fixed",
+      "commit": "d8bc322"
+    },
+    {
+      "id": "R2-POOL-3",
+      "severity": "high",
+      "package": "pool",
+      "title": "OMN-192 regression: intent stores the asset *label*, compared against `assetToTokenId(asset)` → label-denominated pools can never pay out",
+      "status": "fixed",
+      "commit": "d8bc322"
+    },
+    {
+      "id": "R2-POOL-4",
+      "severity": "high",
+      "package": "pool/agent-policy",
+      "title": "OMN-150 brand bypassable: `rebalancePoolCapital` takes the verifier from the caller's params, and the agent builds those params",
+      "status": "fixed",
+      "commit": "d8bc322"
+    },
+    {
+      "id": "R2-POOL-5",
+      "severity": "high",
+      "package": "pool/agent-policy",
+      "title": "OMN-151 binding skipped when a step omits `draft`; canonical action then carries `spends: []` and the policy bounds nothing",
+      "status": "fixed",
+      "commit": "925faf1"
+    },
+    {
+      "id": "R2-POOL-6",
+      "severity": "medium",
+      "package": "pool/bond",
+      "title": "OMN-187 fixed NAV only; `computeUnclaimedFees` admits unverified manual adjustments (NAV 0 vs claimable 500000)",
+      "status": "fixed",
+      "commit": "e72226e"
+    },
+    {
+      "id": "R2-POOL-7",
+      "severity": "medium",
+      "package": "pool",
+      "title": "OMN-191 guard used by 4 primitives only; releaseAllocation/quiescePosition/recordPoolFee trust the caller's position",
+      "status": "fixed",
+      "commit": "e72226e"
+    },
+    {
+      "id": "R2-POOL-8",
+      "severity": "medium",
+      "package": "pool",
+      "title": "OMN-213 fixed the store helper; the allocate path still silently skips the snapshot and creates the channel first",
+      "status": "fixed",
+      "commit": "e72226e"
+    },
+    {
+      "id": "R2-POOL-9",
+      "severity": "low",
+      "package": "bond",
+      "title": "`requireIdentity` uses `&&` over mutually exclusive fields → the gate can never fire (policy.ts:35)",
+      "status": "fixed",
+      "commit": "2cb6926"
+    },
+    {
+      "id": "R2-POOL-10",
+      "severity": "low",
+      "package": "pool/bond",
+      "title": "Pool transitions always sign `previousRoot: genesis`, so the anchor chain cannot be applied",
+      "status": "fixed",
+      "commit": "2cb6926"
+    },
+    {
+      "id": "R2-RTR-1",
+      "severity": "high",
+      "package": "router+relay",
+      "title": "The planner's gap (max(contest)+margin = 257) and the forwarder's rule (contest(in)+contest(out)+margin = 513) disagree, so every plan-conforming multi-hop payment is rejected at the first hop",
+      "status": "fixed",
+      "probe": "probes/r2-poc-expiry-mismatch.cjs",
+      "commit": "6e1d4ac"
+    },
+    {
+      "id": "R2-RTR-2",
+      "severity": "high",
+      "package": "relay+omnia",
+      "title": "OMN-195 compares `peer.pubkey` to `publicKeyDigest`: always false on the native swarm (transport key) and spoofable on the hosted relay (`env.from`)",
+      "status": "fixed",
+      "commit": "6e1d4ac"
+    },
+    {
+      "id": "R2-RTR-3",
+      "severity": "high",
+      "package": "router",
+      "title": "OMN-199 ledger keyed channelId:htlcId and only consulted when the route already carries htlcId → a re-route after a crash re-settles the same hashlock",
+      "status": "fixed",
+      "probe": "probes/r2-replay.cjs",
+      "commit": "3a31852"
+    },
+    {
+      "id": "R2-RTR-4",
+      "severity": "medium",
+      "package": "relay",
+      "title": "A transient addHTLC failure leaves a permanent journal intent for the hashlock → the forward can never be retried",
+      "status": "fixed",
+      "commit": "c46a44b"
+    },
+    {
+      "id": "R2-RTR-5",
+      "severity": "medium",
+      "package": "relay+host",
+      "title": "The no-timeout fallback equals the incoming timeout, so it can only throw; the host's distributed branch never stamps onward timeouts",
+      "status": "fixed",
+      "commit": "c46a44b"
+    },
+    {
+      "id": "R2-RTR-6",
+      "severity": "medium",
+      "package": "relay+splice",
+      "title": "Relay splice composition cannot satisfy requireBroadcast: with a broadcaster every SPLICE_ACCEPT throws (no proofProvider), without one it advances an unpublished splice",
+      "status": "fixed",
+      "commit": "c46a44b"
+    },
+    {
+      "id": "R2-RTR-7",
+      "severity": "low",
+      "package": "relay",
+      "title": "OMN-196 applies `setUses(flat)` before `sign()` bounds-checks the leaf → a bad lease exhausts the tree and bricks signing",
+      "status": "fixed",
+      "commit": "35da87e"
+    },
+    {
+      "id": "R2-RTR-8",
+      "severity": "low",
+      "package": "router",
+      "title": "OMN-155 prefers +1 output atom over any fee and mixes tokenIn/tokenOut in the fee tiebreak",
+      "status": "fixed",
+      "commit": "35da87e"
+    },
+    {
+      "id": "R2-RTR-9",
+      "severity": "low",
+      "package": "relay",
+      "title": "Cross-asset forwarding unreachable: verifySwapQuote is required by the forwarder but not exposed by createWalletForwarding",
+      "status": "fixed",
+      "commit": "35da87e"
+    },
+    {
+      "id": "R2-HOST-1",
+      "severity": "high",
+      "package": "host",
+      "title": "Settlement confirmed from ANY unspent coin at the payout address (adapter has no getTransaction); an unmined settlement reports confirmed at depth 500",
+      "status": "fixed",
+      "invariant": "EVIDENCE-3",
+      "probe": "probes/probe-r2-settlement-outputs.cjs",
+      "commit": "05b8b78"
+    },
+    {
+      "id": "R2-HOST-2",
+      "severity": "high",
+      "package": "host",
+      "title": "FACTORY_CLOSE_FINALIZED omits settlementTxHex; the acceptor demands it, so every cooperative factory close is rejected",
+      "status": "fixed",
+      "invariant": "EVIDENCE-7",
+      "commit": "69032cd"
+    },
+    {
+      "id": "R2-HOST-3",
+      "severity": "medium",
+      "package": "host",
+      "title": "Pending settlement/factory closes live only in memory → a restart strands every closing_mutual channel",
+      "status": "fixed",
+      "invariant": "EXIT-2",
+      "commit": "6874284"
+    },
+    {
+      "id": "R2-HOST-4",
+      "severity": "medium",
+      "package": "host",
+      "title": "submit* bypass the per-channel lock (no channelId param) → submitSettle reverts concurrent pay state",
+      "status": "fixed",
+      "commit": "6874284"
+    },
+    {
+      "id": "R2-HOST-5",
+      "severity": "medium",
+      "package": "host",
+      "title": "submitPay persists before delivery and records a send failure as `failed`, so the OMN-145 retry then marks the entry stale",
+      "status": "fixed",
+      "commit": "6874284"
+    },
+    {
+      "id": "R2-HOST-6",
+      "severity": "medium",
+      "package": "host",
+      "title": "Acceptor closes a factory on `coin.spent` only, bypassing the OMN-172 depth rule",
+      "status": "fixed",
+      "commit": "6874284"
+    },
+    {
+      "id": "R2-HOST-7",
+      "severity": "medium",
+      "package": "host",
+      "title": "submitSplice ignores consumedSigningLeaves and defaults the leaf to 0:0:0",
+      "status": "fixed",
+      "commit": "6874284"
+    },
+    {
+      "id": "R2-HOST-8",
+      "severity": "medium",
+      "package": "host",
+      "title": "Any chrome-extension:// origin passes the pairing allow-list; /detect hands it a code",
+      "status": "fixed",
+      "commit": "6874284"
+    },
+    {
+      "id": "R2-HOST-9",
+      "severity": "medium",
+      "package": "host",
+      "title": "omnia/closeChannel marks closed with no chain evidence; the watcher then stops scanning it",
+      "status": "fixed",
+      "invariant": "EVIDENCE-1",
+      "commit": "6874284"
+    },
+    {
+      "id": "R2-HOST-10",
+      "severity": "low",
+      "package": "host",
+      "title": "submitSplice has no OMN-145 staleness check",
+      "status": "fixed",
+      "commit": "4d2bb73"
+    },
+    {
+      "id": "R2-HOST-11",
+      "severity": "low",
+      "package": "host",
+      "title": "Splice replay shortcut answers before the channel/counterparty check",
+      "status": "fixed",
+      "commit": "4d2bb73"
+    },
+    {
+      "id": "R2-HOST-12",
+      "severity": "low",
+      "package": "host",
+      "title": "GoRoutingProvider calls have no timeout; a hung router freezes rebuilds silently",
+      "status": "fixed",
+      "commit": "4d2bb73"
+    },
+    {
+      "id": "R2-FAC-1",
+      "severity": "critical",
+      "package": "factory",
+      "title": "Peer chooses every party's payout address: `factoryPayoutAddress` returns the supplied address verbatim, the covenant pins `VERIFYOUT(k payouts[k])`, and `acceptFactory` only checks pkd membership → the acceptor cannot exit to its own address and its share is payable to the proposer",
+      "status": "fixed",
+      "invariant": "EXIT-5 / AUTH-7",
+      "commit": "6b62d76"
+    },
+    {
+      "id": "R2-FAC-2",
+      "severity": "high",
+      "package": "factory",
+      "title": "Funding evidence not bound to the factory's funding tx, and the factory address has no factory-unique domain → two factories with the same participants accept the same coin",
+      "status": "fixed",
+      "invariant": "EVIDENCE-4",
+      "probe": "probes/poc-factory-commitment.cjs",
+      "commit": "a32641e"
+    },
+    {
+      "id": "R2-FAC-3",
+      "severity": "high",
+      "package": "factory",
+      "title": "`acceptFactory`/`applyFactorySignature` activate via `commitOpening` with no funding evidence at all (only conservation)",
+      "status": "fixed",
+      "invariant": "EVIDENCE-4",
+      "commit": "a32641e"
+    },
+    {
+      "id": "R2-FAC-4",
+      "severity": "high",
+      "package": "factory",
+      "title": "OMN-142 same-sequence guard is dead code: `createDurableFactoryStore` is constructed nowhere in the host; `factoryId` collisions are not checked",
+      "status": "fixed",
+      "invariant": "CONC-7",
+      "commit": "a32641e"
+    },
+    {
+      "id": "R2-FAC-5",
+      "severity": "medium",
+      "package": "factory",
+      "title": "OMN-141 incomplete: funding seed still writes scaled units into ports the covenant compares against raw atoms → coloured factories cannot exit",
+      "status": "fixed",
+      "probe": "probes/r2-scale.cjs",
+      "commit": "2c925c8"
+    },
+    {
+      "id": "R2-FAC-6",
+      "severity": "medium",
+      "package": "factory",
+      "title": "Coloured checkpoint rejected by the new OMN-207 validator (ports raw, balanceRoot scaled)",
+      "status": "fixed",
+      "invariant": "STATE-6",
+      "commit": "2c925c8"
+    },
+    {
+      "id": "R2-FAC-7",
+      "severity": "medium",
+      "package": "factory",
+      "title": "New funding gate counts the creation block as a confirmation (`tip - created + 1`) vs canonical `tip - created`",
+      "status": "fixed",
+      "commit": "2c925c8"
+    },
+    {
+      "id": "R2-FAC-8",
+      "severity": "medium",
+      "package": "factory",
+      "title": "`assertFactoryFinalizedWithChain` still accepts `allowInMemory`, which switches the gate off when the coin is missing",
+      "status": "fixed",
+      "commit": "2c925c8"
+    },
+    {
+      "id": "R2-FAC-9",
+      "severity": "medium",
+      "package": "factory/host",
+      "title": "No host-created factory can open a VC: checkpoint mode forbids it, non-checkpoint mode cannot be built",
+      "status": "fixed",
+      "commit": "2c925c8"
+    },
+    {
+      "id": "R2-FAC-10",
+      "severity": "low",
+      "package": "factory",
+      "title": "`factoryDistributionOutputs` returns scaled amounts labelled atoms",
+      "status": "fixed",
+      "commit": "35da87e"
+    },
+    {
+      "id": "R2-FAC-11",
+      "severity": "low",
+      "package": "factory",
+      "title": "Replayed VC_PROPOSAL reserves a fresh leaf, overwrites the pending acceptance and leaks the earlier reservation",
+      "status": "fixed",
+      "commit": "35da87e"
+    },
+    {
+      "id": "R2-SIGN-1",
+      "severity": "high",
+      "package": "omnia",
+      "title": "OMN-162 is NOT applied to the main CHANNEL_PROPOSAL path: integration.ts:493 omits `requireProposerSignature` (only CHANNEL_OPEN_COSIGN:388 sets it) → unsigned proposals accepted",
+      "status": "fixed",
+      "invariant": "AUTH-1",
+      "probe": "probes/r2-probe1.cjs",
+      "commit": "b98d632"
+    },
+    {
+      "id": "R2-SIGN-2",
+      "severity": "high",
+      "package": "omnia",
+      "title": "relay-client pay() rollback rewinds the channel object but leaves the signing watermark sealed → one ACK timeout blocks every later payment at that sequence",
+      "status": "fixed",
+      "invariant": "CONC-10",
+      "probe": "probes/r2-probe2.cjs",
+      "commit": "87c0522"
+    },
+    {
+      "id": "R2-SIGN-3",
+      "severity": "medium",
+      "package": "omnia",
+      "title": "createRelayOmniaClient builds the inbound integration with `{}` → the wallet never co-signs and enforces no binding",
+      "status": "fixed",
+      "commit": "baa19f2"
+    },
+    {
+      "id": "R2-SIGN-4",
+      "severity": "medium",
+      "package": "omnia",
+      "title": "OMN-160 still not enforced: acceptChannel never reads the funding coin's STATE(103)",
+      "status": "fixed",
+      "invariant": "AUTH-3",
+      "commit": "baa19f2"
+    },
+    {
+      "id": "R2-SIGN-5",
+      "severity": "medium",
+      "package": "omnia/host",
+      "title": "Local signing path never runs the program validator; recordMeterReading charges at a caller-supplied price",
+      "status": "fixed",
+      "invariant": "AUTH-4",
+      "commit": "baa19f2"
+    },
+    {
+      "id": "R2-SIGN-6",
+      "severity": "medium",
+      "package": "omnia/pool",
+      "title": "OMN-135 registry root is opt-in and has no producer",
+      "status": "fixed",
+      "commit": "4eabf9c"
+    },
+    {
+      "id": "R2-SIGN-7",
+      "severity": "medium",
+      "package": "omnia",
+      "title": "Concurrent STATE_UPDATE handlers verify/sign against a pre-serialization snapshot",
+      "status": "fixed",
+      "commit": "baa19f2"
+    },
+    {
+      "id": "R2-SIGN-8",
+      "severity": "medium",
+      "package": "omnia",
+      "title": "relay-client cannot close a live channel: settle() always throws, closeChannel strands a unilateral close",
+      "status": "fixed",
+      "commit": "baa19f2"
+    },
+    {
+      "id": "R2-SIGN-9",
+      "severity": "low",
+      "package": "omnia",
+      "title": "OMN-159 retry key still omits direction/htlcAddress/parties → a different state can hit the reply cache",
+      "status": "fixed",
+      "probe": "probes/r2-probe3.cjs",
+      "commit": "2cb6926"
+    },
+    {
+      "id": "R2-SIGN-10",
+      "severity": "low",
+      "package": "omnia",
+      "title": "Composition plan transition cannot be bound into the signed state (no action); replay guard unsigned",
+      "status": "fixed",
+      "commit": "2cb6926"
+    },
+    {
+      "id": "R2-SIGN-11",
+      "severity": "low",
+      "package": "omnia",
+      "title": "Port 140 shared by registry root and HTLC hashlock; no manifest reserves it",
+      "status": "already-fixed",
+      "invariant": "PORT-2",
+      "commit": "c90b11a"
+    },
+    {
+      "id": "R2-SIGN-12",
+      "severity": "low",
+      "package": "omnia",
+      "title": "OMN-163 first half: scriptTemplateHash still unbound to any program",
+      "status": "fixed",
+      "commit": "2cb6926"
+    },
+    {
+      "id": "R2-CH-1",
+      "severity": "critical",
+      "package": "omnia/host",
+      "title": "pending→fulfilled/timed_out never compares the HTLC terms: `validateHtlcSet` guards pending→pending and prior-terminal only, credits against `h.amount`, and terminal records are excluded from the commitment → the payer shrinks a locked payment at fulfilment and the recipient co-signs it",
+      "status": "fixed",
+      "invariant": "AUTH-2",
+      "commit": "a71af03"
+    },
+    {
+      "id": "R2-CH-2",
+      "severity": "high",
+      "package": "omnia/host",
+      "title": "HTLC settlements cannot be co-signed over the transport: sendHtlcState omits the preimage, the integration reads `preimage` from the message and `chainHeight` from static config, and the host commits before any ACK → every fulfil/timeout is an ERROR on the peer while the initiator reports success",
+      "status": "fixed",
+      "invariant": "EVIDENCE-8",
+      "commit": "69032cd"
+    },
+    {
+      "id": "R2-CH-3",
+      "severity": "medium",
+      "package": "omnia",
+      "title": "A peer-chosen sequence jump (co-sign only requires `>`) consumes the whole WOTS budget and disables the channel",
+      "status": "fixed",
+      "invariant": "STATE-3",
+      "commit": "baa19f2"
+    },
+    {
+      "id": "R2-CH-4",
+      "severity": "medium",
+      "package": "omnia",
+      "title": "OMN-160 still absent: acceptChannel never reads the funding coin's STATE(103)/STATE(101)",
+      "status": "fixed",
+      "commit": "baa19f2"
+    },
+    {
+      "id": "R2-CH-5",
+      "severity": "medium",
+      "package": "omnia/host",
+      "title": "Post-broadcast failure in finalizeChannelOpening is classified `failed` (retryable) → a retry funds a second channel and orphans the first",
+      "status": "fixed",
+      "commit": "baa19f2"
+    },
+    {
+      "id": "R2-CH-6",
+      "severity": "medium",
+      "package": "host",
+      "title": "Prepared submitPay commits a one-party state, never merges the ACK and never records `latestState`",
+      "status": "fixed",
+      "commit": "6874284"
+    },
+    {
+      "id": "R2-CH-7",
+      "severity": "medium",
+      "package": "omnia",
+      "title": "OMN-162 not enforced on CHANNEL_PROPOSAL (second independent confirmation) + `transportPubkey` omitted from the replay term comparison",
+      "status": "fixed",
+      "invariant": "AUTH-1",
+      "commit": "baa19f2"
+    },
+    {
+      "id": "R2-CH-8",
+      "severity": "low",
+      "package": "omnia",
+      "title": "OMN-205 watermark release is caller-side; the co-sign path still leaks on a journal fault",
+      "status": "fixed",
+      "commit": "2cb6926"
+    },
+    {
+      "id": "R2-CH-9",
+      "severity": "low",
+      "package": "omnia",
+      "title": "Duplicate partyId accepted; validators compare digests, not ids",
+      "status": "fixed",
+      "commit": "2cb6926"
+    },
+    {
+      "id": "R2-CH-10",
+      "severity": "low",
+      "package": "omnia",
+      "title": "OMN-165 legacy v1 opt-in unreachable from the integration",
+      "status": "fixed",
+      "probe": "probes/poc-v1-downgrade.cjs",
+      "commit": "2cb6926"
+    },
+    {
+      "id": "R2-CON-1",
+      "severity": "critical",
+      "package": "host/splice",
+      "title": "SPLICE_FINALIZED acceptor stores the peer's channel object: the rebuild branch is gated on `payload.channelId`, which the only sender never sets, so parties/fundingScript/fundingAddress/latestCoinId are all peer-chosen (defeats OMN-158)",
+      "status": "fixed",
+      "probe": "probes/probe-r2-splice-finalized.cjs",
+      "commit": "90d8bda"
+    },
+    {
+      "id": "R2-CON-2",
+      "severity": "high",
+      "package": "host",
+      "title": "pay() rollback restores the channel but not the watermark/journal/leaves → a refused or timed-out co-sign wedges the channel permanently",
+      "status": "fixed",
+      "invariant": "CONC-10",
+      "probe": "probes/r2-rollback.cjs",
+      "commit": "69032cd"
+    },
+    {
+      "id": "R2-CON-3",
+      "severity": "high",
+      "package": "host/omnia",
+      "title": "Inbound STATE_UPDATE / SETTLEMENT_PROPOSAL bypass withChannelLock and act on a pre-await snapshot → two co-signed states at one sequence (eltoo double-spend)",
+      "status": "fixed",
+      "invariant": "CONC-1",
+      "probe": "probes/r2-toctou.cjs",
+      "commit": "9f99053"
+    },
+    {
+      "id": "R2-CON-4",
+      "severity": "high",
+      "package": "host",
+      "title": "submitSplice defaults the splice leaf to 0:0:0 and never separates it from the quiesce leaves",
+      "status": "fixed",
+      "commit": "69032cd"
+    },
+    {
+      "id": "R2-CON-5",
+      "severity": "high",
+      "package": "host/factory",
+      "title": "Factory records written under three lock keys with no CAS → two concurrent VC finals both claim sequence+1",
+      "status": "fixed",
+      "invariant": "CONC-8",
+      "commit": "69032cd"
+    },
+    {
+      "id": "R2-CON-6",
+      "severity": "medium",
+      "package": "omnia",
+      "title": "Settlement co-sign replay is check-then-act; two conflicting settlements can be co-signed at one sequence",
+      "status": "fixed",
+      "invariant": "CONC-6",
+      "probe": "probes/r2-toctou2.cjs",
+      "commit": "baa19f2"
+    },
+    {
+      "id": "R2-CON-7",
+      "severity": "medium",
+      "package": "omnia",
+      "title": "Duplicate STATE_UPDATE delivery still burns a second pair of leaves (dedupe outside the critical section)",
+      "status": "fixed",
+      "invariant": "CONC-2",
+      "commit": "baa19f2"
+    },
+    {
+      "id": "R2-CON-8",
+      "severity": "medium",
+      "package": "host/splice",
+      "title": "OMN-076 successor journal not wired at the only production call site; recovery clears without writing a successor",
+      "status": "fixed",
+      "invariant": "WIRING-2",
+      "commit": "4eabf9c"
+    },
+    {
+      "id": "R2-CON-9",
+      "severity": "medium",
+      "package": "factory/splice/host",
+      "title": "Durable factory/splice stores exported but never constructed",
+      "status": "fixed",
+      "commit": "4eabf9c"
+    },
+    {
+      "id": "R2-CON-10",
+      "severity": "medium",
+      "package": "omnia",
+      "title": "Concurrent CHANNEL_PROPOSALs for one id both pass the existing-channel check",
+      "status": "fixed",
+      "invariant": "CONC-5",
+      "commit": "baa19f2"
+    },
+    {
+      "id": "R2-CON-11",
+      "severity": "medium",
+      "package": "host",
+      "title": "consumedSigningLeaves registry never wired → cross-submission leaf reuse undetected",
+      "status": "fixed",
+      "invariant": "CONC-4",
+      "probe": "probes/poc-leaf-reuse.cjs",
+      "commit": "4eabf9c"
+    },
+    {
+      "id": "R2-CON-12",
+      "severity": "low",
+      "package": "router",
+      "title": "Router journals a settled segment after the durable fulfilled-channel write",
+      "status": "fixed",
+      "commit": "35da87e"
+    },
+    {
+      "id": "R2-LSP-10",
+      "severity": "medium",
+      "package": "lsp-provider",
+      "title": "OMN-148 only half fixed: `availableProviderFunds` is still a per-request ceiling, never aggregated against outstanding",
+      "status": "fixed",
+      "probe": "probes/lsp-auditor-A-probe-all.cjs",
+      "commit": "2a17868"
+    },
+    {
+      "id": "R2-LSP-11",
+      "severity": "low",
+      "package": "omnia-lsp",
+      "title": "OMN-182 fix-induced regression: an advertised `\"0\"` capacity is treated as malformed and the provider is dropped for the direction that could serve",
+      "status": "fixed",
+      "commit": "73a0e9e"
+    },
+    {
+      "id": "R2-LSP-12",
+      "severity": "low",
+      "package": "omnia-lsp",
+      "title": "The lease fee sits outside every rate ceiling (`maxOpenFeeBps` compares `openFeeUnits` only)",
+      "status": "fixed",
+      "commit": "73a0e9e"
+    },
+    {
+      "id": "R2-SET-1",
+      "severity": "high",
+      "package": "omnia",
+      "title": "OMN-028 replay cache covers only the `signRequest` branch; the fallback calls proposeSettlement with the raw peer payload → one WOTS leaf burned per message, ~4096 disables the host tree",
+      "status": "fixed",
+      "commit": "b98d632"
+    },
+    {
+      "id": "R2-SET-2",
+      "severity": "high",
+      "package": "omnia",
+      "title": "OMN-166 lineage requires `output.coinId`, which node bodies omit → recordUnilateralUpdateCoin throws on a real node (and fails open when outputs are empty)",
+      "status": "fixed",
+      "invariant": "STATE-4",
+      "probe": "probes/r2-lineage.cjs",
+      "commit": "c13ec8e"
+    },
+    {
+      "id": "R2-SET-3",
+      "severity": "high",
+      "package": "core/omnia",
+      "title": "`confirmationDepth(0, tip)` returns `tip` → an unmined tx at block 0 counts as fully confirmed",
+      "status": "fixed",
+      "commit": "c292ecb"
+    },
+    {
+      "id": "R2-SET-4",
+      "severity": "medium",
+      "package": "omnia",
+      "title": "Settlement confirmation never binds the tx body to the signed settlement (inputs only; outputs/hex never compared)",
+      "status": "fixed",
+      "invariant": "EXIT-3",
+      "commit": "baa19f2"
+    },
+    {
+      "id": "R2-SET-5",
+      "severity": "medium",
+      "package": "omnia",
+      "title": "OMN-129 fix-induced regression: relay settle passes `publicKeyDigest` as the settlement address, which the new guard rejects → cooperative close unusable",
+      "status": "fixed",
+      "commit": "baa19f2"
+    },
+    {
+      "id": "R2-SET-6",
+      "severity": "medium",
+      "package": "omnia",
+      "title": "relay-client settle still marks closed on broadcast (OMN-172 fixed only in the host)",
+      "status": "fixed",
+      "invariant": "EXIT-1",
+      "commit": "baa19f2"
+    },
+    {
+      "id": "R2-SET-7",
+      "severity": "low",
+      "package": "omnia",
+      "title": "OMN-167 digest check is circular (draft vs digest of the same draft) and skipped when no draft",
+      "status": "already-fixed",
+      "invariant": "AUTH-6",
+      "commit": "2cb6926"
+    },
+    {
+      "id": "R2-SET-8",
+      "severity": "low",
+      "package": "omnia",
+      "title": "Peer-driven settlement co-signing bypasses the SignerPort policy/custody gate",
+      "status": "fixed",
+      "invariant": "AUTH-8",
+      "commit": "2cb6926"
+    },
+    {
+      "id": "R2-SET-9",
+      "severity": "low",
+      "package": "omnia",
+      "title": "A proposal omitting the acceptor's settlement address silently discards the configured one",
+      "status": "fixed",
+      "commit": "2cb6926"
+    },
+    {
+      "id": "R2-WIT-1",
+      "severity": "high",
+      "package": "omnia/host",
+      "title": "OMN-164 regression: the co-signer requires every prior HTLC record in the state, but buildStateUpdate writes only `status === 'pending'` → every state after an HTLC settles is rejected (\"terminal HTLC … was removed from history\"); the host hides it by patching `pendingHTLCs` into the payload after signing",
+      "status": "fixed",
+      "invariant": "STATE-1",
+      "commit": "6dbfd28"
+    },
+    {
+      "id": "R2-WIT-2",
+      "severity": "medium",
+      "package": "omnia",
+      "title": "OMN-167 incomplete: the witness builder compares the digest to the same caller-supplied draft (circular) and skips the check entirely when `fundingDraft` is absent → a dApp-supplied plan can spend the wallet's coin to an arbitrary address",
+      "status": "fixed",
+      "invariant": "AUTH-6",
+      "commit": "baa19f2"
+    },
+    {
+      "id": "R2-WIT-3",
+      "severity": "medium",
+      "package": "omnia",
+      "title": "Treasury `configure` derives the same ports as `rotate_snapshot` with none of its guards → the spend cap can be reset/raised with no outcome proof (bounded only by the on-chain `SPENT LTE CAP`)",
+      "status": "fixed",
+      "invariant": "AUTH-4",
+      "commit": "baa19f2"
+    },
+    {
+      "id": "R2-WIT-4",
+      "severity": "medium",
+      "package": "omnia",
+      "title": "`contestDelayBlocks` is discarded by every injected program (`buildEltooScript(parties, undefined, …)`) while the channel records the caller's value → the recorded contest window is not the script's; unilateral close is blocked for the difference",
+      "status": "fixed",
+      "commit": "baa19f2"
+    },
+    {
+      "id": "R2-WIT-5",
+      "severity": "low",
+      "package": "omnia",
+      "title": "`MembershipProgram` dividends move no value (mint/pay only touch the declared pool port)",
+      "status": "fixed",
+      "commit": "2cb6926"
+    },
+    {
+      "id": "R2-WIT-6",
+      "severity": "low",
+      "package": "omnia",
+      "title": "`stateVariablesEqual` ignores MiniNumber scale (latent; backstopped today)",
+      "status": "fixed",
+      "invariant": "STATE-7",
+      "commit": "2cb6926"
+    },
+    {
+      "id": "R2-WIT-7",
+      "severity": "low",
+      "package": "omnia",
+      "title": "`closePackageSignatureBytes` default order is object insertion order — the thing its own doc forbids",
+      "status": "fixed",
+      "commit": "2cb6926"
+    },
+    {
+      "id": "R2-WIT-8",
+      "severity": "low",
+      "package": "omnia",
+      "title": "`validateChannelStateWithKissvm` defaults party addresses to `publicKeyDigest` (the OMN-130 burn-identity class)",
+      "status": "fixed",
+      "commit": "2cb6926"
+    },
+    {
+      "id": "R2-WIT-9",
+      "severity": "low",
+      "package": "omnia",
+      "title": "`toEnhancedBuildParams` puts the funding script in `coinProofHex` and hardcodes `RETURN_TRUE`",
+      "status": "fixed",
+      "commit": "2cb6926"
+    }
+  ]
+}

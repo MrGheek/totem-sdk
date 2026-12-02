@@ -88,7 +88,10 @@
     "smoke:bare:pack": "node scripts/bare-pack-consumer.mjs",
     "smoke:mcp:apps": "node scripts/mcp-generated-app-consumer.mjs",
     "validate:sdk-integration": "node scripts/verify-sdk-integration.mjs",
-    "test:omnia:lsp": "node scripts/omnia-lsp-e2e.mjs"
+    "test:omnia:lsp": "node scripts/omnia-lsp-e2e.mjs",
+    "validate:wiring": "node scripts/check-wiring.mjs",
+    "validate:invariants": "node scripts/verify-invariants.mjs",
+    "validate:audit-ledger": "node scripts/audit-ledger.mjs"
   },
   "devDependencies": {
     "@types/jest": "^30.0.0",
