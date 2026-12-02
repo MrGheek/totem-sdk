@@ -208,7 +208,21 @@ describe('omnia-host mutations', () => {
   });
 
   it('records meter readings and transfers payer balance to payee', async () => {
-    const channels = new Map([['channel-1', channel({ programId: 'meter', programVersion: 1 })]]);
+    // R2-SIGN-5: the meter must charge the price agreed in state (STATE(132)),
+    // not a caller-supplied one, so the fixture carries that price.
+    const channels = new Map([['channel-1', channel({
+      programId: 'meter',
+      programVersion: 1,
+      latestState: {
+        sequence: 0,
+        balances: { alice: atoms('7'), bob: atoms('3') },
+        pendingHTLCs: [],
+        stateVariables: [{ port: 132, value: atoms('1'), type: 'number' }],
+        transactionHex: '',
+        signatures: {},
+        signingIndices: {},
+      },
+    })]]);
     const { context } = mutationContext(channels);
     const methods = createHostMethods(context);
 

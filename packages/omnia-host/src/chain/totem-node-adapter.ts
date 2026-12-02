@@ -102,7 +102,23 @@ export function createTotemNodeAdapter(options: TotemNodeAdapterOptions): TotemN
     ...(provider.getTransaction
       ? { getTransaction: (txpowId: string) => provider.getTransaction!(txpowId) }
       : {}),
-    getCoin: (coinId) => provider.getCoin(coinId),
+    getCoin: async (coinId) => {
+      const coin = await provider.getCoin(coinId);
+      if (!coin) return null;
+      // R2-SIGN-4: a v2 Omnia funding coin pins its channel domain in
+      // STATE(103)/STATE(101). Those live on the coin body, so a hosted or
+      // proxied provider must forward `state` unchanged. If the coin says it
+      // stores state but the response has none, the projection dropped it —
+      // say so instead of letting the acceptor report a coin from "another
+      // channel" or a malformed proposal.
+      if (coin.storestate === true && coin.state === undefined) {
+        throw new Error(
+          `chain provider returned coin ${coinId} without its stored state; `
+          + 'hosted/proxied providers must forward coin.state (STATE(101)/STATE(103))',
+        );
+      }
+      return coin;
+    },
     getProof: (coinId) => provider.getProof(coinId),
     getTip: () => provider.getTip(),
     getToken: (tokenId) => provider.getToken(tokenId),

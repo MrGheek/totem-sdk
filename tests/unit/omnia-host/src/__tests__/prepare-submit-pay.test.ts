@@ -7,6 +7,7 @@ import { amountToAtoms } from '@totemsdk/core';
 import {
   DefaultEltooPaymentProgram,
   signRequestPayload,
+  signState,
   type OmniaChannel,
 } from '@totemsdk/omnia';
 import { loadConfigFromEnv } from '../config.js';
@@ -16,9 +17,37 @@ import { createHostMethods, type HostApiContext } from '../api/methods.js';
 /** Channel/pool internals are integer atoms; RPC amounts are decimal MINIMA text. */
 const atoms = (value: string | number) => amountToAtoms(String(value));
 
+// R2-CH-6: the peer now produces a real WOTS co-signature during submit; a
+// loaded machine needs more than the 5s default.
+jest.setTimeout(60_000);
+
 const HEX_SEED = '0x' + 'ab'.repeat(32);
+const BOB_SEED = '0x' + 'cd'.repeat(32);
 const dbPath = `${os.tmpdir()}/omnia-prepare-pay-${Date.now()}-${Math.random().toString(36).slice(2)}.sqlite`;
 const hex = (u8: Uint8Array) => '0x' + Buffer.from(u8).toString('hex');
+
+/**
+ * R2-CH-6: a peer ACK for a wallet-signed STATE_UPDATE carries its own partial
+ * state. Build it from the pre-update channel, exactly like the integration's
+ * co-sign path, so the host can merge and persist a two-party state.
+ */
+async function cosignStateAck(
+  bob: ReturnType<typeof createHostSigning>,
+  channel: OmniaChannel,
+  state: { sequence: number; balances: Record<string, bigint>; programTransition?: unknown },
+) {
+  const partial = await signState(
+    { ...channel, localSigner: bob.signer } as OmniaChannel,
+    {
+      newSequence: state.sequence,
+      newBalances: state.balances,
+      programTransition: state.programTransition as never,
+    },
+    bob.leaseProvider,
+    bob.signer,
+  );
+  return { ok: true, counterpartyPartialState: partial, counterpartyClosePackage: partial.closePackage };
+}
 
 describe('omnia preparePay / submitPay', () => {
   it('registers prepare/submit in coordinator mode without a signer', async () => {
@@ -142,6 +171,10 @@ describe('omnia preparePay / submitPay', () => {
   it('prepares requests, verifies wallet signatures, applies the state and sends it', async () => {
     const config = loadConfigFromEnv({ OMNIA_HOST_SEED: HEX_SEED, OMNIA_HOST_DB: dbPath });
     const signing = createHostSigning(config);
+    const bob = createHostSigning(loadConfigFromEnv({
+      OMNIA_HOST_SEED: BOB_SEED,
+      OMNIA_HOST_DB: `${dbPath}.bob`,
+    }));
     const channel: OmniaChannel = {
       channelId: '0x' + 'ab'.repeat(32),
       fundingTxId: '0x' + 'ef'.repeat(32),
@@ -155,7 +188,7 @@ describe('omnia preparePay / submitPay', () => {
       totalValue: atoms('1000'),
       parties: [
         { partyId: 'alice', publicKeyDigest: signing.publicKeyDigest, addressIndex: 0 },
-        { partyId: 'bob', publicKeyDigest: '0x' + 'bb'.repeat(32), addressIndex: 1 },
+        { partyId: 'bob', publicKeyDigest: bob.publicKeyDigest, addressIndex: 0 },
       ],
       balances: { alice: atoms('600'), bob: atoms('400') },
       pendingHTLCs: [],
@@ -169,11 +202,25 @@ describe('omnia preparePay / submitPay', () => {
     };
 
     const sent: any[] = [];
+    let onMessage: ((msg: any) => void) | undefined;
     const peer = {
       pubkey: 'bob',
       channelId: channel.channelId,
-      sendMessage: jest.fn(async (msg: any) => { sent.push(msg); }),
-      onMessage: jest.fn(() => () => {}),
+      sendMessage: jest.fn(async (msg: any) => {
+        sent.push(msg);
+        if (msg.type !== 'STATE_UPDATE') return;
+        const payload = await cosignStateAck(bob, channel, msg.payload);
+        setTimeout(() => onMessage?.({
+          type: 'ACK',
+          channelId: msg.channelId,
+          nonce: msg.nonce,
+          payload,
+        }), 0);
+      }),
+      onMessage: jest.fn((cb: (msg: any) => void) => {
+        onMessage = cb;
+        return () => { onMessage = undefined; };
+      }),
       onReconnected: jest.fn(() => () => {}),
       disconnect: jest.fn(),
       isConnected: jest.fn(() => true),
@@ -225,6 +272,10 @@ describe('omnia preparePay / submitPay', () => {
     const updated = context.channels.get(channel.channelId)!;
     expect(updated.currentSequence).toBe(2);
     expect(updated.balances).toEqual({ alice: atoms('500'), bob: atoms('500') });
+    // R2-CH-6: the persisted channel is the co-signed two-party state, not the
+    // wallet's one-party package.
+    expect(updated.latestState?.sequence).toBe(2);
+    expect(Object.keys(updated.latestState?.signatures ?? {}).sort()).toEqual(['alice', 'bob']);
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ type: 'STATE_UPDATE', channelId: channel.channelId });
 

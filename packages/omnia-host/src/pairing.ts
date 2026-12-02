@@ -68,6 +68,15 @@ export interface PairingServiceOptions {
   network?: string;
   ttlMs?: number;
   allowedOrigins?: string[];
+  /**
+   * R2-HOST-8: browser-extension ids this node pairs with (for example
+   * `chrome-extension://<id>` or just `<id>`). An extension origin is only
+   * trusted for one of these ids; the previous rule trusted *any*
+   * `chrome-extension://` origin, which is every extension on the machine.
+   * An empty list fails closed for extension origins unless `allowedOrigins`
+   * names the exact extension origin.
+   */
+  allowedExtensionIds?: string[];
   scopes?: string[];
   capabilities?: PairingCapabilities;
   now?: () => number;
@@ -110,6 +119,25 @@ interface Session {
 
 function sha256(value: string | Uint8Array): string {
   return crypto.createHash('sha256').update(value).digest('hex');
+}
+
+/**
+ * R2-HOST-8: parse a browser-extension origin into its id.
+ *
+ * `chrome-extension://<id>` / `moz-extension://<id>` — nothing else. The id is
+ * the only part of the origin that identifies which extension is calling, so
+ * the pair allow-list has to match on it rather than on the scheme.
+ */
+const EXTENSION_ORIGIN = /^(chrome-extension|moz-extension):\/\/([a-z0-9][a-z0-9._-]*)$/i;
+
+export function extensionIdOf(origin?: string): string | undefined {
+  if (!origin) return undefined;
+  const match = EXTENSION_ORIGIN.exec(origin.trim());
+  return match ? match[2].toLowerCase() : undefined;
+}
+
+export function isExtensionOrigin(origin?: string): boolean {
+  return extensionIdOf(origin) !== undefined;
 }
 
 /** Ed25519 SPKI DER prefix for a raw 32-byte public key. */
@@ -271,24 +299,38 @@ export function createPairingService(options: PairingServiceOptions): PairingSer
   const fingerprint = sha256(publicKeyBytes);
   const nodeId = fingerprint.slice(0, 16);
 
+  /**
+   * R2-HOST-8: the ids this node will pair with. Explicit extension origins in
+   * `allowedOrigins` count as configured ids too.
+   */
+  const allowedExtensionIds = new Set<string>();
+  for (const value of options.allowedExtensionIds ?? []) {
+    const id = extensionIdOf(value) ?? value.trim().toLowerCase();
+    if (id) allowedExtensionIds.add(id);
+  }
+  for (const origin of options.allowedOrigins ?? []) {
+    const id = extensionIdOf(origin);
+    if (id) allowedExtensionIds.add(id);
+  }
+
   const persist = (): void => {
     writeStore(options.storePath, store);
   };
 
-  const isExtensionOrigin = (origin?: string): boolean =>
-    !!origin && (origin.startsWith('chrome-extension://') || origin.startsWith('moz-extension://'));
-
   // OMN-177: default-deny. A missing Origin is not "native, therefore trusted":
   // any local process (or anything that reaches the loopback port and strips the
   // header) could otherwise obtain a code and complete pairing.
+  //
+  // R2-HOST-8: "is an extension origin" is not an identity. Only ids configured
+  // here (or listed verbatim in allowedOrigins) pass; with none configured the
+  // extension flow is closed rather than open to every installed extension.
   const allowsOrigin = (origin?: string): boolean => {
     if (!origin) return false;
     if (options.allowedOrigins && options.allowedOrigins.length > 0) {
       return options.allowedOrigins.includes(origin);
     }
-    // Default-deny web origins. An extension origin is required for the
-    // browser-driven pairing and auto-detection flows.
-    return isExtensionOrigin(origin);
+    const extensionId = extensionIdOf(origin);
+    return extensionId !== undefined && allowedExtensionIds.has(extensionId);
   };
 
   const baseInfo = () => ({
@@ -446,10 +488,11 @@ export function createPairingHttpServer(
         // one-time code, but still requires the user to review and confirm.
         // OMN-177: a header-less request is refused (default-deny), not treated
         // as a trusted local caller.
-        const extensionOrigin = !!origin &&
-          (origin.startsWith('chrome-extension://') || origin.startsWith('moz-extension://'));
-        if (!extensionOrigin) {
-          return send(403, { error: 'Pairing detection is only available to the Totem extension' });
+        // R2-HOST-8: and the extension must be one this node is configured to
+        // pair with — a bare `chrome-extension://` scheme matched every
+        // extension installed on the machine and was handed a code.
+        if (!origin || !isExtensionOrigin(origin) || !service.allowsOrigin(origin)) {
+          return send(403, { error: 'Pairing detection is only available to the configured Totem extension' });
         }
         const now = Date.now();
         const last = detectLastAt.get(origin) ?? 0;

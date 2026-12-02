@@ -4,6 +4,7 @@
  */
 
 import { amountToAtoms } from '@totemsdk/core';
+import { DefaultEltooPaymentProgram } from '@totemsdk/omnia';
 import { createHostMethods, type HostApiContext } from '../api/methods.js';
 import { InProcessRoutingProvider } from '../router/routing-provider.js';
 
@@ -180,6 +181,7 @@ describe('OMN-043 allocation targets', () => {
   });
 
   it('uses an injected channel port when the deployment supplies one', async () => {
+    const saveChannelSnapshot = jest.fn(async () => undefined);
     const omnia = {
       createChannel: jest.fn(async () => ({
         channelId: 'allocated-channel',
@@ -187,6 +189,67 @@ describe('OMN-043 allocation targets', () => {
         latestState: null,
         parties: [],
       })),
+      updateState: jest.fn(),
+      addHTLC: jest.fn(),
+      fulfillHTLC: jest.fn(),
+      proposeSettlement: jest.fn(),
+      verifyStateForCoSign: jest.fn(async () => ({ valid: true, errors: [] })),
+      closeChannel: jest.fn(),
+    };
+    // POOL-8: a channel allocation now refuses to run without a snapshot
+    // writer, so a deployment that injects its own channel port must supply one.
+    const ctx = context({ allocationContext: { omnia, saveChannelSnapshot } });
+    const methods = createHostMethods(ctx);
+    const positionId = await seeded(methods, 'omnia-channel-capital');
+    const allocated = await methods.get('omnia/allocatePoolCapital')!({
+      positionId,
+      amount: '1',
+      allocationType: 'channel-capital',
+      purpose: 'omnia-channel-capital',
+      target: {
+        type: 'channel',
+        params: {
+          fundingCoinId: '0x' + '33'.repeat(32),
+          localAmount: atoms('0.5'),
+          remoteAmount: atoms('0.5'),
+        },
+      },
+    }) as any;
+    expect(allocated.success).toBe(true);
+    expect(omnia.createChannel).toHaveBeenCalled();
+    expect(saveChannelSnapshot).toHaveBeenCalledTimes(1);
+  });
+
+  // POOL-8: the host, not the embedder, must supply the snapshot writer so a
+  // channel-backed allocation cannot be committed to a memory-only channel.
+  it('supplies its own channel snapshot writer when the deployment only injects the port', async () => {
+    const createdChannel = {
+      channelId: 'host-persisted-channel',
+      fundingTxId: '0x' + 'ef'.repeat(32),
+      fundingCoinId: '0x' + 'cc'.repeat(32),
+      fundingScript: 'RETURN TRUE',
+      programId: DefaultEltooPaymentProgram.id,
+      programVersion: DefaultEltooPaymentProgram.version,
+      fundingAddress: '0x' + 'dd'.repeat(32),
+      tokenId: '0x00',
+      tokenScale: 0,
+      totalValue: atoms('1'),
+      parties: [
+        { partyId: 'operator', publicKeyDigest: '0x' + 'ab'.repeat(32), addressIndex: 0 },
+        { partyId: 'peer', publicKeyDigest: '0x' + 'bc'.repeat(32), addressIndex: 1 },
+      ],
+      balances: { operator: atoms('0.5'), peer: atoms('0.5') },
+      pendingHTLCs: [],
+      currentSequence: 1,
+      latestState: null,
+      stateLog: [],
+      status: 'opening',
+      channelType: 'direct',
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    const omnia = {
+      createChannel: jest.fn(async () => createdChannel),
       updateState: jest.fn(),
       addHTLC: jest.fn(),
       fulfillHTLC: jest.fn(),
@@ -212,6 +275,6 @@ describe('OMN-043 allocation targets', () => {
       },
     }) as any;
     expect(allocated.success).toBe(true);
-    expect(omnia.createChannel).toHaveBeenCalled();
+    expect(ctx.channels.has('host-persisted-channel')).toBe(true);
   });
 });

@@ -13,6 +13,12 @@ async function runPair(): Promise<void> {
     .split(',')
     .map((value) => value.trim())
     .filter(Boolean);
+  // R2-HOST-8: ids of the extension builds allowed to pair (comma-separated,
+  // `chrome-extension://<id>` or bare `<id>`). Empty closes the extension flow.
+  const extensionIds = (process.env.OMNIA_PAIR_EXTENSIONS ?? '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean);
   const capabilities = {
     chain: { rpcUrl: config.chainRpcUrl, network: 'minima', ...(config.genesisHash ? { genesisHash: config.genesisHash } : {}) },
     lease: { modes: ['local', 'hybrid'] as Array<'local' | 'hybrid'> },
@@ -32,9 +38,16 @@ async function runPair(): Promise<void> {
     network: 'minima',
     capabilities,
     ...(origins.length ? { allowedOrigins: origins } : {}),
+    ...(extensionIds.length ? { allowedExtensionIds: extensionIds } : {}),
   });
   const server = createPairingHttpServer(service, { host, port });
   const address = await server.listen();
+  if (origins.length === 0 && extensionIds.length === 0) {
+    console.warn(
+      '[omnia-host] no pairing origin configured: set OMNIA_PAIR_EXTENSIONS to the extension id '
+      + '(or OMNIA_PAIR_ORIGINS) or no client will be allowed to pair',
+    );
+  }
   const invitation = service.createInvitation();
   if (process.argv.includes('--json')) {
     console.log(JSON.stringify({ ...invitation, endpoint: `http://${address.host}:${address.port}` }, null, 2));

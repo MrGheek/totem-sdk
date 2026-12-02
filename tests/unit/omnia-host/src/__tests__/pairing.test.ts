@@ -101,7 +101,11 @@ describe('pairing service', () => {
 
   // ── OMN-177 ────────────────────────────────────────────────────────────────
   it('OMN-177: default-denies a missing origin', () => {
-    const service = createPairingService({ storePath: tmpStore(), capabilities });
+    const service = createPairingService({
+      storePath: tmpStore(),
+      capabilities,
+      allowedExtensionIds: ['abc'],
+    });
     expect(service.allowsOrigin(undefined)).toBe(false);
     expect(service.allowsOrigin('')).toBe(false);
     expect(service.allowsOrigin('chrome-extension://abc')).toBe(true);
@@ -178,7 +182,7 @@ describe('pairing service', () => {
 
   it('OMN-210: a missing file bootstraps and the identity survives a reopen', () => {
     const storePath = tmpStore();
-    const first = createPairingService({ storePath });
+    const first = createPairingService({ storePath, allowedExtensionIds: ['abc'] });
     const device = deviceKey();
     const invitation = first.createInvitation();
     const info = first.info(invitation.code);
@@ -197,7 +201,7 @@ describe('pairing service', () => {
 
 describe('pairing HTTP server', () => {
   it('serves identity/info and completes pairing through the extension origin', async () => {
-    const service = createPairingService({ storePath: tmpStore(), capabilities });
+    const service = createPairingService({ storePath: tmpStore(), capabilities, allowedExtensionIds: ['abc'] });
     const server = createPairingHttpServer(service, { host: '127.0.0.1', port: 0 });
     const address = await server.listen();
     const extension = 'chrome-extension://abc';
@@ -244,7 +248,7 @@ describe('pairing HTTP server', () => {
 
   // ── OMN-177 (HTTP) ─────────────────────────────────────────────────────────
   it('OMN-177: refuses header-less requests and ignores a body-supplied origin', async () => {
-    const service = createPairingService({ storePath: tmpStore(), capabilities });
+    const service = createPairingService({ storePath: tmpStore(), capabilities, allowedExtensionIds: ['abc'] });
     const server = createPairingHttpServer(service, { host: '127.0.0.1', port: 0 });
     const address = await server.listen();
     const extension = 'chrome-extension://abc';
@@ -293,6 +297,47 @@ describe('pairing HTTP server', () => {
       });
       expect(bodyOrigin.status).toBe(403);
       expect(service.listClients()).toHaveLength(0);
+    } finally {
+      await server.close();
+    }
+  });
+
+  // ── R2-HOST-8 ──────────────────────────────────────────────────────────────
+  it('R2-HOST-8: only configured extension ids pair, and /detect fails closed', async () => {
+    const service = createPairingService({
+      storePath: tmpStore(),
+      capabilities,
+      allowedExtensionIds: ['totem-extension-id'],
+    });
+    // The scheme alone is not an identity: another installed extension is not
+    // this node's extension.
+    expect(service.allowsOrigin('chrome-extension://totem-extension-id')).toBe(true);
+    expect(service.allowsOrigin('chrome-extension://some-other-extension')).toBe(false);
+    expect(service.allowsOrigin('moz-extension://some-other-extension')).toBe(false);
+    // Nothing configured => the extension flow is closed (fail closed).
+    const closed = createPairingService({ storePath: tmpStore(), capabilities });
+    expect(closed.allowsOrigin('chrome-extension://totem-extension-id')).toBe(false);
+
+    const server = createPairingHttpServer(service, { host: '127.0.0.1', port: 0 });
+    const address = await server.listen();
+    try {
+      const base = `http://127.0.0.1:${address.port}`;
+      const stranger = await fetch(`${base}/pair/v1/detect`, {
+        method: 'POST',
+        headers: { origin: 'chrome-extension://some-other-extension' },
+      });
+      expect(stranger.status).toBe(403);
+      const strangerInfo = await fetch(`${base}/pair/v1/info?code=not-a-code`, {
+        headers: { origin: 'chrome-extension://some-other-extension' },
+      });
+      expect(strangerInfo.status).toBe(403);
+
+      const allowed = await fetch(`${base}/pair/v1/detect`, {
+        method: 'POST',
+        headers: { origin: 'chrome-extension://totem-extension-id' },
+      });
+      expect(allowed.status).toBe(200);
+      expect(((await allowed.json()) as { code?: string }).code).toBeTruthy();
     } finally {
       await server.close();
     }

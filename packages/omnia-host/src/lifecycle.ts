@@ -37,7 +37,7 @@ import {
   type HubNetwork,
   type WebSocketHubServer,
 } from '@totemsdk/p2p-hub';
-import { createHostMethods, reconcilePendingCloses, type HostApiContext, type OperationStoreLike, type PendingSettlementClose, type PendingFactoryClose } from './api/methods.js';
+import { createHostMethods, reconcilePendingCloses, settlementInclusion, type HostApiContext, type OperationStoreLike, type PendingSettlementClose, type PendingFactoryClose } from './api/methods.js';
 import { ReplyCache } from './reply-cache.js';
 import {
   acceptFactory,
@@ -147,6 +147,19 @@ export interface OmniaHostDependencies {
    * implementation in production so a crash cannot erase the WOTS watermark.
    */
   signingJournal?: import('@totemsdk/omnia').SigningIntentJournal;
+  /**
+   * R2-CON-6: optional compare-and-set store used to reserve
+   * `(channel, sequence)` for exactly one settlement digest across processes.
+   * The built-in host state store (`sqlite-sync`) has no `conditionalUpdate`, so
+   * this stays unset by default; inject a `@totemsdk/storage` `CasStore`.
+   */
+  settlementCasStore?: import('@totemsdk/storage').CasStore;
+  /**
+   * R2-CON-6: require the durable CAS reservation above. When true and no
+   * `settlementCasStore` is injected, settlement signing fails closed instead of
+   * relying on the in-process lock.
+   */
+  requireDurableSettlementReplay?: boolean;
   factories?: Map<string, ChannelFactory>;
   factoryBundles?: Record<string, WotsLeaseBundle>;
   /** Authorization gate for peer-initiated factory signing (deny by default). */
@@ -466,6 +479,15 @@ export function createOmniaHost(
         } catch (err) {
           console.error('[omnia-host] host-state store disabled:', err instanceof Error ? err.message : String(err));
         }
+      }
+      if (!hostStateStore) {
+        // R2-HOST-3: do not pretend a broadcast-but-unconfirmed close is
+        // durable when there is nowhere to write it. This is loud on purpose:
+        // a restart would otherwise strand every `closing_mutual` channel.
+        console.warn(
+          '[omnia-host] no durable host-state store: pending settlement/factory closes are held in '
+          + 'memory only and will not survive a restart',
+        );
       }
       const hostMap = <V>(namespace: string, injected?: Map<string, V>): Map<string, V> =>
         injected ?? (hostStateStore ? new PersistentMap<V>(hostStateStore, namespace) : new Map<string, V>());
@@ -946,18 +968,45 @@ export function createOmniaHost(
                   payload,
                   closeSettlements.get(factory.factoryId),
                 );
-                // Chain truth: the factory coin must actually be spent before
-                // this host stops watching it. A txid and a split are claims.
-                if (chainAdapter && factory.fundingCoinId) {
-                  const coin = await chainAdapter.getCoin(factory.fundingCoinId);
-                  if (!coin || !coin.spent) {
-                    throw new Error(
-                      'FACTORY_CLOSE_FINALIZED settlement is not observed on chain: the factory coin is still unspent',
-                    );
-                  }
+                // R2-HOST-6: a spent factory coin only proves *something* spent
+                // it. OMN-172 requires the settlement transaction to be included
+                // at depth before the factory stops being watched; until then it
+                // stays closing and the tip reconciler keeps asking the chain.
+                const configured = dependencies.settlementMinConfirmations;
+                const minConfirmations = typeof configured === 'number'
+                  && Number.isSafeInteger(configured)
+                  && configured > 0
+                  ? configured
+                  : 1;
+                const inclusion = await settlementInclusion(
+                  { chainProvider: chainAdapter },
+                  {
+                    ...(typeof payload.txId === 'string' ? { txpowId: payload.txId } : {}),
+                    ...(factory.fundingCoinId ? { fundingCoinId: factory.fundingCoinId } : {}),
+                    minConfirmations,
+                  },
+                );
+                if (!inclusion.confirmed) {
+                  factories.set(payload.factoryId, { ...factory, status: 'closing' });
+                  pendingFactoryCloses.set(factory.factoryId, {
+                    factoryId: factory.factoryId,
+                    ...(typeof payload.txId === 'string' ? { txpowId: payload.txId } : {}),
+                    ...(factory.fundingCoinId ? { fundingCoinId: factory.fundingCoinId } : {}),
+                    minConfirmations,
+                    broadcastAt: Date.now(),
+                    observedInclusion: inclusion.included,
+                    ...(inclusion.depth !== null ? { observedDepth: inclusion.depth } : {}),
+                  });
+                  void observation?.emit({
+                    domain: 'factory', kind: 'factory.close_broadcast', phase: 'broadcast',
+                    entity: { type: 'factory', id: factory.factoryId },
+                    data: { reason: inclusion.reason, minConfirmations },
+                  });
+                  return null;
                 }
                 factories.set(payload.factoryId, { ...factory, status: 'closed' });
                 closeSettlements.delete(factory.factoryId);
+                pendingFactoryCloses.delete(factory.factoryId);
               }
               return null;
             }
@@ -1337,6 +1386,15 @@ export function createOmniaHost(
               },
             }
           : {}),
+        // R2-CON-6: cross-process settlement replay needs a CAS store. The
+        // built-in sqlite-sync store cannot CAS, so this is an explicit
+        // injection rather than a silent in-memory fallback.
+        ...(dependencies.settlementCasStore
+          ? { settlementCasStore: dependencies.settlementCasStore }
+          : {}),
+        ...(dependencies.requireDurableSettlementReplay !== undefined
+          ? { requireDurableSettlementReplay: dependencies.requireDurableSettlementReplay }
+          : {}),
       });
       const routerLedger = hostStateStore
         ? createDurableRouterLedger(createRouterLedgerAdapter(hostStateStore))
@@ -1352,9 +1410,11 @@ export function createOmniaHost(
       const preparedVtxoReceipts = new Map();
       const pools = hostMap<any>(HOST_NAMESPACES.pools);
       const poolPositions = hostMap<any>(HOST_NAMESPACES.poolPositions);
-      /** OMN-172: broadcast-but-unconfirmed closes, re-checked on every tip. */
-      const pendingSettlements = new Map<string, PendingSettlementClose>();
-      const pendingFactoryCloses = new Map<string, PendingFactoryClose>();
+      // OMN-172/R2-HOST-3: broadcast-but-unconfirmed closes are durable host
+      // state. They live in the host store so a restart can resume reconciling
+      // them instead of stranding a `closing_mutual` channel in memory.
+      const pendingSettlements = hostMap<PendingSettlementClose>(HOST_NAMESPACES.pendingSettlements);
+      const pendingFactoryCloses = hostMap<PendingFactoryClose>(HOST_NAMESPACES.pendingFactoryCloses);
       let apiContext: HostApiContext | undefined;
 
       if (!controlServer) {
@@ -1672,6 +1732,16 @@ export function createOmniaHost(
         await controlServer.listen();
         started = true;
         watchService?.start(30_000);
+        // R2-HOST-3: pending closes are durable, so startup resumes them rather
+        // than waiting for the next chain tip (or an operator) to notice.
+        if (apiContext) {
+          void reconcilePendingCloses(apiContext).catch((error: unknown) => {
+            console.error(
+              '[omnia-host] pending-close resume failed:',
+              error instanceof Error ? error.message : String(error),
+            );
+          });
+        }
       } catch (error) {
         // OMN-209: failure cleanup is scoped to resources this start created.
         // Closing an injected swarm/adapter/store here would break the caller's

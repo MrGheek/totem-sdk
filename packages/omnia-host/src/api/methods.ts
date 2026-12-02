@@ -30,6 +30,9 @@ import {
   finalizeStateUpdateWithIndices,
   signRequestPayload,
   verifyChannelSignature,
+  isChannelFundingPublished,
+  recoverChannel,
+  serializeChannelSnapshot,
 } from '@totemsdk/omnia';
 import type {
   ChannelParticipant,
@@ -74,6 +77,9 @@ import {
   approveWithdrawal,
   executePoolPayout,
   verifyAllocationRecovery,
+  loadChannelFromSnapshotStore,
+  saveChannelSnapshot,
+  type ChannelSnapshotStore,
 } from '@totemsdk/omnia-pool';
 import {
   createEmptyLiquidityBondRegistryState,
@@ -94,6 +100,8 @@ import {
   executeCrossTokenPayment,
   executeMultiHopPayment,
   findRoute as findRouterRoute,
+  hopTimeout,
+  planRouteExpiry,
   type ChannelGraph,
   type ChannelGraphEdge,
   type ChannelOps,
@@ -223,6 +231,28 @@ export interface SettlementInclusion {
   included: boolean;
   depth: number | null;
   reason?: string;
+}
+
+/**
+ * R2-SET-6: the cooperative settlement a host signed and broadcast, recorded on
+ * the channel before it confirms. It is the evidence `closeChannel` and the
+ * tip reconciler need to finish the close after a restart.
+ */
+function mutualCloseState(
+  channelId: string,
+  settlement: { settlementPayload: { sequence: number; settlementTxHex: string; txpowId?: string } },
+  status: 'broadcast' | 'confirmed',
+  confirmedTxpowId?: string,
+): NonNullable<OmniaChannel['mutualClose']> {
+  const txpowId = settlement.settlementPayload.txpowId;
+  return {
+    channelId,
+    sequence: settlement.settlementPayload.sequence,
+    settlementTxHex: settlement.settlementPayload.settlementTxHex,
+    ...(txpowId ? { settlementTxpowId: txpowId } : {}),
+    status,
+    ...(confirmedTxpowId ? { confirmedTxpowId } : {}),
+  };
 }
 
 /**
@@ -873,6 +903,37 @@ async function withOperation<T>(
   }
 }
 
+/**
+ * R2-CH-5: a channel-opening failure that happened *after* the funding
+ * transaction was broadcast is not retryable. Surface the published funding tx
+ * id so the caller reconciles instead of re-funding a second channel.
+ */
+function fundingPublishedCause(
+  error: unknown,
+): import('@totemsdk/omnia').ChannelFundingPublishedError | undefined {
+  if (isChannelFundingPublished(error)) return error;
+  if (error instanceof AmbiguousOperationError && isChannelFundingPublished(error.cause)) {
+    return error.cause;
+  }
+  return undefined;
+}
+
+/**
+ * R2-CH-5: classify a post-broadcast opening failure as ambiguous inside
+ * `withOperation` (so the journal records `unknown`, never `failed`/retryable)
+ * and rethrow with the published funding id intact.
+ */
+async function finalizeOpeningOrPublished<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    if (isChannelFundingPublished(error)) {
+      throw new AmbiguousOperationError(error.message, error);
+    }
+    throw error;
+  }
+}
+
 function requireMutationContext(context: HostApiContext): asserts context is HostApiContext & {
   signer: ChannelSigner;
   leaseProvider: WotsLeaseProvider;
@@ -991,6 +1052,40 @@ export function requestPeerReply(
     );
     timer = setTimeout(() => finish(null), timeoutMs);
     void peer.sendMessage(msg).catch(() => { /* resent on reconnect/fallback */ });
+  });
+}
+
+/**
+ * R2-CH-6: wait for a reply to a message the caller has already sent.
+ *
+ * `requestPeerReply` sends and resends for you, but it deliberately swallows a
+ * transport failure (the message may still arrive on reconnect). A caller that
+ * must distinguish "the send failed" from "the peer did not co-sign" — the
+ * prepared-submission path — sends first and uses this to collect the reply.
+ */
+export function awaitPeerReply(
+  peer: ReplyPeer,
+  channelId: string,
+  nonce: number | undefined,
+  timeoutMs: number,
+  types: string[] = ['ACK', 'ERROR'],
+): Promise<PeerReply | null> {
+  return new Promise((resolve) => {
+    let done = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (reply: PeerReply | null): void => {
+      if (done) return;
+      done = true;
+      if (timer) clearTimeout(timer);
+      unsub();
+      resolve(reply);
+    };
+    const unsub = peer.onMessage((reply) => {
+      if (reply.channelId !== channelId) return;
+      if (nonce !== undefined && reply.nonce !== undefined && reply.nonce !== nonce) return;
+      if (types.includes(reply.type)) finish(reply);
+    });
+    timer = setTimeout(() => finish(null), timeoutMs);
   });
 }
 
@@ -1273,7 +1368,13 @@ function registerPreparedPayMethods(
     const localPkd = context.localParticipant?.publicKeyDigest;
     if (!localPkd) throw new Error('Local participant is not configured');
     if (!context.preparedPay) throw new Error('Prepared-pay store is not configured');
-    return withOperation(context, params, async () => {
+    const target = context.preparedPay.get(preparedOperationId);
+    if (!target) throw new Error(`Prepared payment ${preparedOperationId} not found`);
+    // R2-HOST-4: a prepared operation id names no channelId, so the generic RPC
+    // lock (keyed on `params.channelId`) never covered these writes. Take the
+    // target channel's lock *before* the staleness check and the state write, so
+    // a concurrent pay/settle cannot interleave with this submission.
+    return withChannelLock(target.channelId, () => withOperation(context, params, async () => {
       const entry = context.preparedPay!.get(preparedOperationId);
       if (!entry) throw new Error(`Prepared payment ${preparedOperationId} not found`);
       if (entry.expiresAt <= Date.now()) {
@@ -1355,20 +1456,66 @@ function registerPreparedPayMethods(
         ],
         updatedAt: Date.now(),
       };
-      context.channels.set(entry.channelId, updatedChannel);
 
       const localPartyId = context.localParticipant!.partyId;
       const remote = currentChannel.parties.find((party) => party.partyId !== localPartyId);
       if (!remote) throw new Error('Channel counterparty not found');
+      // R2-HOST-5: deliver first, persist second. Persisting before the send let
+      // a transport failure leave the channel advanced; the OMN-145 retry then
+      // saw a "stale" prepared payment and could never deliver it. A failed send
+      // now leaves the channel and the prepared package untouched (the operation
+      // is recorded `failed`, which `withOperation` allows to be retried).
+      //
+      // R2-CH-6: the wallet supplies only this party's signature. The peer's ACK
+      // carries its partial state; merge it with attachCounterpartySignature
+      // before anything is persisted, so the stored channel is a fully co-signed
+      // state (latestState set, both signatures) exactly like `pay`.
+      let committed: OmniaChannel = updatedChannel;
       if (context.swarm && !context.allowLocalOnlyPay) {
         const peer = await context.swarm.connectToPeer(remote.publicKeyDigest, entry.channelId, remote.transportPubkey);
-        await peer.sendMessage({
-          type: 'STATE_UPDATE',
+        const message = {
+          type: 'STATE_UPDATE' as const,
           channelId: entry.channelId,
           nonce: Date.now(),
           payload: state,
-        });
+        };
+        // A transport failure is definitive here (the message was never handed
+        // over); surface it and leave the channel untouched for the retry.
+        await peer.sendMessage(message);
+        const reply = await awaitPeerReply(peer, entry.channelId, message.nonce, 20_000);
+        if (reply?.type !== 'ACK') {
+          const payload = (reply?.payload ?? {}) as { error?: unknown };
+          throw new Error(
+            'Counterparty did not co-sign the state update'
+            + `${typeof payload.error === 'string' ? `: ${payload.error}` : ` (${reply?.type ?? 'timeout'})`}`,
+          );
+        }
+        const payload = (reply.payload ?? {}) as {
+          counterpartyPartialState?: Partial<SignedChannelState>;
+          counterpartyClosePackage?: import('@totemsdk/omnia').SignedClosePackage;
+        };
+        const partial = payload.counterpartyPartialState;
+        const signature = partial?.signatures?.[remote.partyId];
+        const indices = partial?.signingIndices?.[remote.partyId];
+        if (!partial || !signature || !indices) {
+          throw new Error('Counterparty ACK did not include a co-signed partial state');
+        }
+        const merged = attachCounterpartySignature(
+          currentChannel,
+          state,
+          remote.partyId,
+          signature,
+          indices,
+          partial.closePackage ?? payload.counterpartyClosePackage,
+        );
+        committed = {
+          ...merged.channel,
+          pendingProposal: { sequence: state.sequence!, payloadHash: entry.unsigned.payloadHash },
+          stateLog: updatedChannel.stateLog,
+          updatedAt: Date.now(),
+        };
       }
+      context.channels.set(entry.channelId, committed);
       context.preparedPay!.delete(preparedOperationId);
 
       return {
@@ -1378,7 +1525,7 @@ function registerPreparedPayMethods(
         localBalance: state.balances![localPartyId]!.toString(),
         remoteBalance: state.balances![remote.partyId]!.toString(),
       };
-    });
+    }));
   };
   methods.set('totem_omniaSubmitPay', submitPay);
   methods.set('omnia/submitPay', submitPay);
@@ -1480,7 +1627,13 @@ function registerPreparedPayMethods(
     const localPkd = context.localParticipant?.publicKeyDigest;
     if (!localPkd) throw new Error('Local participant is not configured');
     if (!context.preparedSettle) throw new Error('Prepared-settle store is not configured');
-    return withOperation(context, params, async () => {
+    const settleTarget = context.preparedSettle.get(preparedOperationId);
+    if (!settleTarget) throw new Error(`Prepared settlement ${preparedOperationId} not found`);
+    // R2-HOST-4: the prepared id does not carry a channelId, so take the
+    // channel's lock here. The staleness check below must run in the same
+    // critical section as the write, or a concurrent pay is reverted by the
+    // pre-await snapshot this handler closes over.
+    return withChannelLock(settleTarget.channelId, () => withOperation(context, params, async () => {
       const entry = context.preparedSettle!.get(preparedOperationId);
       if (!entry) throw new Error(`Prepared settlement ${preparedOperationId} not found`);
       if (entry.expiresAt <= Date.now()) {
@@ -1516,6 +1669,14 @@ function registerPreparedPayMethods(
             scriptProofs: ((rawProofs as Record<string, unknown>).scriptProofs as unknown[]).map((hex) => Buffer.from(String(hex).replace(/^0x/i, ''), 'hex')),
           }
         : undefined;
+      // R2-SET-6 / R2-SIGN-8: the witness belongs to the wallet. Without it the
+      // settlement cannot be broadcast (and proposeSettlement would throw), so
+      // fail closed before anything is signed or marked closing.
+      if (!broadcastProofs || broadcastProofs.coinProofs.length === 0 || broadcastProofs.scriptProofs.length === 0) {
+        throw new Error(
+          'Cooperative settlement requires the wallet broadcast proofs (coinProofs + scriptProofs)',
+        );
+      }
       const settlementIndices = params.settlementIndices
         ? signingIndicesParam(params.settlementIndices)
         : undefined;
@@ -1542,9 +1703,18 @@ function registerPreparedPayMethods(
         minConfirmations,
       });
       if (inclusion.confirmed) {
-        context.channels.set(entry.channelId, markChannelClosed(currentSettleChannel));
+        context.channels.set(entry.channelId, {
+          ...markChannelClosed(currentSettleChannel),
+          mutualClose: mutualCloseState(entry.channelId, settlement, 'confirmed', settlementTxId),
+        });
       } else {
-        context.channels.set(entry.channelId, markChannelClosing(currentSettleChannel, 'mutual'));
+        // R2-SET-6: persist the signed settlement on the channel before it is
+        // confirmed. A broadcast is not a close; the record is what lets a
+        // restart (or closeChannel) prove the settlement and finish the close.
+        context.channels.set(entry.channelId, {
+          ...markChannelClosing(currentSettleChannel, 'mutual'),
+          mutualClose: mutualCloseState(entry.channelId, settlement, 'broadcast'),
+        });
         pendingSettlements.set(entry.channelId, {
           channelId: entry.channelId,
           txpowId: settlementTxId,
@@ -1566,8 +1736,9 @@ function registerPreparedPayMethods(
         ),
         status: inclusion.confirmed ? 'closed' : 'closing_mutual',
         confirmed: inclusion.confirmed,
+        mutualClose: context.channels.get(entry.channelId)?.mutualClose,
       };
-    });
+    }));
   };
   methods.set('totem_omniaSubmitSettle', submitSettle);
   methods.set('omnia/submitSettle', submitSettle);
@@ -1687,7 +1858,12 @@ function registerPreparedPayMethods(
     if (!localPkd) throw new Error('Local participant is not configured');
     if (!context.preparedOpen) throw new Error('Prepared-open store is not configured');
     if (!context.chainProvider) throw new Error('submitOpenChannel requires a chain provider');
-    return withOperation(context, params, async () => {
+    const openTarget = context.preparedOpen.get(preparedOperationId);
+    if (!openTarget) throw new Error(`Prepared channel opening ${preparedOperationId} not found`);
+    // R2-HOST-4: the prepared id does not carry a channelId. Hold the planned
+    // channel's lock across the broadcast, the peer handshake and every write.
+    try {
+    return await withChannelLock(openTarget.plan.channel.channelId, () => withOperation(context, params, async () => {
       const entry = context.preparedOpen!.get(preparedOperationId);
       if (!entry) throw new Error(`Prepared channel opening ${preparedOperationId} not found`);
       if (entry.expiresAt <= Date.now()) {
@@ -1736,11 +1912,11 @@ function registerPreparedPayMethods(
         ? await coSignInitialChannelState(context, entry.plan, remote)
         : undefined;
 
-      const { channel, proposal, fundingTxId } = await finalizeChannelOpening(
+      const { channel, proposal, fundingTxId } = await finalizeOpeningOrPublished(() => finalizeChannelOpening(
         entry.plan,
         { ...finalizeOpts, ...(initialState ? { initialState } : {}), allowMissingInitialState: context.allowLocalOnlyOpen === true },
         context.chainProvider!,
-      );
+      ));
       context.channels.set(channel.channelId, { ...channel, localSigner: context.signer });
       let acknowledged = true;
       let ackError: string | undefined;
@@ -1795,7 +1971,19 @@ function registerPreparedPayMethods(
       const accepted: OmniaChannel = { ...channel, peerAcceptedAt: Date.now(), updatedAt: Date.now() };
       context.channels.set(channel.channelId, { ...accepted, localSigner: context.signer });
       return { success: true, channelId: channel.channelId, fundingTxId, acknowledged };
-    });
+    }));
+    } catch (error) {
+      const published = fundingPublishedCause(error);
+      if (!published) throw error;
+      return {
+        success: false,
+        published: true,
+        retryable: false,
+        fundingTxId: published.fundingTxId,
+        errorCode: 'FUNDING_PUBLISHED',
+        error: published.message,
+      };
+    }
   };
   methods.set('totem_omniaSubmitOpenChannel', submitOpenChannel);
   methods.set('omnia/submitOpenChannel', submitOpenChannel);
@@ -2038,7 +2226,12 @@ function registerPreparedPayMethods(
     const localPkd = context.localParticipant?.publicKeyDigest;
     if (!localPkd) throw new Error('Local participant is not configured');
     if (!context.preparedSplice) throw new Error('Prepared-splice store is not configured');
-    return withOperation(context, params, async () => {
+    const spliceTarget = context.preparedSplice.get(preparedOperationId);
+    if (!spliceTarget) throw new Error(`Prepared splice ${preparedOperationId} not found`);
+    // R2-HOST-4: the prepared id does not carry a channelId, so a submit that
+    // quiesces, signs and rebroadcasts the channel ran outside the lock that
+    // every other channel mutation takes.
+    return withChannelLock(spliceTarget.channelId, () => withOperation(context, params, async () => {
       const entry = context.preparedSplice!.get(preparedOperationId);
       if (!entry) throw new Error(`Prepared splice ${preparedOperationId} not found`);
       if (entry.expiresAt <= Date.now()) {
@@ -2083,6 +2276,29 @@ function registerPreparedPayMethods(
       }
       if (!verifyChannelSignature(spliceSignature, entry.unsigned.digest, localPkd)) {
         throw new Error('splice signature does not verify');
+      }
+      // R2-HOST-7: every submission that burns a one-time leaf must consult the
+      // consumed-leaf registry. submitPay did; submitSplice did not, so the same
+      // leaf could sign a different digest in a second splice submission.
+      const consumedLeaves = context.consumedSigningLeaves;
+      if (consumedLeaves) {
+        const leafKey = (indices: { addressIndex: number; l1: number; l2: number }): string =>
+          `${indices.addressIndex}:${indices.l1}:${indices.l2}`;
+        const used = [
+          { indices: updateIndices, digest: entry.quiesce.unsigned.updateDigest },
+          { indices: settlementIndices, digest: entry.quiesce.unsigned.settlementDigest },
+          { indices: spliceIndices, digest: entry.unsigned.digest },
+        ];
+        for (const leaf of used) {
+          const prior = consumedLeaves.get(leafKey(leaf.indices));
+          const digestHex = Buffer.from(leaf.digest).toString('hex');
+          if (prior !== undefined && prior !== digestHex) {
+            throw new Error(`WOTS leaf ${leafKey(leaf.indices)} was already used for a different digest`);
+          }
+        }
+        for (const leaf of used) {
+          consumedLeaves.set(leafKey(leaf.indices), Buffer.from(leaf.digest).toString('hex'));
+        }
       }
       if (!context.chainProvider?.broadcastTxPoW) {
         throw new Error('Splice requires a chain provider with broadcastTxPoW');
@@ -2206,7 +2422,7 @@ function registerPreparedPayMethods(
         balances: amountRecordJson(spliced.balances),
         fundingCoinId: spliced.spliceFundingCoinId,
       };
-    });
+    }));
   };
   methods.set('totem_omniaSubmitSplice', submitSplice);
   methods.set('omnia/submitSplice', submitSplice);
@@ -2324,7 +2540,12 @@ function registerPreparedPayMethods(
     const localPartyId = context.localParticipant?.partyId;
     if (!localPkd || !localPartyId) throw new Error('Local participant is not configured');
     if (!context.preparedFactory) throw new Error('Prepared-factory store is not configured');
-    return withOperation(context, params, async () => {
+    const factoryTarget = context.preparedFactory.get(preparedOperationId);
+    if (!factoryTarget) throw new Error(`Prepared factory ${preparedOperationId} not found`);
+    // R2-HOST-4: factory records are one object and the peer/VC handlers take
+    // `factory:<id>`; a prepared submission must take the same lock instead of
+    // running outside it because its params carry no channelId.
+    return withChannelLock(`factory:${factoryTarget.plan.factory.factoryId}`, () => withOperation(context, params, async () => {
       const entry = context.preparedFactory!.get(preparedOperationId);
       if (!entry) throw new Error(`Prepared factory ${preparedOperationId} not found`);
       if (entry.expiresAt <= Date.now()) {
@@ -2425,7 +2646,7 @@ function registerPreparedPayMethods(
       }
       context.preparedFactory!.delete(preparedOperationId);
       return { success: true, factoryId: factory.factoryId, status: factory.status, fundingTxId: factory.fundingTxId };
-    });
+    }));
   };
   methods.set('totem_omniaSubmitFactory', submitFactory);
   methods.set('omnia/submitFactory', submitFactory);
@@ -3087,7 +3308,26 @@ function registerPreparedPayMethods(
         markExited: async (vtxo: import('@totemsdk/vtxo').OmniaVtxo, txpowId: string, now?: number) => markExited(vtxo, { txpowId, trusted: true, now }),
       },
     } : {};
-    return { ...injected, ...routing, ...vtxo } as import('@totemsdk/omnia-pool').OmniaPoolAllocationContext;
+    // POOL-8: a channel-backed allocation must persist the channel it creates
+    // before the position is committed. The host channel store is the durable
+    // snapshot store (`SqliteChannelStore` serializes on `set`), exposed through
+    // the pool's `ChannelSnapshotStore` port so the pool can reload the channel
+    // after a restart instead of leaving the capital in a memory-only channel.
+    const channelSnapshots: ChannelSnapshotStore = {
+      get: (channelId) => {
+        const stored = context.channels.get(channelId);
+        return stored ? serializeChannelSnapshot(stored) : undefined;
+      },
+      set: (channelId, snapshot) => {
+        context.channels.set(channelId, recoverChannel(snapshot));
+      },
+    };
+    const channel = {
+      loadChannel: (channelId: string) => loadChannelFromSnapshotStore(channelSnapshots, channelId),
+      saveChannelSnapshot: (channelToPersist: OmniaChannel) => saveChannelSnapshot(channelSnapshots, channelToPersist),
+    };
+    // An injected context still wins, so an embedder can supply its own store.
+    return { ...channel, ...injected, ...routing, ...vtxo } as import('@totemsdk/omnia-pool').OmniaPoolAllocationContext;
   };
 
   const allocatePoolCapital: JsonRpcHandler = async (raw) => {
@@ -3685,7 +3925,8 @@ export function createHostMethods(context: HostApiContext): Map<string, JsonRpcH
       settlementAddress: typeof params.remoteSettlementAddress === 'string' ? params.remoteSettlementAddress : undefined,
       transportPubkey: typeof params.remoteTransportPubkey === 'string' ? params.remoteTransportPubkey : undefined,
     };
-    const result = await withOperation(context, params, async () => {
+    try {
+    return await withOperation(context, params, async () => {
       const localAmount = requiredAmount(params, 'localAmount');
       const remoteAmount = requiredAmount(params, 'remoteAmount');
       const tokenId = typeof params.tokenId === 'string' ? params.tokenId : undefined;
@@ -3865,7 +4106,7 @@ export function createHostMethods(context: HostApiContext): Map<string, JsonRpcH
       } else {
         throw new Error('openChannel requires serialized fundingWitnessBytes for broadcast');
       }
-      const created = await finalizeChannelOpening(
+      const created = await finalizeOpeningOrPublished(() => finalizeChannelOpening(
         plan,
         {
           ...finalizeOpts,
@@ -3873,7 +4114,7 @@ export function createHostMethods(context: HostApiContext): Map<string, JsonRpcH
           allowMissingInitialState: context.allowLocalOnlyOpen === true,
         },
         context.chainProvider,
-      );
+      ));
       context.channels.set(created.channel.channelId, {
         ...created.channel,
         localSigner: context.signer,
@@ -3910,7 +4151,18 @@ export function createHostMethods(context: HostApiContext): Map<string, JsonRpcH
       });
       return { success: true, channelId: created.channel.channelId, fundingTxId: created.channel.fundingTxId, acknowledged };
     });
-    return result;
+    } catch (error) {
+      const published = fundingPublishedCause(error);
+      if (!published) throw error;
+      return {
+        success: false,
+        published: true,
+        retryable: false,
+        fundingTxId: published.fundingTxId,
+        errorCode: 'FUNDING_PUBLISHED',
+        error: published.message,
+      };
+    }
   };
   register('totem_omniaOpenChannel', openChannel, 'omnia/openChannel');
 
@@ -4237,6 +4489,13 @@ export function createHostMethods(context: HostApiContext): Map<string, JsonRpcH
     return withOperation(context, params, async () => {
       const channel = context.channels.get(channelId);
       if (!channel) throw new Error(`Channel ${channelId} not found`);
+      // R2-SET-6 / R2-SIGN-8: the broadcast witness belongs to the wallet. Do
+      // not mark the channel closing, or sign anything, without it.
+      if (!parsedProofs || parsedProofs.coinProofs.length === 0 || parsedProofs.scriptProofs.length === 0) {
+        throw new Error(
+          'Cooperative settlement requires the wallet broadcast proofs (coinProofs + scriptProofs)',
+        );
+      }
       const closing = markChannelClosing(channel, 'mutual');
       const partyAddresses = canonicalSettlementAddresses(closing.parties);
 
@@ -4297,7 +4556,10 @@ export function createHostMethods(context: HostApiContext): Map<string, JsonRpcH
         minConfirmations,
       });
       if (inclusion.confirmed) {
-        context.channels.set(channelId, markChannelClosed(closing));
+        context.channels.set(channelId, {
+          ...markChannelClosed(closing),
+          mutualClose: mutualCloseState(channelId, settlement, 'confirmed', settlementTxId),
+        });
         await context.observe?.emit({
           domain: 'settlement', kind: 'settlement.committed', phase: 'confirmed',
           entity: { type: 'channel', id: channelId },
@@ -4307,7 +4569,10 @@ export function createHostMethods(context: HostApiContext): Map<string, JsonRpcH
           ...(typeof params.operationId === 'string' ? { operationId: params.operationId } : {}),
         });
       } else {
-        context.channels.set(channelId, markChannelClosing(closing, 'mutual'));
+        context.channels.set(channelId, {
+          ...markChannelClosing(closing, 'mutual'),
+          mutualClose: mutualCloseState(channelId, settlement, 'broadcast'),
+        });
         pendingSettlements.set(channelId, {
           channelId,
           txpowId: settlementTxId,
@@ -4334,6 +4599,7 @@ export function createHostMethods(context: HostApiContext): Map<string, JsonRpcH
         finalBalances: amountRecordJson(settlement.settlementPayload.balances),
         status: inclusion.confirmed ? 'closed' : 'closing_mutual',
         confirmed: inclusion.confirmed,
+        mutualClose: context.channels.get(channelId)?.mutualClose,
       };
     });
   };
@@ -4345,14 +4611,104 @@ export function createHostMethods(context: HostApiContext): Map<string, JsonRpcH
     return withOperation(context, params, async () => {
       const channel = context.channels.get(channelId);
       if (!channel) throw new Error(`Channel ${channelId} not found`);
-      context.channels.set(channelId, markChannelClosed(channel));
+      if (channel.status === 'closed') {
+        return { success: true, channelId, status: 'closed', closed: true };
+      }
+      // R2-SET-6 / R2-SIGN-8: closing is not a local status flip. A live channel
+      // must be settled or unilaterally closed; a channel already in a
+      // unilateral close must finish that close, not be marked closed here.
+      if (channel.status === 'active' || channel.status === 'funding_pending' || channel.status === 'opening') {
+        return {
+          success: false,
+          channelId,
+          status: channel.status,
+          closed: false,
+          errorCode: 'CHANNEL_LIVE',
+          error: 'Channel is live: settle it or start a unilateral close first',
+        };
+      }
+      if (channel.status === 'closing_unilateral' || channel.status === 'disputing') {
+        return {
+          success: false,
+          channelId,
+          status: channel.status,
+          closed: false,
+          errorCode: 'UNILATERAL_CLOSE_IN_PROGRESS',
+          error:
+            'A unilateral close is in progress: advance it until it confirms; '
+            + 'it cannot be closed locally',
+        };
+      }
+      if (channel.status !== 'closing_mutual') {
+        return {
+          success: false,
+          channelId,
+          status: channel.status,
+          closed: false,
+          errorCode: 'NOT_CLOSEABLE',
+          error: `Channel status '${channel.status}' cannot be closed by this call`,
+        };
+      }
+      if (!context.chainProvider) {
+        // R2-HOST-9: an operator RPC cannot assert a chain outcome. Without a
+        // provider there is no close evidence, so refuse rather than flip the
+        // status and stop watching the channel.
+        throw new Error('closeChannel requires a chain provider to prove the channel closed on chain');
+      }
+      const minConfirmations = settlementConfirmations();
+      const pendingClose = pendingSettlements.get(channelId);
+      const evidenceTxid = pendingClose?.txpowId
+        ?? channel.mutualClose?.settlementTxpowId
+        ?? channel.unilateralClose?.settlementTxpowId;
+      const inclusion = await settlementInclusion(context, {
+        ...(evidenceTxid ? { txpowId: evidenceTxid } : {}),
+        ...(channel.fundingCoinId ? { fundingCoinId: channel.fundingCoinId } : {}),
+        ...(pendingClose?.outputs ? { outputs: pendingClose.outputs } : {}),
+        minConfirmations,
+      });
+      if (!inclusion.confirmed) {
+        // A broadcast (or a spent funding coin) is a claim, not a close.
+        // Keep the channel in a monitored closing state so the watcher and the
+        // tip reconciler keep looking at it.
+        const closing = channel;
+        context.channels.set(channelId, closing);
+        await context.observe?.emit({
+          domain: 'channel', kind: 'channel.close_unconfirmed', phase: 'observed',
+          entity: { type: 'channel', id: channelId },
+          data: { reason: inclusion.reason, included: inclusion.included, minConfirmations },
+          ...(typeof params.operationId === 'string' ? { operationId: params.operationId } : {}),
+        });
+        return {
+          success: false,
+          channelId,
+          status: closing.status,
+          closed: false,
+          errorCode: 'CLOSE_UNCONFIRMED',
+          error: inclusion.reason ?? 'channel close is not confirmed on chain',
+        };
+      }
+      const closed = markChannelClosed(channel);
+      const closedWithEvidence = channel.mutualClose && evidenceTxid
+        ? {
+            ...closed,
+            mutualClose: {
+              ...channel.mutualClose,
+              status: 'confirmed' as const,
+              confirmedTxpowId: evidenceTxid,
+            },
+          }
+        : closed;
+      context.channels.set(channelId, closedWithEvidence);
+      pendingSettlements.delete(channelId);
       await context.observe?.emit({
-        domain: 'channel', kind: 'channel.closed', phase: 'closed',
+        domain: 'channel', kind: 'channel.closed', phase: 'confirmed',
         entity: { type: 'channel', id: channelId },
-        transitionHash: channelTransitionHash(markChannelClosed(channel)),
+        ...(evidenceTxid ? { chain: { txpowId: evidenceTxid } } : {}),
+        transitionHash: channelTransitionHash(closedWithEvidence),
+        data: { depth: inclusion.depth },
         ...(typeof params.operationId === 'string' ? { operationId: params.operationId } : {}),
       });
-      return { success: true, channelId };
+      return { success: true, channelId, status: 'closed', closed: true };
     });
   };
   register('totem_omniaCloseChannel', closeChannel, 'omnia/closeChannel');
@@ -5195,12 +5551,41 @@ export function createHostMethods(context: HostApiContext): Map<string, JsonRpcH
       if (!context.signer) throw new Error('Multi-hop payment requires a channel signer');
       const firstChannel = context.channels.get(firstHop.channelId) as OmniaChannel | undefined;
       if (!firstChannel) throw new Error(`Channel ${firstHop.channelId} not found`);
+      // R2-RTR-5: plan the expiry schedule before anything is locked, exactly
+      // like the local executor and the relay client. A window that cannot fit
+      // one contest gap per hop is rejected up front; each onward hop then
+      // carries an explicit deadline instead of an envelope the forwarder has
+      // to guess at, and the first lock is bounded by the same plan.
+      const planChannels = new Map<string, RouterChannel>();
+      for (const hop of parsedRoute.hops) {
+        const channelId = (hop as { channelId?: string }).channelId;
+        if (!channelId) continue;
+        const known = context.channels.get(channelId);
+        if (known) planChannels.set(channelId, known as unknown as RouterChannel);
+      }
+      const expiryPlan = planRouteExpiry(
+        planChannels,
+        parsedRoute as Route,
+        parsedRequest.expiryBlock,
+        parsedRoute.hops.length,
+        {
+          recoveryMarginBlocks: 1,
+          defaultContestDelayBlocks: 256,
+          // This host holds only the first channel; onward hops use the
+          // documented eltoo contest window rather than failing the plan.
+          allowUnknownChannels: true,
+        },
+      );
+      if (!expiryPlan.ok) {
+        throw new Error(`Multi-hop expiry plan rejected: ${expiryPlan.error}`);
+      }
+      const delta = expiryPlan.plan.delta;
       const locked = await addHTLC(
         firstChannel,
         {
           amount: firstHop.amount,
           hashlock: parsedRequest.hashlock,
-          timeoutBlock: parsedRequest.expiryBlock,
+          timeoutBlock: hopTimeout(parsedRequest.expiryBlock, delta, 0),
           direction: 'offered',
           counterpartPublicKeyDigest: firstHop.to,
         },
@@ -5208,7 +5593,10 @@ export function createHostMethods(context: HostApiContext): Map<string, JsonRpcH
         context.signer,
       );
       context.channels.set(locked.channel.channelId, locked.channel);
-      const onward = parsedRoute.hops.slice(1);
+      const onward = parsedRoute.hops.slice(1).map((hop, index) => ({
+        ...hop,
+        timeoutBlock: hopTimeout(parsedRequest.expiryBlock, delta, index + 1),
+      }));
       const envelope = onward.length > 0
         ? createCleartextRoutingCodec().build(onward as never)
         : undefined;
@@ -5352,7 +5740,21 @@ export async function reconcilePendingCloses(context: HostApiContext): Promise<{
     }
     const check = await settlementInclusion(context, pending);
     if (check.confirmed) {
-      context.channels.set(channelId, markChannelClosed(channel));
+      const confirmedTxpowId = pending.txpowId ?? channel.mutualClose?.settlementTxpowId;
+      const closed = markChannelClosed(channel);
+      context.channels.set(
+        channelId,
+        channel.mutualClose && confirmedTxpowId
+          ? {
+              ...closed,
+              mutualClose: {
+                ...channel.mutualClose,
+                status: 'confirmed' as const,
+                confirmedTxpowId,
+              },
+            }
+          : closed,
+      );
       context.pendingSettlements!.delete(channelId);
       settled.push(channelId);
       await emit({

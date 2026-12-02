@@ -37,6 +37,11 @@ export const HOST_NAMESPACES = {
   vtxoReceipts: 'omnia:vtxo-receipt:',
   pools: 'omnia:pool:',
   poolPositions: 'omnia:pool-position:',
+  // R2-HOST-3: an OMN-172 pending close is chain evidence that outlives the
+  // process. Keeping it only in memory stranded every `closing_mutual` channel
+  // on restart, because nothing ever re-asked the chain about the settlement.
+  pendingSettlements: 'omnia:pending-settlement:',
+  pendingFactoryCloses: 'omnia:pending-factory-close:',
 } as const;
 
 /**

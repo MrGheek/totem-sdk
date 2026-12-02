@@ -212,4 +212,37 @@ describe('OMN-166 chain adapter transaction bodies', () => {
       adapter.close();
     }
   });
+
+  // ── R2-SIGN-4 ──────────────────────────────────────────────────────────────
+  it('forwards coin.state and names a provider that dropped it', async () => {
+    const withState = {
+      ...coin('1'),
+      storestate: true,
+      state: [{ port: 103, value: '0xabc' }],
+    } as unknown as ChainCoinView;
+    const good = createTotemNodeAdapter({
+      host: '127.0.0.1',
+      port: 1,
+      provider: provider({ getCoin: jest.fn(async () => withState) }),
+    } as never);
+    try {
+      const fetched = await good.getCoin('coin-1');
+      expect(fetched?.state).toEqual([{ port: 103, value: '0xabc' }]);
+    } finally {
+      good.close();
+    }
+
+    const dropped = createTotemNodeAdapter({
+      host: '127.0.0.1',
+      port: 1,
+      provider: provider({
+        getCoin: jest.fn(async () => ({ ...coin('1'), storestate: true } as unknown as ChainCoinView)),
+      }),
+    } as never);
+    try {
+      await expect(dropped.getCoin('coin-1')).rejects.toThrow(/without its stored state/);
+    } finally {
+      dropped.close();
+    }
+  });
 });

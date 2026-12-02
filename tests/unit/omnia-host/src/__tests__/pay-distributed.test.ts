@@ -15,6 +15,7 @@ import { amountToAtoms } from '@totemsdk/core';
 import { DefaultEltooPaymentProgram, type OmniaChannel } from '@totemsdk/omnia';
 import { loadConfigFromEnv } from '../config.js';
 import { createHostSigning } from '../signing.js';
+import { createCleartextRoutingCodec } from '@totemsdk/omnia-router';
 import { createHostMethods, type HostApiContext } from '../api/methods.js';
 
 const atoms = (value: string | number) => amountToAtoms(String(value));
@@ -148,8 +149,61 @@ describe('distributed payment execution', () => {
     expect(operation.status).toBe('committed');
   });
 
-  it('treats a swap route with a remote outbound channel as distributed (OMN-103)', async () => {
-    const { methods, channel } = harness();
+  // ── R2-RTR-5 ───────────────────────────────────────────────────────────────
+  it('stamps an explicit deadline on every onward hop and plans the window first', async () => {
+    const base = harness();
+    // A distinct channel id: the WOTS double-sign guard is process-global and
+    // earlier tests in this file already signed sequence 2 for the shared id.
+    const channel = { ...base.channel, channelId: '0x' + '5a'.repeat(32) } as OmniaChannel;
+    const context = base.context;
+    context.channels.clear();
+    context.channels.set(channel.channelId, channel);
+    const { methods } = base;
+    const send = jest.fn(async () => undefined);
+    (context.swarm as any).connectToPeer = jest.fn(async () => ({ sendMessage: send }));
+
+    // A window that cannot fit one contest gap per hop locks nothing and sends
+    // nothing: the plan is checked before the first addHTLC.
+    const tooShort = await methods.get('omnia/payMultiHop')!({
+      operationId: 'dist-too-short',
+      route: twoHopRoute(channel.channelId),
+      hashlock: '0x' + '33'.repeat(32),
+      preimage: '0x' + '44'.repeat(32),
+      amount: '0.5',
+      tokenId: '0x00',
+      expiryBlock: '100',
+    }).then(() => 'resolved' as const, (error: Error) => error.message);
+    expect(tooShort).toMatch(/expiry plan rejected/);
+    expect((context.channels.get(channel.channelId) as OmniaChannel).pendingHTLCs).toHaveLength(0);
+    expect(send).not.toHaveBeenCalled();
+
+    const result = await methods.get('omnia/payMultiHop')!({
+      operationId: 'dist-deadlines',
+      route: twoHopRoute(channel.channelId),
+      hashlock: '0x' + '11'.repeat(32),
+      preimage: '0x' + '22'.repeat(32),
+      amount: '0.5',
+      tokenId: '0x00',
+      expiryBlock: '1000',
+    }) as any;
+    expect(result.state).toBe('first-hop-accepted');
+
+    // The first lock is bounded by the plan (index 0 == the requested expiry).
+    const firstHtlc = (context.channels.get(channel.channelId) as OmniaChannel).pendingHTLCs[0];
+    expect(firstHtlc.timeoutBlock).toBe(1000n);
+
+    // The onward envelope carries an absolute deadline strictly before it.
+    const message = send.mock.calls[0]![0] as any;
+    const envelope = message.payload.forward.envelope as string;
+    const peeled = createCleartextRoutingCodec().peel(envelope, { publicKeyDigest: BOB });
+    expect(peeled.kind).toBe('forward');
+    if (peeled.kind !== 'forward') throw new Error('unreachable');
+    expect(peeled.next.timeoutBlock).toBeDefined();
+    expect(peeled.next.timeoutBlock!).toBeLessThan(1000n);
+    expect(peeled.next.timeoutBlock!).toBeGreaterThan(0n);
+  });
+
+  it('treats a swap route with a remote outbound channel as distributed (OMN-103)', async () => {    const { methods, channel } = harness();
 
     await expect(methods.get('omnia/payMultiHop')!({
       operationId: 'swap-1',
