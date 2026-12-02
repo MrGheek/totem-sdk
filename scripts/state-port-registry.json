@@ -65,6 +65,12 @@
         "omnia-control",
         "omnia-share"
       ]
+    },
+    "proof-anchor": {
+      "coinClass": "proof-anchor",
+      "bands": [
+        "proof-anchor"
+      ]
     }
   },
   "shareBases": {

@@ -36,6 +36,7 @@ The release workflow runs the ownership gate before publishing.
 
 | Package | Coin class | Bands |
 |---|---|---|
+| `proof-anchor` | proof-anchor | `proof-anchor` |
 | `statechain` | statechain | `legacy` |
 | `omnia` | channel | `omnia-control`, `omnia-programs` |
 | `omnia-factory` | factory | `omnia-control`, `omnia-share` |

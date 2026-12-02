@@ -4,7 +4,7 @@
   "description": "Machine-readable index of all @totemsdk packages \u2014 for AI agents, tooling, and developers. Updated 2026-10-20.",
   "license": "Apache-2.0",
   "org": "@totemsdk",
-  "total": 78,
+  "total": 79,
   "domains": {
     "cryptographic-foundation": {
       "description": "WOTS signatures, TreeKey hierarchy, MMR proofs, KISSVM, MAST, TxPoW",
@@ -97,7 +97,8 @@
         "@totemsdk/authority",
         "@totemsdk/location-proof",
         "@totemsdk/spatial-proof",
-        "@totemsdk/raster-proof"
+        "@totemsdk/raster-proof",
+        "@totemsdk/proof-anchor"
       ]
     },
     "intelligence": {
@@ -2552,6 +2553,34 @@
       "custody": {
         "classification": "non-custodial",
         "reason": "activity/episode library \u2014 holds no on-chain value"
+      }
+    },
+    {
+      "name": "@totemsdk/proof-anchor",
+      "version": "0.1.0",
+      "description": "Durable proof anchoring \u2014 intents, anchor status journal and provider adapters for hosted and native Minima backends",
+      "domain": "verifiable-claims",
+      "keywords": [
+        "proof",
+        "anchor",
+        "anchoring",
+        "on-chain",
+        "idempotency",
+        "durability"
+      ],
+      "dependencies": {
+        "@totemsdk/chain-provider": "^0.6.0",
+        "@totemsdk/core": "^1.8.0",
+        "@totemsdk/proof": "^1.0.4",
+        "@totemsdk/storage": "^0.4.0"
+      },
+      "exports": {
+        ".": "dist/index.{js,d.ts}"
+      },
+      "exportsDescription": "AnchorService, AnchorIntent, AnchorRecord, AnchorProvider, AnchorJournal, PROOF_ANCHOR_PORT",
+      "custody": {
+        "classification": "non-custodial",
+        "reason": "library \u2014 coordinates anchoring; holds no on-chain value itself"
       }
     }
   ]

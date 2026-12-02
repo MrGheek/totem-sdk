@@ -1,0 +1,161 @@
+/**
+ * Anchoring contracts for @totemsdk/proof.
+ *
+ * The proof envelope is chain-neutral. This package owns the lifecycle around
+ * it: an anchor intent, a durable journal record, and a provider that talks to
+ * a hosted or native backend. It does not sign proofs and does not construct
+ * chain transactions itself.
+ */
+
+import type { AnchorRef, SignedProof } from '@totemsdk/proof';
+
+/** Dedicated proof-anchor coin class. See docs/STATE-PORT-REGISTRY.md. */
+export const PROOF_ANCHOR_PORT = 0;
+export const PROOF_ANCHOR_BAND = {
+  id: 'proof-anchor',
+  coinClass: 'proof-anchor',
+  from: 0,
+  to: 0,
+} as const;
+
+export interface FinalityPolicy {
+  /** Confirmations required before an anchor is reported confirmed. */
+  minConfirmations: number;
+  /** Provider submission timeout. */
+  timeoutMs: number;
+  /** How long a confirmed anchor remains reorg-observable. */
+  reorgWindowBlocks: number;
+}
+
+export const DEFAULT_FINALITY: FinalityPolicy = {
+  minConfirmations: 3,
+  timeoutMs: 5 * 60_000,
+  reorgWindowBlocks: 20,
+};
+
+export type AnchorStatus = 'draft' | 'submitted' | 'confirmed' | 'failed' | 'reorged';
+
+export interface AnchorError {
+  code: string;
+  message: string;
+}
+
+export interface AnchorIntent {
+  anchorId: string;
+  proofId: string;
+  commitment: string;
+  provider: string;
+  chainId: string;
+  port: number;
+  address?: string;
+  amount?: string;
+  /** Stable key: commitment + provider + chain + caller scope. */
+  idempotencyKey: string;
+  createdAt: number;
+  expiresAt?: number;
+}
+
+export interface AnchorRecord {
+  anchorId: string;
+  proofId: string;
+  commitment: string;
+  provider: string;
+  chainId: string;
+  port: number;
+  idempotencyKey: string;
+  status: AnchorStatus;
+  txId?: string;
+  block?: number;
+  confirmations?: number;
+  explorerUrl?: string;
+  anchorRef?: AnchorRef;
+  attempts: number;
+  submittedAt?: number;
+  confirmedAt?: number;
+  lastCheckedAt?: number;
+  error?: AnchorError;
+}
+
+export interface AnchorSubmission {
+  txId: string;
+  explorerUrl?: string;
+  anchorRef?: AnchorRef;
+  submittedAt: number;
+}
+
+export interface AnchorCheck {
+  status: 'pending' | 'confirmed' | 'failed' | 'reorged';
+  txId?: string;
+  block?: number;
+  confirmations?: number;
+  confirmedAt?: number;
+  explorerUrl?: string;
+  error?: AnchorError;
+}
+
+export interface AnchorVerification {
+  valid: boolean;
+  status: AnchorStatus;
+  provider: string;
+  commitmentMatches: boolean;
+  txId?: string;
+  reason?: string;
+}
+
+export interface AnchorProviderCapabilities {
+  submit: boolean;
+  check: boolean;
+  verify: boolean;
+  batch: boolean;
+  native: boolean;
+}
+
+/**
+ * Hosted (Integritas) and native-node adapters implement this. The adapter may
+ * use @totemsdk/chain-provider and @totemsdk/tx-builder, but those dependencies
+ * stay outside @totemsdk/proof and @totemsdk/proofgraph.
+ */
+export interface AnchorProvider {
+  readonly id: string;
+  readonly capabilities: AnchorProviderCapabilities;
+  submit(intent: AnchorIntent): Promise<AnchorSubmission>;
+  check(record: AnchorRecord, finality?: FinalityPolicy): Promise<AnchorCheck>;
+  verify(record: AnchorRecord): Promise<AnchorVerification>;
+}
+
+/**
+ * Durable journal contract. The first adapter implements this over
+ * @totemsdk/storage; a memory implementation exists for tests and previews.
+ */
+export interface AnchorJournal {
+  saveIntent(intent: AnchorIntent): Promise<void>;
+  getIntent(anchorId: string): Promise<AnchorIntent | null>;
+  saveRecord(record: AnchorRecord): Promise<void>;
+  getRecord(anchorId: string): Promise<AnchorRecord | null>;
+  getByProofId(proofId: string): Promise<AnchorRecord | null>;
+  listByStatus(status: AnchorStatus, limit?: number): Promise<AnchorRecord[]>;
+  /** Lease the oldest draft/submitted record for a worker. */
+  claimNext(workerId: string, leaseMs: number, now?: number): Promise<AnchorRecord | null>;
+  release(anchorId: string): Promise<void>;
+}
+
+export interface AnchorServiceOptions {
+  provider: AnchorProvider;
+  journal: AnchorJournal;
+  chainId?: string;
+  port?: number;
+  address?: string;
+  amount?: string;
+  finality?: FinalityPolicy;
+  now?: () => number;
+}
+
+export interface AnchorCreateOptions {
+  chainId?: string;
+  port?: number;
+  address?: string;
+  amount?: string;
+  scope?: string;
+}
+
+export type { SignedProof };
