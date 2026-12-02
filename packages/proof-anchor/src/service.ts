@@ -46,8 +46,8 @@ export class AnchorService {
       ...this.defaults,
       ...options,
     });
-    const existing = await this.journal.getByProofId(proof.proofId);
-    if (existing && existing.commitment === intent.commitment) return existing;
+    const existing = await this.journal.getByIdempotencyKey(intent.idempotencyKey);
+    if (existing) return existing;
 
     const record: AnchorRecord = {
       anchorId: intent.anchorId,
@@ -58,6 +58,7 @@ export class AnchorService {
       port: intent.port,
       idempotencyKey: intent.idempotencyKey,
       status: 'draft',
+      createdAt: this.now(),
       attempts: 0,
     };
     await this.journal.saveIntent(intent);

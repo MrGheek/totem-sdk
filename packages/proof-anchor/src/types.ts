@@ -64,6 +64,7 @@ export interface AnchorRecord {
   port: number;
   idempotencyKey: string;
   status: AnchorStatus;
+  createdAt: number;
   txId?: string;
   block?: number;
   confirmations?: number;
@@ -133,6 +134,7 @@ export interface AnchorJournal {
   saveRecord(record: AnchorRecord): Promise<void>;
   getRecord(anchorId: string): Promise<AnchorRecord | null>;
   getByProofId(proofId: string): Promise<AnchorRecord | null>;
+  getByIdempotencyKey(idempotencyKey: string): Promise<AnchorRecord | null>;
   listByStatus(status: AnchorStatus, limit?: number): Promise<AnchorRecord[]>;
   /** Lease the oldest draft/submitted record for a worker. */
   claimNext(workerId: string, leaseMs: number, now?: number): Promise<AnchorRecord | null>;

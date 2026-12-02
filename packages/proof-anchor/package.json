@@ -19,7 +19,8 @@
   "scripts": {
     "build": "tsc && tsc -p tsconfig.cjs.json && node -e \"require('fs').writeFileSync('dist/cjs/package.json', JSON.stringify({type:'commonjs'})+'\\n')\"",
     "prepare": "tsc && tsc -p tsconfig.cjs.json && node -e \"require('fs').writeFileSync('dist/cjs/package.json', JSON.stringify({type:'commonjs'})+'\\n')\"",
-    "clean": "rm -rf dist"
+    "clean": "rm -rf dist",
+    "test": "jest --config ../../tests/jest/proof-anchor.cjs"
   },
   "files": [
     "dist",
@@ -35,7 +36,10 @@
   },
   "devDependencies": {
     "@types/node": "^20.0.0",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "@types/jest": "^30.0.0",
+    "jest": "^30.4.2",
+    "ts-jest": "^29.0.0"
   },
   "engines": {
     "node": ">=18.0.0"

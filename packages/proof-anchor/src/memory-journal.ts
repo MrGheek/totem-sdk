@@ -26,6 +26,9 @@ export function createMemoryAnchorJournal(now: () => number = Date.now): AnchorJ
     async getByProofId(proofId) {
       return [...records.values()].find((record) => record.proofId === proofId) ?? null;
     },
+    async getByIdempotencyKey(idempotencyKey) {
+      return [...records.values()].find((record) => record.idempotencyKey === idempotencyKey) ?? null;
+    },
     async listByStatus(status: AnchorStatus, limit = 100) {
       return [...records.values()]
         .filter((record) => record.status === status)
