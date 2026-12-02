@@ -2,6 +2,7 @@
 
 import { bytesToHex, sha3_256 } from '@totemsdk/core';
 import { decodeReplicationRecord, encodeReplicationRecord, type DatasetDescriptor, type DistributedIndex, type ReplicationStatus } from '@totemsdk/replication';
+import { ReplicatedManifestStore } from './consumers.js';
 
 export interface HyperbeeIndexOptions {
   storagePath: string;
@@ -60,6 +61,14 @@ export class HyperbeeDistributedIndex implements DistributedIndex {
   async put(key: string, value: unknown): Promise<void> {
     await this.bee.put(key, Buffer.from(encodeReplicationRecord(this.descriptor, value)));
     this.lastUpdateAt = Date.now();
+  }
+
+  /**
+   * A digested manifest view over this replicated index: versioned manifests
+   * stored as `manifest:<id>` records whose body digest is re-checked on read.
+   */
+  manifests(): ReplicatedManifestStore {
+    return new ReplicatedManifestStore(this);
   }
 
   status(): ReplicationStatus {

@@ -40,8 +40,8 @@ jobs:
           node scripts/check-port-ownership.mjs
           # Audit gates (R2): no unwired control, no broken invariant, no
           # malformed ledger. Source-only, so they run before any build.
-          node scripts/check-wiring.mjs
-          node scripts/verify-invariants.mjs
+          node scripts/check-wiring.mjs --strict
+          node scripts/verify-invariants.mjs --strict
           node scripts/audit-ledger.mjs
 
   publish:

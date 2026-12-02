@@ -1427,6 +1427,9 @@ importers:
       '@totemsdk/lookup-protocol':
         specifier: workspace:^
         version: link:../lookup-protocol
+      '@totemsdk/storage':
+        specifier: workspace:^
+        version: link:../storage
       '@totemsdk/stream-transport':
         specifier: workspace:^
         version: link:../stream-transport
@@ -1842,6 +1845,28 @@ importers:
         specifier: 5.9.3
         version: 5.9.3
 
+  packages/proof-anchor:
+    dependencies:
+      '@totemsdk/chain-provider':
+        specifier: workspace:^
+        version: link:../chain-provider
+      '@totemsdk/core':
+        specifier: workspace:^
+        version: link:../core
+      '@totemsdk/proof':
+        specifier: workspace:^
+        version: link:../proof
+      '@totemsdk/storage':
+        specifier: workspace:^
+        version: link:../storage
+    devDependencies:
+      '@types/node':
+        specifier: ^20.0.0
+        version: 20.19.43
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
+
   packages/proof-integritas:
     dependencies:
       '@totemsdk/proof':
@@ -2074,6 +2099,9 @@ importers:
       '@totemsdk/core':
         specifier: workspace:^
         version: link:../core
+      '@totemsdk/proofgraph':
+        specifier: workspace:^
+        version: link:../proofgraph
       '@totemsdk/replication':
         specifier: workspace:^
         version: link:../replication

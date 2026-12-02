@@ -154,11 +154,24 @@ export function computeHtlcFulfillmentReceiptHash(receipt: HtlcFulfillmentReceip
 }
 
 /**
- * Verify a receipt against the authenticated states it claims to describe.
+ * Verify a fee-provenance receipt against the authenticated states it claims to
+ * describe. This is the published verification half of
+ * {@link buildHtlcFulfillmentReceipt} and is re-exported from the package entry.
  *
- * Requires: the receipt to rebuild exactly from the two states, the recipient's
- * signature on the successor, and every signature present on the predecessor to
- * be valid for its party.
+ * A receipt is built by the party that wants to claim a fulfilled HTLC as a fee
+ * earn-proof; a pool, host or auditor that did not build it calls this to decide
+ * whether to count it. `true` means all of the following hold:
+ *
+ *  - the receipt rebuilds exactly (hash included) from the two states, so
+ *    the channel, HTLC, recipient, amount, sequences and both port-102
+ *    commitments are exactly the ones the states encode (OMN-094);
+ *  - the successor state no longer carries the HTLC as `pending` and moves
+ *    exactly `amount` to the recipient;
+ *  - the recipient signed the successor state, and every signature present on
+ *    the predecessor verifies for its party.
+ *
+ * `false` is returned for any mismatch and for any malformed input — including
+ * states that predate the port-102 commitment. It never throws.
  */
 export function verifyHtlcFulfillmentReceipt(
   channel: OmniaChannel,

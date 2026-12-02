@@ -150,6 +150,9 @@ export {
   collectSigningResponses,
   buildRecursiveWitnessPlan,
   verifySigningRequest,
+  createSigningRequestVerifier,
+  defaultBranchVerifier,
+  defaultTransactionDigestVerifier,
 } from './policy-signing.js';
 export type {
   PolicySigningRequest,
@@ -163,6 +166,12 @@ export type {
   CreateSigningRequestConfig,
   CreateSigningResponseConfig,
   SigningRoundResult,
+  SigningRequestVerificationOptions,
+  SigningRequestVerificationReport,
+  SigningRequestVerifier,
+  CreateSigningRequestVerifierConfig,
+  SigningReplayStore,
+  SigningReplayKeyValuePort,
 } from './policy-signing.js';
 
 // ─── Signing Session ───────────────────────────────────────────────────────

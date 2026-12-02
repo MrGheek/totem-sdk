@@ -1,7 +1,7 @@
 # Omnia audit round 2 — consolidated ledger
 
 Audit: `2026-12-omnia-r2`. Audited commit: `da23185026f3f17f058b246e71956abcbd838db2` (branch `fix/omnia-audit-4`).
-Machine-readable source: [`findings.json`](findings.json). This file is generated from the same row data; keep them in sync.
+Machine-readable source: [`findings.json`](findings.json). This view was rendered from the same rows at consolidation time and is kept in sync by hand; the JSON is authoritative.
 
 ## Counts
 

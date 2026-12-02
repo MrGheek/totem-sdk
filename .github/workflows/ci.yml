@@ -192,9 +192,9 @@ jobs:
           node scripts/check-state-ports.mjs
           node scripts/check-port-ownership.mjs
       - name: Wiring gate — no exported guard/store without a call site (audit R2)
-        run: node scripts/check-wiring.mjs
+        run: node scripts/check-wiring.mjs --strict
       - name: Invariant gate — every proven invariant still has its test (audit R2)
-        run: node scripts/verify-invariants.mjs
+        run: node scripts/verify-invariants.mjs --strict
       - name: Audit ledger gate — findings schema, ids, probes, fix commits
         run: node scripts/audit-ledger.mjs
       - name: Node-syntax gate — emitted scripts are node-canonical (RFC-048 L4)

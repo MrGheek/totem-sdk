@@ -14,6 +14,8 @@ module.exports = {
   moduleNameMapper: {
     '^@totemsdk/core$': '<rootDir>/packages/core/src/index.ts',
     '^@totemsdk/kissvm$': '<rootDir>/packages/kissvm/src/index.ts',
+    '^@totemsdk/storage/sqlite-sync$': '<rootDir>/packages/storage/src/adapters/sync-sqlite-store.ts',
+    '^@totemsdk/storage$': '<rootDir>/packages/storage/src/index.ts',
     '^@totemsdk/lookup-client$': '<rootDir>/packages/lookup-client/src/index.ts',
     '^@totemsdk/omnia$': '<rootDir>/packages/omnia/src/index.ts',
     '^@totemsdk/recursive-mast$': '<rootDir>/packages/recursive-mast/src/index.ts',

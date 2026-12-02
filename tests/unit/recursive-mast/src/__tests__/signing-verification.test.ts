@@ -3,12 +3,19 @@
  */
 import {
   verifySigningRequest,
+  createSigningRequestVerifier,
+  defaultBranchVerifier,
   createSigningSession,
   acceptResponse,
   canonicalSigningResponseMessage,
 } from '../index.js';
-import type { PolicySigningRequest, PolicySigningResponse } from '../index.js';
-import { computeCanonicalScriptHash } from '@totemsdk/kissvm';
+import type { PolicySigningRequest, PolicySigningResponse, ScriptDisclosure, CreateSigningRequestVerifierConfig } from '../index.js';
+import { compileMastTree, computeCanonicalScriptHash } from '@totemsdk/kissvm';
+import { sha3_256, toHex } from '@totemsdk/core';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { SyncSqliteStore } from '@totemsdk/storage/sqlite-sync';
 
 function makeRequest(overrides: Partial<PolicySigningRequest> = {}): PolicySigningRequest {
   const now = 1_000_000;
@@ -243,5 +250,86 @@ describe('RFC-018 P1-2: acceptResponse', () => {
         signatureVerifier: () => false,
       }),
     ).toThrow(/invalid/);
+  });
+});
+
+describe('signer-side verifier defaults (branch, digest, replay)', () => {
+  const template = new Uint8Array([1, 2, 3]);
+  const mast = compileMastTree(['RETURN TRUE', 'RETURN FALSE']);
+
+  const disclosure = (): ScriptDisclosure => ({
+    scriptHash: computeCanonicalScriptHash(mast.scripts[0].script),
+    script: mast.scripts[0].script,
+    mmrProof: mast.scripts[0].proofHex,
+    policyRoot: mast.rootHex,
+  });
+
+  const request = (overrides: Partial<PolicySigningRequest> = {}): PolicySigningRequest =>
+    makeRequest({
+      transactionTemplate: template,
+      transactionDigest: toHex(sha3_256(template)),
+      disclosedScripts: [disclosure()],
+      ...overrides,
+    });
+
+  const verifierFor = (extra: Partial<CreateSigningRequestVerifierConfig> = {}) =>
+    createSigningRequestVerifier({
+      currentEpoch: 5,
+      trustRequester: true,
+      now: 1_000_000,
+      requesterSignatureVerifier: () => true,
+      ...extra,
+    });
+
+  it('verifies the disclosed branch against its policy root by default', () => {
+    const req = request();
+    expect(defaultBranchVerifier(disclosure().scriptHash, mast.rootHex, disclosure())).toBe(true);
+
+    const report = verifierFor().verify(req);
+    expect(report.checks.scriptsBelongToRoots).toBe(true);
+    expect(report.valid).toBe(true);
+
+    // A proof for a different leaf does not resolve to the claimed root.
+    const wrongBranch = request({
+      disclosedScripts: [{ ...disclosure(), mmrProof: mast.scripts[1].proofHex }],
+    });
+    const bad = verifierFor().verify(wrongBranch);
+    expect(bad.checks.scriptsBelongToRoots).toBe(false);
+    expect(bad.valid).toBe(false);
+  });
+
+  it('verifies the transaction digest against the template by default', () => {
+    const ok = verifierFor().verify(request());
+    expect(ok.checks.digestMatchesTemplate).toBe(true);
+
+    const bad = verifierFor().verify(request({ transactionDigest: '0x' + 'cd'.repeat(32) }));
+    expect(bad.checks.digestMatchesTemplate).toBe(false);
+    expect(bad.errors.join(' ')).toMatch(/does not match transaction template/);
+  });
+
+  it('keeps the replay ledger in @totemsdk/storage across restarts', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'totem-signing-replay-'));
+    const path = join(dir, 'replay.db');
+    try {
+      const firstPort = new SyncSqliteStore(path);
+      const first = verifierFor({ replayPort: firstPort });
+      const req = request();
+      expect(first.verify(req).checks.notReplayed).toBe(true);
+
+      first.markProcessed(req.requestId);
+      const replayed = first.verify(req);
+      expect(replayed.checks.notReplayed).toBe(false);
+      expect(replayed.valid).toBe(false);
+      expect(replayed.errors.join(' ')).toMatch(/already been processed/);
+      firstPort.close();
+
+      // A fresh adapter over the same file sees the durable record.
+      const reopened = new SyncSqliteStore(path);
+      expect(reopened.has('totem-recursive-mast:signing-replay:v1:' + req.requestId)).toBe(true);
+      expect(verifierFor({ replayPort: reopened }).verify(req).checks.notReplayed).toBe(false);
+      reopened.close();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

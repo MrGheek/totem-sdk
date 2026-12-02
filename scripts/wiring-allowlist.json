@@ -11,6 +11,10 @@
       "reason": "Public API: @totemsdk/act-core re-exports it from packages/act-core/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface."
     },
     {
+      "symbol": "packages/act-core/src/edge-adapter.ts#ToEdgeActionOptions.operationStore",
+      "reason": "Published API: @totemsdk/act-core exports ToEdgeActionOptions for embedders building industrial edge actions; the durable at-most-once store is opt-in and the SDK has no in-repo edge host that would supply it."
+    },
+    {
       "symbol": "packages/act-core/src/events.ts#createDurableActionEventSink",
       "kind": "public-api",
       "reason": "Published API: re-exported from packages/act-core/src/index.ts for embedders; the SDK has no in-repo consumer by design."
@@ -281,16 +285,6 @@
       "reason": "Public API: @totemsdk/omnia-factory re-exports it from packages/omnia-factory/src/index.ts; no in-repo caller by design because it is part of the package's published verification surface. Called in-module at packages/omnia-factory/src/virtual.ts:781."
     },
     {
-      "symbol": "packages/omnia-host/src/api/methods.ts#HostApiContext.allocationRecoveryVerifier",
-      "kind": "known-gap",
-      "reason": "Known gap: HostApiContext accepts this optional verifier but no host construction supplies it, so the check can never run. Tracked by --strict until the host wires a verifier."
-    },
-    {
-      "symbol": "packages/omnia-host/src/api/methods.ts#HostApiContext.vtxoClaimVerifier",
-      "kind": "known-gap",
-      "reason": "Known gap: HostApiContext accepts this optional verifier but no host construction supplies it, so the check can never run. Tracked by --strict until the host wires a verifier."
-    },
-    {
       "symbol": "packages/omnia-host/src/lifecycle.ts#OmniaHostDependencies.signingJournal",
       "reason": "Safe fallback with warning: lifecycle.ts:403 keeps `MemorySigningJournal` unless a journal is supplied and logs that a production host must set one; signing still works, only restart durability is optional."
     },
@@ -388,8 +382,7 @@
     },
     {
       "symbol": "packages/omnia/src/htlc.ts#verifyHtlcFulfillmentReceipt",
-      "kind": "known-gap",
-      "reason": "Known gap: not re-exported from packages/omnia/src/index.ts and constructed nowhere, so nothing can use it. Tracked by --strict until it is wired or deleted."
+      "reason": "Public API: @totemsdk/omnia re-exports it from packages/omnia/src/index.ts as the verification half of buildHtlcFulfillmentReceipt; no in-repo caller by design because the receipt it checks is produced for an embedder/pool recordPoolFee earn-proof (called in-module at packages/omnia/src/htlc.ts:173)."
     },
     {
       "symbol": "packages/omnia/src/program-manifests.ts#verifyProgramScriptTemplate",
@@ -454,11 +447,6 @@
       "reason": "Published API: re-exported from packages/proofgraph/src/index.ts for embedders; the SDK has no in-repo consumer by design."
     },
     {
-      "symbol": "packages/proofgraph/src/replicated-evidence.ts#createReplicatedProofGraphEvidenceStore",
-      "kind": "known-gap",
-      "reason": "Known gap: not re-exported from packages/proofgraph/src/index.ts and constructed nowhere, so nothing can use it. Tracked by --strict until it is wired or deleted."
-    },
-    {
       "symbol": "packages/proofgraph/src/verify.ts#verifyGraphProofs",
       "reason": "Public API: @totemsdk/proofgraph re-exports it from packages/proofgraph/src/index.ts and packages/proofgraph/README.md documents it; no in-repo caller by design because it is part of the package's published verification surface."
     },
@@ -508,6 +496,10 @@
       "reason": "Public in-memory provider-bond store; the durable variant is `createDurableProviderBondStore` and the memory one is the embedder/test backend."
     },
     {
+      "symbol": "packages/provider-bond/src/types.ts#VerifyBondStackParams.verifier",
+      "reason": "Published API: verifyBondStack takes an independent bond-proof verifier from the caller and fails closed with REQUIRES_LIVE_VERIFIER when it is absent, so the option is a caller obligation rather than an unwired control."
+    },
+    {
       "symbol": "packages/qvac/src/native-qualification.ts#assertNativeQualified",
       "reason": "Public API: @totemsdk/qvac re-exports it from packages/qvac/src/index.ts and packages/qvac/README.md documents it; no in-repo caller by design because it is part of the package's published verification surface."
     },
@@ -540,23 +532,8 @@
       "reason": "Public API: @totemsdk/recursive-mast re-exports it from packages/recursive-mast/src/index.ts and packages/recursive-mast/README.md documents it; no in-repo caller by design because it is part of the package's published verification surface."
     },
     {
-      "symbol": "packages/recursive-mast/src/policy-signing.ts#SigningRequestVerificationOptions.branchVerifier",
-      "kind": "known-gap",
-      "reason": "Known gap: HostApiContext accepts this optional verifier but no host construction supplies it, so the check can never run. Tracked by --strict until the host wires a verifier."
-    },
-    {
-      "symbol": "packages/recursive-mast/src/policy-signing.ts#SigningRequestVerificationOptions.replayStore",
-      "kind": "known-gap",
-      "reason": "Known gap: HostApiContext accepts this optional verifier but no host construction supplies it, so the check can never run. Tracked by --strict until the host wires a verifier."
-    },
-    {
       "symbol": "packages/recursive-mast/src/policy-signing.ts#SigningRequestVerificationOptions.requesterSignatureVerifier",
       "reason": "Safe default: policy-signing.ts:612 uses `options.requesterSignatureVerifier ?? defaultRequesterSignatureVerifier`; the requester signature is always checked."
-    },
-    {
-      "symbol": "packages/recursive-mast/src/policy-signing.ts#SigningRequestVerificationOptions.transactionDigestVerifier",
-      "kind": "known-gap",
-      "reason": "Known gap: HostApiContext accepts this optional verifier but no host construction supplies it, so the check can never run. Tracked by --strict until the host wires a verifier."
     },
     {
       "symbol": "packages/recursive-mast/src/policy-signing.ts#verifySigningRequest",
@@ -578,11 +555,6 @@
     {
       "symbol": "packages/recursive-mast/src/store-memory.ts#MemoryPolicyStore",
       "reason": "Public in-memory policy store adapter (documented in packages/recursive-mast/README.md); the embedder chooses it for local/offline operation."
-    },
-    {
-      "symbol": "packages/replication-holepunch/src/consumers.ts#ReplicatedManifestStore",
-      "kind": "known-gap",
-      "reason": "Known gap: not re-exported from packages/replication-holepunch/src/index.ts and constructed nowhere, so nothing can use it. Tracked by --strict until it is wired or deleted."
     },
     {
       "symbol": "packages/replication-holepunch/src/hyperdrive-artifacts.ts#HyperdriveArtifactOptions.Corestore",

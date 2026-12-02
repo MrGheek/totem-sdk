@@ -24,6 +24,13 @@ promoted to a qualified stable.
 - RFC-085 channel program manifests (`ChannelProgramManifestV1`), composition
   validation (`ProgramCompositionV1`), manifests for all 8 built-in programs,
   and the meter→treasury→payment composition planner.
+- `verifyHtlcFulfillmentReceipt` is re-exported from the package entry. It was
+  implemented and tested but unreachable outside `htlc.ts`, so nothing could
+  check the fee-provenance receipt that `buildHtlcFulfillmentReceipt` produces
+  for a pool's `recordPoolFee` earn-proof. `build` and `verify` are now a
+  symmetric public pair: an embedder (or pool) that receives a receipt can
+  re-derive it from the signed predecessor/successor states and require the
+  recipient's signature.
 
 ### Fixed — audit round 2 (R2)
 

@@ -12778,6 +12778,11 @@
           "kind": "function",
           "signature": "computeHtlcFulfillmentReceiptHash(receipt: HtlcFulfillmentReceipt): string"
         },
+        "verifyHtlcFulfillmentReceipt": {
+          "kind": "function",
+          "signature": "verifyHtlcFulfillmentReceipt(channel: OmniaChannel, transition: HtlcFulfillmentTransition, receipt: HtlcFulfillmentReceipt): boolean",
+          "doc": "Verify a fee-provenance receipt against the authenticated states it claims to\ndescribe. This is the published verification half of\n{@link buildHtlcFulfillmentReceipt} and is re-exported from the package entry.\n\nA receipt is built by the party that wants to claim a fulfilled HTLC as a fee\nearn-proof; a pool, host or auditor that did not build it calls this to decide\nwhether to count it. `true` means all of the following hold:\n\n - the receipt rebuilds exactly (hash included) from the two states, so\n   the channel, HTLC, recipient, amount, sequences and both port-102\n   commitments are exactly the ones the states encode (OMN-094);\n - the successor state no longer carries the HTLC as `pending` and moves\n   exactly `amount` to the recipient;\n - the recipient signed the successor state, and every signature present on\n   the predecessor verifies for its party.\n\n`false` is returned for any mismatch and for any malformed input — including\nstates that predate the port-102 commitment. It never throws."
+        },
         "htlcTransitionEligibility": {
           "kind": "function",
           "signature": "htlcTransitionEligibility(htlc: Pick<HTLCRecord, \"timeoutBlock\">, currentBlock: bigint): \"claim\" | \"refund\"",
@@ -14089,6 +14094,33 @@
         "FactoryAuthorizer": {
           "kind": "type",
           "signature": "export type FactoryAuthorizer = (request: FactoryAuthorizationRequest) => Promise<void> | void"
+        },
+        "createChainAllocationRecoveryVerifier": {
+          "kind": "function",
+          "signature": "createChainAllocationRecoveryVerifier(options: ChainAllocationRecoveryVerifierOptions): (claim: AllocationRecoveryClaim) => Promise<AllocationRecoveryVerdict>",
+          "doc": "OMN-114 / R2-POOL: verify that the payout which claims to return an\nallocation's capital is a real, included chain transaction that pays the\nposition's own address at least the claimed amount.\n\nThe caller-supplied `recoveredAmount` is only a claim. Availability is\nrestored only when the chain says the position was paid, so this reads the\ntransaction body (never \"a coin sits at the address\") and binds it to\n`position.lpAddress` and the position's funding token."
+        },
+        "createChainVtxoClaimVerifier": {
+          "kind": "function",
+          "signature": "createChainVtxoClaimVerifier(options?: ChainVtxoClaimVerifierOptions): VtxoClaimSignatureVerifier",
+          "doc": "OMN-007: verify a VTXO claim signature over the canonical claim preimage.\n\nThe signer is never taken on trust:\n  - a 32-byte signer identity is the WOTS tree-root public key itself, so the\n    signature must verify against that key (`verifyChannelSignature`), and\n  - an address-shaped signer is resolved through the chain provider's\n    `addressinfo`, so the key that verifies is the one the chain reports for\n    that address.\n\nA caller-supplied `publicKey` may repeat the key but can never substitute for\nit. `@totemsdk/vtxo`'s `verifyVtxoClaim` uses this to decide which claimed\nsigner identities are actually backed by a signature."
+        },
+        "AllocationRecoveryClaim": {
+          "kind": "interface",
+          "signature": "export interface AllocationRecoveryClaim",
+          "doc": "One recovery claim handed to `HostApiContext.allocationRecoveryVerifier`."
+        },
+        "AllocationRecoveryVerdict": {
+          "kind": "interface",
+          "signature": "export interface AllocationRecoveryVerdict"
+        },
+        "ChainAllocationRecoveryVerifierOptions": {
+          "kind": "interface",
+          "signature": "export interface ChainAllocationRecoveryVerifierOptions"
+        },
+        "ChainVtxoClaimVerifierOptions": {
+          "kind": "interface",
+          "signature": "export interface ChainVtxoClaimVerifierOptions"
         },
         "ObservationDomain": {
           "kind": "type",
@@ -18453,6 +18485,21 @@
           "kind": "function",
           "signature": "verifySigningRequest(request: PolicySigningRequest, options: SigningRequestVerificationOptions): SigningRequestVerificationReport"
         },
+        "createSigningRequestVerifier": {
+          "kind": "function",
+          "signature": "createSigningRequestVerifier(config: CreateSigningRequestVerifierConfig): SigningRequestVerifier",
+          "doc": "Build a signer-side verifier that supplies every optional control\n`verifySigningRequest` accepts:\n\n - `branchVerifier` — the package's own MMR + script-hash check;\n - `transactionDigestVerifier` — `sha3_256(transactionTemplate)`;\n - `replayStore` — a ledger over `replayPort` (`@totemsdk/storage`) or a\n   process-local one.\n\nThe verifier is not the authority: it only decides whether the signer should\nsign. Call `markProcessed` once the signer has actually signed."
+        },
+        "defaultBranchVerifier": {
+          "kind": "function",
+          "signature": "defaultBranchVerifier(scriptHash: string, policyRoot: string, disclosure: ScriptDisclosure): boolean",
+          "doc": "RFC-018 P1-1 / RFC-020 RM-SIGN-001 default branch verifier: the disclosed\nscript must hash to the claimed `scriptHash` *and* its MMR proof must resolve\nto the claimed `policyRoot`. Fails closed on a missing proof, a re-hashed\nscript, or a proof for a different leaf."
+        },
+        "defaultTransactionDigestVerifier": {
+          "kind": "function",
+          "signature": "defaultTransactionDigestVerifier(template: Uint8Array, digest: string): boolean",
+          "doc": "RFC-018 P1-1 default digest verifier: the request's `transactionDigest` must\nbe `sha3_256(transactionTemplate)` — the same digest the signer's WOTS\nsignature is bound to."
+        },
         "PolicySigningRequest": {
           "kind": "interface",
           "signature": "export interface PolicySigningRequest"
@@ -18496,6 +18543,34 @@
         "SigningRoundResult": {
           "kind": "interface",
           "signature": "export interface SigningRoundResult"
+        },
+        "SigningRequestVerificationOptions": {
+          "kind": "interface",
+          "signature": "export interface SigningRequestVerificationOptions",
+          "doc": "Verify a signing request before signing it.\n\nA signer's software should:\n  1. Resolve the current policy manifest.\n  2. Check the anchor coin and current policy epoch.\n  3. Verify that the supplied branch belongs to the correct root.\n  4. Simulate the transaction.\n  5. Inspect expected outputs and state changes.\n  6. Verify the firmware or action manifest.\n  7. Confirm that the request genuinely requires their role."
+        },
+        "SigningRequestVerificationReport": {
+          "kind": "interface",
+          "signature": "export interface SigningRequestVerificationReport"
+        },
+        "SigningRequestVerifier": {
+          "kind": "interface",
+          "signature": "export interface SigningRequestVerifier",
+          "doc": "A signer-side request verifier with the package's own defaults wired in."
+        },
+        "CreateSigningRequestVerifierConfig": {
+          "kind": "interface",
+          "signature": "export interface CreateSigningRequestVerifierConfig extends Omit<SigningRequestVerificationOptions, 'branchVerifier' | 'transactionDigestVerifier'>"
+        },
+        "SigningReplayStore": {
+          "kind": "interface",
+          "signature": "export interface SigningReplayStore",
+          "doc": "RFC-018 P1-1: replay ledger a signer consults before signing the same\n`requestId` twice. `markProcessed` is called by the signer once the request\nhas actually been signed."
+        },
+        "SigningReplayKeyValuePort": {
+          "kind": "interface",
+          "signature": "export interface SigningReplayKeyValuePort",
+          "doc": "Minimal synchronous key-value port for a durable replay ledger.\n`SyncSqliteStore` from `@totemsdk/storage/sqlite-sync` satisfies it (as do\nany `has`/`set` adapters with a synchronous contract), so the ledger lives in\n`@totemsdk/storage` instead of process memory."
         },
         "createSigningSession": {
           "kind": "function",

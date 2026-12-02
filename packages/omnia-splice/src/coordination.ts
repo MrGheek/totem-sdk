@@ -340,6 +340,23 @@ export function createSpliceCoordination(deps: SpliceCoordinationDeps): SpliceCo
       return;
     }
 
+    // R2-SPL-7/CONC-9: only one splice may be in flight per channel. The
+    // per-channel lock serialises deliveries, but without this check the next
+    // proposal would still be accepted from the same quiesced predecessor: both
+    // acceptances would later finalize against one coin and the second would
+    // overwrite the first's successor. Fail closed before consent, quiesce or
+    // signing; a retry is admissible once the in-flight splice finalizes or is
+    // burned at its TTL.
+    const inFlight = [...pendingAcceptances.values()].find(
+      (accepted) => accepted.channelId === proposal.channelId,
+    );
+    if (inFlight) {
+      throw new Error(
+        `splice ${inFlight.spliceId} is already in flight for channel ${proposal.channelId}; `
+        + `refusing concurrent splice proposal ${proposal.spliceId} (R2-SPL-7)`,
+      );
+    }
+
     // OMN-131: authenticate and validate the proposal before quiescing. A
     // hostile proposal must not be able to freeze the channel on its own.
     const { localPartyId } = validateSpliceProposal(
@@ -371,7 +388,9 @@ export function createSpliceCoordination(deps: SpliceCoordinationDeps): SpliceCo
             localBalanceAfter: localAfter,
           })
         : false;
-      if (!approved) {
+      // R2-SPL-5/AUTH-9: only an explicit `true` authorises the movement. A
+      // no-op callback (undefined/void) or a truthy non-decision is not consent.
+      if (approved !== true) {
         throw new Error(
           reducesLocalBalance
             ? `splice acceptance rejected: the proposal reduces the local balance `

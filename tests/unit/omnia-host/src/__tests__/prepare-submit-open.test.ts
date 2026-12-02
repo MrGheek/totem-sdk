@@ -10,6 +10,10 @@ import { loadConfigFromEnv } from '../config.js';
 import { createHostSigning } from '../signing.js';
 import { createHostMethods, type HostApiContext } from '../api/methods.js';
 
+// CAN-006 waits on a 20s peer-reply window; the 5s default is too tight under
+// parallel workers.
+jest.setTimeout(30_000);
+
 /** Channel/pool internals are integer atoms; RPC amounts are decimal MINIMA text. */
 const atoms = (value: string | number) => amountToAtoms(String(value));
 

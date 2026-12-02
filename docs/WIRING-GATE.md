@@ -74,10 +74,12 @@ Every entry carries a `kind`:
   known gap, which is the burn-down ratchet. Use it for "nothing wires this and
   it should be wired/deleted", never for "it is fine".
 
-Current state: the gate reports **8 known gaps** (the host's optional
-`allocationRecoveryVerifier` / `vtxoClaimVerifier`, `verifyHtlcFulfillmentReceipt`
-and four `recursive-mast`/`proofgraph`/replication controls). `--strict` is
-expected to stay red until those are wired or removed.
+Current state: **no known gaps**. The eight that the first run reported were
+closed — the host now supplies both chain-backed verifiers, the receipt verifier
+is exported from `@totemsdk/omnia` as `public-api`, the three `recursive-mast`
+signing hooks get real defaults from `createSigningRequestVerifier`, and the
+proofgraph evidence store and hole-punch manifest store are constructed by their
+consumers. `--strict` is green, so CI runs it: a new gap fails the build.
 
 Do not allowlist to get green. The two accepted reasons are:
 

@@ -2500,12 +2500,13 @@
         "holepunch"
       ],
       "dependencies": {
-        "hypercore": "^11.33.5",
-        "hyperbee": "^2.27.3",
-        "corestore": "^7.11.0",
         "@totemsdk/core": "^1.8.0",
+        "@totemsdk/proofgraph": "latest",
         "@totemsdk/replication": "^0.2.0",
-        "@totemsdk/storage": "^0.4.0"
+        "@totemsdk/storage": "^0.4.0",
+        "corestore": "^7.11.0",
+        "hyperbee": "^2.27.3",
+        "hypercore": "^11.33.5"
       },
       "exports": {
         ".": "dist/index.{js,d.ts}",

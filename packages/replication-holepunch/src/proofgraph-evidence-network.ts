@@ -5,11 +5,16 @@
  * index maps a proofgraph evidence node to its artifact ref. Reads re-verify
  * the artifact digest, so an independently replicated index can never turn a
  * corrupt or substituted artifact into accepted evidence.
+ *
+ * The commitment/digest rules themselves live in
+ * `@totemsdk/proofgraph`'s replicated evidence store — this module is the
+ * replication entry point that binds that store to a replicated index port, so
+ * both packages share one implementation.
  */
 
-import { sha3_256, toHex } from '@totemsdk/core';
 import type { ArtifactRef, ArtifactStore } from '@totemsdk/storage/artifacts';
-import { StorageError } from '@totemsdk/storage/errors';
+import { createReplicatedProofGraphEvidenceStore } from '@totemsdk/proofgraph';
+import type { ProofGraph } from '@totemsdk/proofgraph';
 
 export interface EvidenceGraphNode {
   readonly id: string;
@@ -52,20 +57,12 @@ export interface ReplicatedEvidenceNetwork {
   listEvidence(): AsyncIterable<EvidenceIndexEntry>;
 }
 
-const DEFAULT_NAMESPACE = 'totem-proofgraph-evidence';
-const KEY_PREFIX = 'proofgraph:evidence:';
-
-function normalizeHash(hash: string): string {
-  return hash.replace(/^0x/i, '').toLowerCase();
-}
-
-function evidenceNodes(graph: EvidenceGraph): EvidenceGraphNode[] {
-  return graph.nodes.filter((node) => node.type === 'evidence');
-}
-
-function contentHashOf(node: EvidenceGraphNode): string | undefined {
-  const value = node.data?.contentHash;
-  return typeof value === 'string' && value.length > 0 ? value : undefined;
+/**
+ * The replicated evidence store only reads `nodes`; a replicated-index caller
+ * supplies an evidence graph without proofgraph's graph metadata.
+ */
+function asProofGraph(graph: EvidenceGraph): ProofGraph {
+  return graph as unknown as ProofGraph;
 }
 
 export function createReplicatedEvidenceNetwork(options: {
@@ -73,81 +70,15 @@ export function createReplicatedEvidenceNetwork(options: {
   index: EvidenceIndexPort;
   namespace?: string;
 }): ReplicatedEvidenceNetwork {
-  if (!options.artifacts.capabilities.writable) {
-    throw new Error('replicated evidence network requires a writable artifact store');
-  }
-  const namespace = options.namespace ?? DEFAULT_NAMESPACE;
-  const key = (nodeId: string): string => `${KEY_PREFIX}${nodeId}`;
-
+  const store = createReplicatedProofGraphEvidenceStore(
+    options.namespace === undefined
+      ? { artifacts: options.artifacts, index: options.index }
+      : { artifacts: options.artifacts, index: options.index, namespace: options.namespace },
+  );
   return {
-    async putEvidence(graph, bytesFor) {
-      const refs: ArtifactRef[] = [];
-      for (const node of evidenceNodes(graph)) {
-        const bytes = bytesFor(node.id);
-        if (!bytes) continue;
-        const digest = toHex(sha3_256(bytes));
-        const contentHash = contentHashOf(node);
-        if (contentHash && normalizeHash(contentHash) !== digest) {
-          throw new StorageError(
-            `evidence commitment mismatch for node "${node.id}"`,
-            'corrupt',
-            { key: key(node.id) },
-          );
-        }
-        const receipt = await options.artifacts.put(namespace, bytes);
-        if (contentHash && normalizeHash(contentHash) !== receipt.ref.digest) {
-          throw new StorageError(
-            `artifact digest mismatch for node "${node.id}"`,
-            'corrupt',
-            { key: key(node.id) },
-          );
-        }
-        const entry: EvidenceIndexEntry = {
-          nodeId: node.id,
-          ref: receipt.ref,
-          contentHash: contentHash ?? receipt.ref.digest,
-          storedAt: Date.now(),
-        };
-        await options.index.put(key(node.id), entry);
-        refs.push(receipt.ref);
-      }
-      return refs;
-    },
-
-    async getEvidence(nodeId) {
-      const raw = await options.index.get(key(nodeId));
-      if (!raw) return { nodeId, status: 'not-found' };
-      const entry = raw as EvidenceIndexEntry;
-      const read = await options.artifacts.get(entry.ref);
-      if (read.status !== 'ok' || !read.bytes) {
-        return {
-          nodeId,
-          status: read.status,
-          ref: entry.ref,
-          ...(read.message ? { message: read.message } : {}),
-        };
-      }
-      const digest = toHex(sha3_256(read.bytes));
-      if (normalizeHash(entry.contentHash) !== digest) {
-        return {
-          nodeId,
-          status: 'corrupt',
-          ref: entry.ref,
-          message: `evidence digest mismatch: ${digest} !== ${entry.contentHash}`,
-        };
-      }
-      return { nodeId, status: 'ok', ref: entry.ref, bytes: read.bytes };
-    },
-
-    async verifyEvidence(nodeId) {
-      return (await this.getEvidence(nodeId)).status === 'ok';
-    },
-
-    async *listEvidence() {
-      if (!options.index.list) return;
-      for await (const entry of options.index.list(KEY_PREFIX)) {
-        yield entry.value as EvidenceIndexEntry;
-      }
-    },
+    putEvidence: (graph, bytesFor) => store.putEvidence(asProofGraph(graph), bytesFor),
+    getEvidence: (nodeId) => store.getEvidence(nodeId),
+    verifyEvidence: (nodeId) => store.verifyEvidence(nodeId),
+    listEvidence: () => store.listEvidence(),
   };
 }

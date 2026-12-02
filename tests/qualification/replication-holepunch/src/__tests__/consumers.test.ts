@@ -1,9 +1,22 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { codec } from '@totemsdk/storage/codec';
 import { defineDataset } from '@totemsdk/replication';
+import { HyperbeeDistributedIndex } from '../hyperbee-index.js';
 import { AgentReceiptLog, DeviceEventHistory, ReplicatedManifestStore } from '../consumers.js';
 
 const logDescriptor = defineDataset({
   datasetId: 'test.consumer.events',
+  datasetVersion: 1,
+  codecVersion: codec.version,
+  writerModel: 'single-writer',
+  encryptionProfile: 'none',
+  retention: 'full',
+});
+
+const manifestDescriptor = defineDataset({
+  datasetId: 'test.consumer.manifests',
   datasetVersion: 1,
   codecVersion: codec.version,
   writerModel: 'single-writer',
@@ -49,13 +62,41 @@ describe('Phase 4 consumers', () => {
     await expect(store.get('m1')).rejects.toMatchObject({ code: 'corrupt' });
   });
 
+  it('publishes manifests through the replicated index view', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'totem-manifests-'));
+    const index = await HyperbeeDistributedIndex.open({
+      storagePath: join(dir, 'index'),
+      descriptor: manifestDescriptor,
+    });
+    try {
+      const manifests = index.manifests();
+      expect(manifests).toBeInstanceOf(ReplicatedManifestStore);
+
+      const published = await manifests.publish('m1', 1, { firmware: 'v1' });
+      expect((await manifests.get('m1'))?.digest).toBe(published.digest);
+
+      // A second view over the same replicated index sees the same manifest.
+      const readBack = await index.manifests().get<{ firmware: string }>('m1');
+      expect(readBack?.version).toBe(1);
+      expect(readBack?.body).toEqual({ firmware: 'v1' });
+    } finally {
+      await index.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('is re-exported from the package index', async () => {
+    const pkg = await import('../index.js');
+    expect(pkg.ReplicatedManifestStore).toBe(ReplicatedManifestStore);
+  });
+
   it('appends agent receipts', async () => {
-    const log = new AgentReceiptLog(fakeLog());
-    await log.append({ receiptId: 'r1', actionId: 'a1', agentId: 'g1', issuedAt: 1, digest: 'd1' });
+    const receipts = new AgentReceiptLog(fakeLog());
+    await receipts.append({ receiptId: 'r1', actionId: 'a1', agentId: 'g1', issuedAt: 1, digest: 'd1' });
     const seen: string[] = [];
-    for await (const entry of log.readSince()) seen.push(entry.record.receiptId);
+    for await (const entry of receipts.readSince()) seen.push(entry.record.receiptId);
     expect(seen).toEqual(['r1']);
-    await expect(log.append({ receiptId: 'r2', actionId: '', agentId: 'g1', issuedAt: 1, digest: 'd2' }))
+    await expect(receipts.append({ receiptId: 'r2', actionId: '', agentId: 'g1', issuedAt: 1, digest: 'd2' }))
       .rejects.toThrow('actionId');
   });
 });

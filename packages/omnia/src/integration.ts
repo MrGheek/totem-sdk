@@ -180,10 +180,19 @@ export interface OmniaIntegrationConfig {
    */
   allowUnverifiedChannelProposal?: boolean;
   /**
-   * OMN-061: authoritative chain height for validating `pending → timed_out`
-   * HTLC transitions. Without it, an inbound state cannot time out an HTLC.
+   * OMN-061 / EVIDENCE-9: authoritative chain height for validating
+   * `pending → timed_out` HTLC transitions. Without it, an inbound state cannot
+   * time out an HTLC.
+   *
+   * Pass a function (optionally async) that reads the tip when the message is
+   * handled. A bare number is only correct for a fixed-height test rig: a
+   * static height either refuses a real timeout forever or accepts one the
+   * chain has not reached.
    */
-  chainHeight?: number | bigint;
+  chainHeight?:
+    | number
+    | bigint
+    | (() => number | bigint | undefined | Promise<number | bigint | undefined>);
   /**
    * Test/dev: accept a contest delay below the default floor. The script embeds
    * the proposed delay, so settlement is only fast when this is set deliberately.
@@ -741,11 +750,17 @@ async function _handleStateUpdateSerialized(
   // OMN-061: a terminal HTLC transition needs the preimage (fulfilled) or the
   // authoritative height (timed out); both travel with the message.
   const revealedPreimage = (signedState as unknown as { preimage?: unknown }).preimage;
+  // EVIDENCE-9: read the tip at message time. A static height would either
+  // pin the receiver to a block it can never reach or let a peer claim a
+  // timeout the chain has not reached.
+  const resolvedChainHeight = typeof config.chainHeight === 'function'
+    ? await config.chainHeight()
+    : config.chainHeight;
   const verifyOptions = {
     ...(typeof revealedPreimage === 'string' || revealedPreimage instanceof Uint8Array
       ? { preimage: revealedPreimage }
       : {}),
-    ...(config.chainHeight !== undefined ? { chainHeight: config.chainHeight } : {}),
+    ...(resolvedChainHeight !== undefined ? { chainHeight: resolvedChainHeight } : {}),
   };
   const result = config.leaseProvider
     ? await verifyStateForCoSign(channel, signedState, verifyOptions)

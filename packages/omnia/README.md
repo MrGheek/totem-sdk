@@ -206,6 +206,32 @@ const { channel: withHtlc, htlcId } = await addHTLC(channel, htlcParams, leasePr
 const { channel: settled } = await fulfillHTLC(withHtlc, htlcId, preimage, leaseProvider, signer);
 ```
 
+### Verify an HTLC fulfilment receipt
+
+A fulfilled HTLC produces a fee-provenance receipt: the artifact a pool's
+`recordPoolFee` consumes as an earn-proof. Build it from the authenticated
+predecessor and successor states, and verify it wherever a receipt arrives from
+someone else — verification re-derives the receipt from the two states and
+checks the recipient's signature, so it never trusts the receipt's own fields.
+
+```typescript
+import {
+  buildHtlcFulfillmentReceipt,
+  verifyHtlcFulfillmentReceipt,
+} from '@totemsdk/omnia';
+
+// `previous`/`next` are the co-signed states around the fulfil (the
+// `partialState` returned by addHTLC / fulfillHTLC, once both parties signed).
+const transition = { previous, next };
+
+const receipt = buildHtlcFulfillmentReceipt(channel, transition, htlcId);
+const valid = verifyHtlcFulfillmentReceipt(channel, transition, receipt); // boolean, never throws
+```
+
+`verifyHtlcFulfillmentReceipt` returns `false` for any mismatch: a re-hashed
+amount, a different successor commitment, a tampered sequence, a missing
+recipient signature, or states that no longer describe the fulfilment.
+
 ### Programmable CounterProgram state
 
 ```typescript

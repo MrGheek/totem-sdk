@@ -362,7 +362,41 @@ for (const abs of corpusFiles) {
     supplyIndex.get(m[1]).push({ file: rel, line: lineOf(starts, m.index) });
   }
 }
-for (const control of controls) control.supplied = supplyIndex.get(control.name) ?? [];
+// A supply site counts when it is in the declaring package, or the supplying
+// file imports that package. A bare `name:` match across the monorepo made an
+// unrelated option (e.g. `replayStore` elsewhere) look like a wiring site;
+// requiring the container type name in the supplying file would wrongly reject
+// a host that passes the option into a constructor.
+const packageNameCache = new Map();
+function packageNameOf(dir) {
+  if (packageNameCache.has(dir)) return packageNameCache.get(dir);
+  let name = `@totemsdk/${dir}`;
+  try {
+    name = JSON.parse(readFileSync(join(ROOT, 'packages', dir, 'package.json'), 'utf8')).name ?? name;
+  } catch { /* keep the convention */ }
+  packageNameCache.set(dir, name);
+  return name;
+}
+const rawTextCache = new Map();
+function rawTextOf(abs) {
+  if (!rawTextCache.has(abs)) rawTextCache.set(abs, readFileSync(abs, 'utf8'));
+  return rawTextCache.get(abs);
+}
+for (const control of controls) {
+  const pkg = control.file.split('/')[1];
+  const declaringName = packageNameOf(pkg);
+  control.supplied = (supplyIndex.get(control.name) ?? []).filter((site) => {
+    if (site.file.split('/')[1] === pkg) return true;
+    try {
+      // Raw text: `sourceOf` blanks string literals, which would erase the
+      // import path we are matching.
+      const code = rawTextOf(join(ROOT, site.file));
+      return new RegExp(`from ['"]${declaringName}['"]`).test(code);
+    } catch {
+      return false;
+    }
+  });
+}
 
 // ── allowlist ────────────────────────────────────────────────────────────────
 let allowlist = [];

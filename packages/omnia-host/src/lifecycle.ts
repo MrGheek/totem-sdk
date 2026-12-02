@@ -66,6 +66,10 @@ import { channelLockKey, withChannelLock } from './channel-lock.js';
 import { createFactoryAuthorizer, type FactoryAuthorizer } from './factory-approval.js';
 import { createChannelWatchService, type ChannelWatchService } from './watch.js';
 import {
+  createChainAllocationRecoveryVerifier,
+  createChainVtxoClaimVerifier,
+} from './verifiers.js';
+import {
   assertFactoryCloseSettlement,
   assertFactoryCommitment,
   assertFactorySettlementDraft,
@@ -140,6 +144,18 @@ export interface OmniaHostDependencies {
   vtxoExitWitnessVerifier?: import('@totemsdk/vtxo').VerifyExitEntitlementOptions['verifyWitness'];
   /** OMN-043: live execution ports for pool capital allocation. */
   allocationContext?: import('@totemsdk/omnia-pool').OmniaPoolAllocationContext;
+  /**
+   * OMN-114: override the chain-backed allocation recovery verifier. The
+   * default host supplies one built from its chain provider, so a release can
+   * never restore availability on a caller assertion alone.
+   */
+  allocationRecoveryVerifier?: HostApiContext['allocationRecoveryVerifier'];
+  /**
+   * OMN-007: override the chain-backed VTXO claim signature verifier. The
+   * default host supplies one that verifies WOTS signatures over the canonical
+   * claim preimage.
+   */
+  vtxoClaimVerifier?: import('@totemsdk/vtxo').VtxoClaimSignatureVerifier;
   /**
    * OMN-172: confirmations required before a cooperative settle or factory
    * close is recorded as closed (default 1).
@@ -1395,6 +1411,15 @@ export function createOmniaHost(
         signer: dependencies.signer,
         leaseProvider: dependencies.leaseProvider,
         chainProvider: dependencies.chainProvider ?? chainAdapter,
+        // EVIDENCE-9 / R2-CH-2: the receiver judges an inbound timeout against
+        // the tip at message time. A captured number is stale within minutes;
+        // when no provider is available the callback returns undefined and the
+        // verification fails closed instead of guessing.
+        chainHeight: async () => {
+          const provider = dependencies.chainProvider ?? chainAdapter;
+          if (!provider?.getTip) return undefined;
+          return Number((await provider.getTip()).block);
+        },
         ...(config.localSettlementAddress !== undefined
           ? { localSettlementAddress: config.localSettlementAddress }
           : {}),
@@ -1514,6 +1539,17 @@ export function createOmniaHost(
             allowLocalOnlyOpen: dependencies.allowLocalOnlyOpen,
             vtxoExitVerifier: dependencies.vtxoExitVerifier,
             vtxoExitWitnessVerifier: dependencies.vtxoExitWitnessVerifier,
+            // OMN-007/OMN-114: the host supplies its own verifiers rather than
+            // leaving the security branch un-supplied. Both are chain-backed;
+            // an embedder can override either one.
+            vtxoClaimVerifier: dependencies.vtxoClaimVerifier ?? createChainVtxoClaimVerifier({
+              chainProvider: dependencies.chainProvider ?? chainAdapter,
+            }),
+            allocationRecoveryVerifier: dependencies.allocationRecoveryVerifier
+              ?? createChainAllocationRecoveryVerifier({
+                chainProvider: dependencies.chainProvider ?? chainAdapter,
+                positionOf: (positionId) => poolPositions.get(positionId)?.position,
+              }),
             allocationContext: dependencies.allocationContext,
             signerPort: dependencies.signerPort,
             preparedPay,

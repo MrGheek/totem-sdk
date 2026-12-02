@@ -2336,6 +2336,23 @@ describe('@totemsdk/omnia — HTLC lifecycle', () => {
       .toThrow(/not pending in the predecessor/);
   });
 
+  // The receipt exists so a *pool* can consume it as a fee earn-proof. A pool
+  // never has the builder's module internals: it must be able to import the
+  // verifier from the package entry and check a receipt it did not build.
+  it('the receipt verifier is reachable from the package entry (public API)', async () => {
+    const fromEntry = require('../index') as typeof import('../index');
+    const { channel: ch2, htlcId, transition } = await fulfilledTransition();
+    const receipt = fromEntry.buildHtlcFulfillmentReceipt(ch2, transition, htlcId, 4242);
+
+    expect(fromEntry.verifyHtlcFulfillmentReceipt(ch2, transition, receipt)).toBe(true);
+    // A receipt re-hashed to a different successor commitment is not the
+    // transition it claims to describe.
+    expect(fromEntry.verifyHtlcFulfillmentReceipt(ch2, transition, {
+      ...receipt,
+      stateCommitmentV2: '0'.repeat(64),
+    })).toBe(false);
+  });
+
   it('timeoutHTLC: reclaims amount to sender when block >= timeoutBlock', async () => {
     const params: AddHTLCParams = {
       amount: 100n,

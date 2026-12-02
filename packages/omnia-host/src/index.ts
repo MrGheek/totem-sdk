@@ -64,6 +64,16 @@ export type {
   FactoryAuthorizationRequest,
   FactoryAuthorizer,
 } from './factory-approval.js';
+export {
+  createChainAllocationRecoveryVerifier,
+  createChainVtxoClaimVerifier,
+} from './verifiers.js';
+export type {
+  AllocationRecoveryClaim,
+  AllocationRecoveryVerdict,
+  ChainAllocationRecoveryVerifierOptions,
+  ChainVtxoClaimVerifierOptions,
+} from './verifiers.js';
 
 // Durable, replayable observation feed (RFC-0011 Amendment A).
 export * from './observe/index.js';

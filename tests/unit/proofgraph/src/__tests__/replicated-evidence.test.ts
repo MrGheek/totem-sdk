@@ -5,6 +5,7 @@ import { sha3_256, toHex } from '@totemsdk/core';
 import { ArtifactStore } from '@totemsdk/storage/artifacts';
 import { LocalFileBackend } from '@totemsdk/storage/artifacts/local-fs-backend';
 import { createReplicatedProofGraphEvidenceStore } from '../replicated-evidence.js';
+import { createReplicatedProofGraphEvidenceStore as createFromPackageIndex } from '../index.js';
 import type { ProofGraph } from '../types.js';
 
 describe('replicated proofgraph evidence', () => {
@@ -31,6 +32,10 @@ describe('replicated proofgraph evidence', () => {
     createdAt: 1,
     nodes: [{ id, type: 'evidence', refId: id, createdAt: 1, data: contentHash ? { contentHash } : {} }],
     edges: [],
+  });
+
+  it('is exported from the package index', () => {
+    expect(createFromPackageIndex).toBe(createReplicatedProofGraphEvidenceStore);
   });
 
   it('indexes and independently re-verifies evidence', async () => {

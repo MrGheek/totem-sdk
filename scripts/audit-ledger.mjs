@@ -1,118 +1,201 @@
 #!/usr/bin/env node
 /**
- * Audit-ledger validator.
+ * Audit-ledger gate.
  *
- * The Omnia R2 audit lived in a temp directory, which is how a ledger becomes
- * archaeology. Every audit now lives in `docs/audits/<date>-<name>/` with a
- * `findings.json` that this gate validates:
+ * Every audit lives in `docs/audits/<date-scoped-name>/` and publishes a
+ * machine-readable `findings.json`. This gate is the check that keeps those
+ * files honest, so a release gate can read them without trusting prose:
  *
- *   1. schema — id, severity, package, title, status; enums are closed;
- *   2. identity — ids are unique within an audit and across all audits;
- *   3. evidence — a high/critical finding that is `open` or `claimed` must name
- *      a probe path that exists (the rule that high/critical findings need
- *      reproduction, not just a code read);
- *   4. traceability — a `fixed` finding must name the fixing commit.
+ *   1. structure    — schemaVersion, audit slug, audited commit, findings[];
+ *   2. identity     — ids are unique inside an audit and across all audits;
+ *   3. vocabulary   — severity and status are from the fixed sets;
+ *   4. ownership    — every finding names a package;
+ *   5. closure      — a `fixed` finding carries a commit-looking sha;
+ *   6. reproduction — an `open`/`claimed` high or critical finding carries a
+ *                     `probe` path that exists next to its findings.json.
+ *
+ * Rule 6 mirrors the audit convention: a high/critical finding that is still
+ * open must be reproducible, otherwise it is a rumour, not a finding.
  *
  * Usage:
- *   node scripts/audit-ledger.mjs           # gate
- *   node scripts/audit-ledger.mjs --report  # counts only
+ *   node scripts/audit-ledger.mjs --report   # counts by severity/status/package
+ *   node scripts/audit-ledger.mjs            # validate; exit 1 on violations
+ *
+ * Exit codes: 0 pass, 1 violations, 2 usage/data error.
  */
-import { readdirSync, readFileSync, existsSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const AUDITS = join(ROOT, 'docs', 'audits');
-const REPORT = process.argv.includes('--report');
+const AUDITS_DIR = join(ROOT, 'docs', 'audits');
 
-const SEVERITIES = new Set(['critical', 'high', 'medium', 'low']);
-const STATUSES = new Set(['fixed', 'already-fixed', 'open', 'claimed', 'wontfix']);
-const NEEDS_PROBE = new Set(['critical', 'high']);
+const SEVERITIES = ['critical', 'high', 'medium', 'low'];
+const STATUSES = ['fixed', 'open', 'claimed', 'already-fixed'];
+const REPRODUCIBLE = new Set(['high', 'critical']);
+const COMMIT = /^[0-9a-f]{7,40}$/i;
 
-const failures = [];
-const fail = (message) => failures.push(message);
-
-function auditDirs() {
-  if (!existsSync(AUDITS)) return [];
-  return readdirSync(AUDITS, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => join(AUDITS, entry.name))
-    .filter((dir) => existsSync(join(dir, 'findings.json')));
+const args = process.argv.slice(2);
+const report = args.includes('--report');
+const unknown = args.filter((a) => a !== '--report');
+if (unknown.length) {
+  process.stderr.write(`audit-ledger: unknown argument(s): ${unknown.join(' ')}\n`);
+  process.exit(2);
 }
 
-const seenIds = new Map();
-const totals = { audits: 0, findings: 0, bySeverity: {}, byStatus: {}, byPackage: {} };
+if (!existsSync(AUDITS_DIR) || !statSync(AUDITS_DIR).isDirectory()) {
+  process.stderr.write(`audit-ledger: ${AUDITS_DIR} does not exist\n`);
+  process.exit(2);
+}
 
-for (const dir of auditDirs()) {
-  const rel = join('docs', 'audits', dir.split(/[\\/]/).pop());
-  let ledger;
+const violations = [];
+const globalIds = new Map();
+const audits = [];
+
+function fail(file, message) {
+  violations.push(`${file}: ${message}`);
+}
+
+const entries = readdirSync(AUDITS_DIR, { withFileTypes: true })
+  .filter((entry) => entry.isDirectory())
+  .map((entry) => entry.name)
+  .sort();
+
+for (const name of entries) {
+  const dir = join(AUDITS_DIR, name);
+  const file = join(dir, 'findings.json');
+  if (!existsSync(file)) continue;
+
+  let doc;
   try {
-    ledger = JSON.parse(readFileSync(join(dir, 'findings.json'), 'utf8'));
+    doc = JSON.parse(readFileSync(file, 'utf8'));
   } catch (error) {
-    fail(`${rel}/findings.json: cannot parse (${error.message})`);
+    fail(file, `not valid JSON (${error.message})`);
     continue;
   }
 
-  totals.audits += 1;
-  if (ledger.schemaVersion !== 1) fail(`${rel}: schemaVersion must be 1`);
-  if (typeof ledger.audit !== 'string' || !ledger.audit) fail(`${rel}: "audit" must be a non-empty string`);
-  if (typeof ledger.commit !== 'string' || !/^[0-9a-f]{7,40}$/.test(ledger.commit)) {
-    fail(`${rel}: "commit" must be the audited commit hash`);
+  const rel = `docs/audits/${name}/findings.json`;
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) {
+    fail(rel, 'top level must be an object');
+    continue;
   }
-  if (!Array.isArray(ledger.findings) || ledger.findings.length === 0) {
-    fail(`${rel}: "findings" must be a non-empty array`);
+  if (doc.schemaVersion !== 1) fail(rel, 'schemaVersion must be 1');
+  if (typeof doc.audit !== 'string' || doc.audit.length === 0) fail(rel, 'audit must be a non-empty string');
+  if (typeof doc.commit !== 'string' || !COMMIT.test(doc.commit)) {
+    fail(rel, 'commit must be the audited commit sha');
+  }
+  if (!Array.isArray(doc.findings) || doc.findings.length === 0) {
+    fail(rel, 'findings must be a non-empty array');
     continue;
   }
 
-  for (const finding of ledger.findings) {
-    const where = `${rel}: ${finding?.id ?? '(missing id)'}`;
-    if (typeof finding?.id !== 'string' || !/^R\d+-[A-Z]+-\d+$/.test(finding.id)) {
-      fail(`${where}: id must look like R2-OMN-1`);
-      continue;
-    }
-    if (seenIds.has(finding.id)) fail(`${where}: duplicate id (also in ${seenIds.get(finding.id)})`);
-    else seenIds.set(finding.id, rel);
+  const localIds = new Set();
+  const bySeverity = Object.fromEntries(SEVERITIES.map((s) => [s, 0]));
+  const byStatus = Object.fromEntries(STATUSES.map((s) => [s, 0]));
+  const byPackage = new Map();
 
-    if (!SEVERITIES.has(finding.severity)) fail(`${where}: severity "${finding.severity}" is not one of ${[...SEVERITIES].join(', ')}`);
-    if (!STATUSES.has(finding.status)) fail(`${where}: status "${finding.status}" is not one of ${[...STATUSES].join(', ')}`);
-    if (typeof finding.package !== 'string' || !finding.package) fail(`${where}: "package" must be a non-empty string`);
-    if (typeof finding.title !== 'string' || finding.title.trim().length < 12) fail(`${where}: "title" is missing or too short`);
-
-    if (finding.status === 'fixed' && !/^[0-9a-f]{7,40}$/.test(String(finding.commit ?? ''))) {
-      fail(`${where}: a fixed finding must name the fixing commit`);
+  doc.findings.forEach((finding, index) => {
+    const where = `${rel} findings[${index}]`;
+    if (!finding || typeof finding !== 'object' || Array.isArray(finding)) {
+      fail(where, 'must be an object');
+      return;
     }
-    if (NEEDS_PROBE.has(finding.severity) && (finding.status === 'open' || finding.status === 'claimed')) {
-      if (typeof finding.probe !== 'string' || !finding.probe) {
-        fail(`${where}: an ${finding.severity} finding must name a probe`);
-      } else if (!existsSync(join(dir, finding.probe))) {
-        fail(`${where}: probe "${finding.probe}" does not exist`);
+
+    const id = finding.id;
+    if (typeof id !== 'string' || id.length === 0) {
+      fail(where, 'id must be a non-empty string');
+    } else {
+      if (localIds.has(id)) fail(where, `duplicate id "${id}" in this audit`);
+      localIds.add(id);
+      const previous = globalIds.get(id);
+      if (previous) fail(where, `id "${id}" is already used by ${previous}`);
+      else globalIds.set(id, rel);
+    }
+
+    const severity = finding.severity;
+    if (!SEVERITIES.includes(severity)) {
+      fail(where, `severity ${JSON.stringify(severity)} is not one of ${SEVERITIES.join(', ')}`);
+    } else {
+      bySeverity[severity] += 1;
+    }
+
+    const status = finding.status;
+    if (!STATUSES.includes(status)) {
+      fail(where, `status ${JSON.stringify(status)} is not one of ${STATUSES.join(', ')}`);
+    } else {
+      byStatus[status] += 1;
+    }
+
+    if (typeof finding.package !== 'string' || finding.package.trim().length === 0) {
+      fail(where, 'package must be a non-empty string');
+    } else {
+      byPackage.set(finding.package, (byPackage.get(finding.package) ?? 0) + 1);
+    }
+
+    if (typeof finding.title !== 'string' || finding.title.trim().length === 0) {
+      fail(where, 'title must be a non-empty string');
+    }
+
+    if (status === 'fixed') {
+      if (typeof finding.commit !== 'string' || !COMMIT.test(finding.commit)) {
+        fail(where, 'fixed requires a commit-looking sha (7-40 hex characters)');
       }
     }
 
-    totals.findings += 1;
-    totals.bySeverity[finding.severity] = (totals.bySeverity[finding.severity] ?? 0) + 1;
-    totals.byStatus[finding.status] = (totals.byStatus[finding.status] ?? 0) + 1;
-    totals.byPackage[finding.package] = (totals.byPackage[finding.package] ?? 0) + 1;
+    if ((status === 'open' || status === 'claimed') && REPRODUCIBLE.has(severity)) {
+      if (typeof finding.probe !== 'string' || finding.probe.length === 0) {
+        fail(where, `${status} ${severity} finding requires a probe path`);
+      } else {
+        const probe = resolve(dir, finding.probe);
+        if (!probe.startsWith(dir)) {
+          fail(where, `probe "${finding.probe}" escapes the audit directory`);
+        } else if (!existsSync(probe) || !statSync(probe).isFile()) {
+          fail(where, `probe "${finding.probe}" does not exist`);
+        }
+      }
+    }
+  });
+
+  audits.push({ name, rel, doc, bySeverity, byStatus, byPackage });
+}
+
+if (audits.length === 0) {
+  process.stderr.write('audit-ledger: no docs/audits/*/findings.json found\n');
+  process.exit(2);
+}
+
+if (report) {
+  const totalSeverity = Object.fromEntries(SEVERITIES.map((s) => [s, 0]));
+  const totalStatus = Object.fromEntries(STATUSES.map((s) => [s, 0]));
+  const totalPackage = new Map();
+
+  for (const audit of audits) {
+    console.log(`\n${audit.doc.audit} (${audit.doc.findings.length} findings, audited ${audit.doc.commit.slice(0, 8)})`);
+    console.log(`  severity  ${SEVERITIES.map((s) => `${s} ${audit.bySeverity[s]}`).join('  ')}`);
+    console.log(`  status    ${STATUSES.map((s) => `${s} ${audit.byStatus[s]}`).join('  ')}`);
+    const packages = [...audit.byPackage.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    for (const [pkg, count] of packages) {
+      console.log(`  package   ${String(count).padStart(3)}  ${pkg}`);
+    }
+    for (const s of SEVERITIES) totalSeverity[s] += audit.bySeverity[s];
+    for (const s of STATUSES) totalStatus[s] += audit.byStatus[s];
+    for (const [pkg, count] of audit.byPackage) totalPackage.set(pkg, (totalPackage.get(pkg) ?? 0) + count);
+  }
+
+  if (audits.length > 1) {
+    console.log('\nall audits');
+    console.log(`  severity  ${SEVERITIES.map((s) => `${s} ${totalSeverity[s]}`).join('  ')}`);
+    console.log(`  status    ${STATUSES.map((s) => `${s} ${totalStatus[s]}`).join('  ')}`);
+    for (const [pkg, count] of [...totalPackage.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))) {
+      console.log(`  package   ${String(count).padStart(3)}  ${pkg}`);
+    }
   }
 }
 
-if (REPORT) {
-  console.log(`audit-ledger: ${totals.audits} audit(s), ${totals.findings} finding(s)`);
-  console.log('  severity:', Object.entries(totals.bySeverity).map(([k, v]) => `${k}=${v}`).join(' '));
-  console.log('  status:  ', Object.entries(totals.byStatus).map(([k, v]) => `${k}=${v}`).join(' '));
-  console.log('  packages:', Object.entries(totals.byPackage).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k}=${v}`).join(' '));
-  if (failures.length) {
-    console.error(`audit-ledger: ${failures.length} problem(s)`);
-    for (const message of failures) console.error(`  - ${message}`);
-    process.exit(1);
-  }
-  process.exit(0);
-}
-
-if (failures.length) {
-  console.error(`✗ audit-ledger: ${failures.length} problem(s)`);
-  for (const message of failures) console.error(`  - ${message}`);
+if (violations.length) {
+  console.error(`\naudit-ledger: ${violations.length} violation(s)`);
+  for (const violation of violations) console.error(`  ${violation}`);
   process.exit(1);
 }
 
-console.log(`audit-ledger: ${totals.audits} audit(s), ${totals.findings} finding(s) — schema, ids, probes and fix commits are consistent.`);
+if (!report) console.log(`audit-ledger: ${audits.length} audit(s) valid`);

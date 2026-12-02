@@ -15,9 +15,8 @@
  */
 
 import { sha3_256, bytesToHex, hexToBytes, canonicalJson, wotsVerifyDigest } from '@totemsdk/core';
-import { computeCanonicalScriptHash } from '@totemsdk/kissvm';
+import { computeCanonicalScriptHash, verifyScriptMembership } from '@totemsdk/kissvm';
 import type { ScriptProof } from '@totemsdk/kissvm';
-import type { PolicyAction, PolicyRole } from './policy-manifest.js';
 
 // ─── Request / Response ────────────────────────────────────────────────────
 
@@ -522,7 +521,12 @@ export interface SigningRequestVerificationOptions {
     epoch: number;
     actions: Array<{ action: string; requiredRoles: string[] }>;
   };
-  branchVerifier?: (scriptHash: string, policyRoot: string) => boolean;
+  /**
+   * RFC-018 P1-1: verify a disclosed branch against the policy root it claims.
+   * The full disclosure is passed last so a verifier can re-check the script
+   * hash and the MMR proof; `defaultBranchVerifier` does exactly that.
+   */
+  branchVerifier?: (scriptHash: string, policyRoot: string, disclosure: ScriptDisclosure) => boolean;
   /**
    * RFC-018 P1-1: verify the requester's signature over the canonical request
    * bytes. Defaults to WOTS verification against `requesterIdentity.subjectPkd`.
@@ -530,12 +534,30 @@ export interface SigningRequestVerificationOptions {
   requesterSignatureVerifier?: (message: Uint8Array, signatureHex: string, subjectPkd: string) => boolean;
   /** RFC-018 P1-1: actual transaction outputs, compared against `expectedOutputs`. */
   actualOutputs?: ExpectedOutput[];
-  replayStore?: {
-    hasBeenProcessed(requestId: string): boolean;
-    markProcessed(requestId: string): void;
-  };
+  replayStore?: SigningReplayStore;
   currentBlock?: number;
   transactionDigestVerifier?: (template: Uint8Array, digest: string) => boolean;
+}
+
+/**
+ * RFC-018 P1-1: replay ledger a signer consults before signing the same
+ * `requestId` twice. `markProcessed` is called by the signer once the request
+ * has actually been signed.
+ */
+export interface SigningReplayStore {
+  hasBeenProcessed(requestId: string): boolean;
+  markProcessed(requestId: string): void;
+}
+
+/**
+ * Minimal synchronous key-value port for a durable replay ledger.
+ * `SyncSqliteStore` from `@totemsdk/storage/sqlite-sync` satisfies it (as do
+ * any `has`/`set` adapters with a synchronous contract), so the ledger lives in
+ * `@totemsdk/storage` instead of process memory.
+ */
+export interface SigningReplayKeyValuePort {
+  has(key: string): boolean;
+  set(key: string, value: unknown): void;
 }
 
 export interface SigningRequestVerificationReport {
@@ -667,7 +689,7 @@ export function verifySigningRequest(
   if (options.branchVerifier) {
     // RFC-018 P1-1: verify each disclosure against *its own* policy root.
     const allScriptsValid = request.disclosedScripts.every(ds =>
-      options.branchVerifier!(ds.scriptHash, ds.policyRoot),
+      options.branchVerifier!(ds.scriptHash, ds.policyRoot, ds),
     );
     checks.scriptsBelongToRoots = allScriptsValid;
     if (!allScriptsValid) {
@@ -710,5 +732,122 @@ export function verifySigningRequest(
     valid: errors.length === 0,
     checks,
     errors,
+  };
+}
+
+// ─── Defaults a real signer supplies ───────────────────────────────────────
+
+const normalizeHex = (value: string): string => value.replace(/^0x/i, '').toLowerCase();
+
+/**
+ * RFC-018 P1-1 / RFC-020 RM-SIGN-001 default branch verifier: the disclosed
+ * script must hash to the claimed `scriptHash` *and* its MMR proof must resolve
+ * to the claimed `policyRoot`. Fails closed on a missing proof, a re-hashed
+ * script, or a proof for a different leaf.
+ */
+export function defaultBranchVerifier(
+  scriptHash: string,
+  policyRoot: string,
+  disclosure: ScriptDisclosure,
+): boolean {
+  if (!scriptHash || !policyRoot || !disclosure) return false;
+  if (normalizeHex(computeCanonicalScriptHash(disclosure.script)) !== normalizeHex(scriptHash)) return false;
+  if (!disclosure.mmrProof) return false;
+  // `verifyScriptMembership` compares the computed root as upper-case hex.
+  const root = policyRoot.replace(/^0x/i, '').toUpperCase();
+  return verifyScriptMembership(disclosure.script, disclosure.mmrProof, root).valid;
+}
+
+/**
+ * RFC-018 P1-1 default digest verifier: the request's `transactionDigest` must
+ * be `sha3_256(transactionTemplate)` — the same digest the signer's WOTS
+ * signature is bound to.
+ */
+export function defaultTransactionDigestVerifier(template: Uint8Array, digest: string): boolean {
+  if (!template || !digest) return false;
+  try {
+    return normalizeHex(bytesToHex(sha3_256(template))) === normalizeHex(digest);
+  } catch {
+    return false;
+  }
+}
+
+const REPLAY_NAMESPACE = 'totem-recursive-mast:signing-replay:v1:';
+
+/** Process-local replay ledger; use `replayPort` for a durable one. */
+function memoryReplayLedger(): SigningReplayStore {
+  const processed = new Set<string>();
+  return {
+    hasBeenProcessed: (requestId) => processed.has(requestId),
+    markProcessed: (requestId) => {
+      processed.add(requestId);
+    },
+  };
+}
+
+/** Replay ledger persisted through a `@totemsdk/storage` synchronous adapter. */
+function storageReplayLedger(
+  port: SigningReplayKeyValuePort,
+  namespace: string = REPLAY_NAMESPACE,
+): SigningReplayStore {
+  const key = (requestId: string): string => `${namespace}${requestId}`;
+  return {
+    hasBeenProcessed: (requestId) => port.has(key(requestId)),
+    markProcessed: (requestId) => {
+      port.set(key(requestId), { requestId, processedAt: Date.now() });
+    },
+  };
+}
+
+export interface CreateSigningRequestVerifierConfig
+  extends Omit<SigningRequestVerificationOptions, 'branchVerifier' | 'transactionDigestVerifier'> {
+  /** Override the default MMR/hash branch verifier. */
+  branchVerifier?: (scriptHash: string, policyRoot: string, disclosure: ScriptDisclosure) => boolean;
+  /** Override the default `sha3_256(template)` digest verifier. */
+  transactionDigestVerifier?: (template: Uint8Array, digest: string) => boolean;
+  /**
+   * Durable replay ledger port — pass a `SyncSqliteStore` from
+   * `@totemsdk/storage/sqlite-sync` to survive restarts. Defaults to a
+   * process-local ledger.
+   */
+  replayPort?: SigningReplayKeyValuePort;
+  /** Key prefix for a `replayPort` ledger. */
+  replayNamespace?: string;
+}
+
+/** A signer-side request verifier with the package's own defaults wired in. */
+export interface SigningRequestVerifier {
+  verify(request: PolicySigningRequest): SigningRequestVerificationReport;
+  /** Record a request the signer has signed, so a replay is rejected. */
+  markProcessed(requestId: string): void;
+}
+
+/**
+ * Build a signer-side verifier that supplies every optional control
+ * `verifySigningRequest` accepts:
+ *
+ *  - `branchVerifier` — the package's own MMR + script-hash check;
+ *  - `transactionDigestVerifier` — `sha3_256(transactionTemplate)`;
+ *  - `replayStore` — a ledger over `replayPort` (`@totemsdk/storage`) or a
+ *    process-local one.
+ *
+ * The verifier is not the authority: it only decides whether the signer should
+ * sign. Call `markProcessed` once the signer has actually signed.
+ */
+export function createSigningRequestVerifier(
+  config: CreateSigningRequestVerifierConfig,
+): SigningRequestVerifier {
+  const { replayPort, replayNamespace, ...options } = config;
+  const replayLedger: SigningReplayStore = options.replayStore
+    ?? (replayPort ? storageReplayLedger(replayPort, replayNamespace) : memoryReplayLedger());
+  const resolved: SigningRequestVerificationOptions = {
+    ...options,
+    branchVerifier: options.branchVerifier ?? defaultBranchVerifier,
+    transactionDigestVerifier: options.transactionDigestVerifier ?? defaultTransactionDigestVerifier,
+    replayStore: replayLedger,
+  };
+  return {
+    verify: (request) => verifySigningRequest(request, resolved),
+    markProcessed: (requestId) => replayLedger.markProcessed(requestId),
   };
 }

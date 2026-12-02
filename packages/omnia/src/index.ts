@@ -335,6 +335,7 @@ export {
   timeoutHTLC,
   buildHtlcFulfillmentReceipt,
   computeHtlcFulfillmentReceiptHash,
+  verifyHtlcFulfillmentReceipt,
   htlcTransitionEligibility,
   HTLC_FEE_PROOF_DOMAIN,
 } from './htlc.js';
