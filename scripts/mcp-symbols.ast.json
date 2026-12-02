@@ -1528,7 +1528,7 @@
       "symbols": {
         "ChainStateProvider": {
           "kind": "interface",
-          "signature": "export interface ChainStateProvider extends Partial<StateAnchorPort>"
+          "signature": "export interface ChainStateProvider"
         },
         "ChainTransaction": {
           "kind": "interface",
@@ -12755,6 +12755,16 @@
           "signature": "verifyRegistryRootInState(state: SignedChannelState, expectedRoot: string, expectedPoolId?: string): { valid: boolean; error?: string; }",
           "doc": "Verify that a signed channel state announces the expected registry root.\nReturns the failure reason when the root is missing or mismatched."
         },
+        "verifyRegistryRootCommitment": {
+          "kind": "function",
+          "signature": "verifyRegistryRootCommitment(transition: ProgramTransition | undefined, stateVariables: StateValue[] | undefined, previousStateVariables?: StateValue[]): { valid: boolean; error?: string; }",
+          "doc": "R2-SIGN-6: state/commitment verification for the registry anchor.\n\nThe root announced in the signed state must be the root the transition\nclaims, and when the transition claims none it must still be the root the\nprevious state committed. A transition that claims a root the state does not\ncarry fails closed instead of being treated as advisory metadata."
+        },
+        "readClaimedRegistryRoot": {
+          "kind": "function",
+          "signature": "readClaimedRegistryRoot(transition: ProgramTransition | undefined): { root: string; poolId: string; } | undefined",
+          "doc": "R2-SIGN-6: read the registry root a transition claims, whatever its action.\n\nOMN-135 was opt-in: only a transition whose action was exactly\n`registry_root` produced the state variable, so the normal update/transition\npath never committed an anchor and nothing verified one. A programme\ntransition now carries the root in its canonical inputs\n(`registryRoot`/`registryPoolId`), and the dedicated `registry_root` action\nkeeps working. A partial claim (root without pool) is a hard error, never a\nsilently ignored field."
+        },
         "REGISTRY_ROOT_ACTION": {
           "kind": "const",
           "signature": "REGISTRY_ROOT_ACTION = 'registry_root'"
@@ -12770,8 +12780,8 @@
         },
         "registryRootStateVariables": {
           "kind": "function",
-          "signature": "registryRootStateVariables(transition: ProgramTransition | undefined, variables: StateValue[]): StateValue[]",
-          "doc": "OMN-135: append the root/pool state variable for a registry_root transition so\nit is covered by the signed update digest."
+          "signature": "registryRootStateVariables(transition: ProgramTransition | undefined, variables: StateValue[], previousStateVariables?: StateValue[]): StateValue[]",
+          "doc": "OMN-135 / R2-SIGN-6: append the root/pool state variable for any transition\nthat carries a registry root, so it is covered by the signed update digest.\nWhen the transition does not claim a new root the previously committed one is\ncarried forward: an anchor that vanishes on the next ordinary update is not a\ncommitment."
         },
         "RegistryRootTransitionInputs": {
           "kind": "interface",
@@ -15538,7 +15548,7 @@
         },
         "recoverInterruptedSplices": {
           "kind": "function",
-          "signature": "recoverInterruptedSplices(store: PendingSpliceStore, chain: SpliceChainObserver, observe: Omit<SpliceSuccessorOptions, \"now\">, broadcast: (txHex: string) => Promise<{ txpowid?: string; success?: boolean; }>): Promise<SpliceRecoveryResult[]>",
+          "signature": "recoverInterruptedSplices(store: PendingSpliceStore, chain: SpliceChainObserver, observe: Omit<SpliceSuccessorOptions, \"now\">, broadcast: (txHex: string) => Promise<{ txpowid?: string; success?: boolean; }>, recoveryOptions?: SpliceRecoveryOptions): Promise<SpliceRecoveryResult[]>",
           "doc": "Reconcile interrupted broadcasts.\n\n- If the successor is already visible, record its coin id and clear the\n  pending entry.\n- Otherwise rebroadcast the exact TxPoW (idempotent at the node by txpow id)\n  and leave the entry pending for the next pass."
         },
         "SpliceSuccessorLineageError": {
@@ -15572,6 +15582,11 @@
           "kind": "interface",
           "signature": "export interface SpliceRecoveryResult",
           "doc": "Outcome of reconciling one interrupted splice."
+        },
+        "SpliceRecoveryOptions": {
+          "kind": "interface",
+          "signature": "export interface SpliceRecoveryOptions",
+          "doc": "R2-CON-8: recovery must write the successor it recovered *before* clearing\nthe journal entry. Clearing first left a window where the splice was on chain\nbut no local record named the coin the channel now controls."
         },
         "SpliceType": {
           "kind": "type",
