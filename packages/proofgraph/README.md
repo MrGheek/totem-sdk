@@ -35,7 +35,7 @@ Key properties:
 | `addIdentityClaim(graph, signed)` | Add a `SignedIdentityClaim` with its edge type |
 | `addManifest(graph, signed)` | Add a `SignedManifest` with `manifests_as` address edges |
 | `addReceiptLike(graph, receipt)` | Add a receipt node; optionally link to a proof |
-| `addAnchor(graph, anchor)` | Add a standalone anchor node with status/provider/txId; optionally link to a proof |
+| `addAnchor(graph, anchor)` | Add a standalone anchor node with status/provider/txId; optionally link to a proof and/or a domain subject |
 | `addNode(graph, node)` | Low-level: add a pre-built `ProofGraphNode` |
 | `addEdge(graph, edge)` | Low-level: add a pre-built `ProofGraphEdge` |
 | `buildEdge(type, from, to, contextId?)` | Construct an edge without adding it |
@@ -54,6 +54,7 @@ Key properties:
 | `getUnconfirmedAnchors(graph)` | Anchors not yet confirmed |
 | `getAnchorStatus(graph, hash)` | Anchor status (`unconfirmed` by default) |
 | `getAnchorHistory(graph, proofId)` | All anchors for a proof in insertion order |
+| `findAnchorsForSubject(graph, subjectId)` | Anchors that support an Omnia channel, VTXO pool or other fact |
 | `findRevocations(graph, proofId)` | Proofs that revoke a given proof |
 | `findSupersessions(graph, proofId)` | Proofs that supersede a given proof |
 | `findConflicts(graph)` | All subject nodes targeted by more than one proof |
@@ -276,3 +277,20 @@ Tests live outside the published package in `tests/unit/proofgraph/`. Package `t
 ## Anchor status
 
 `addAnchor` records `status` (`unconfirmed`, `pending`, `confirmed`, `failed`, `reorged`, `ambiguous`), `provider`, `txId`, `chainId`, `block`, `confirmations`, `confirmedAt` and `error` on the anchor node. `proofgraph` still performs **no chain calls**: `verifyProofGraph` verifies proof signatures only; `verifyProofGraphAnchors` accepts an injected `AnchorVerifier`, skips anchors without a `txId` by default, and never reports a skipped anchor as confirmed.
+
+## Cross-service subjects
+
+An anchor can support a domain fact without changing edge types:
+
+```ts
+addAnchor(graph, {
+  hash: commitment,
+  provider: 'minima-node',
+  txId,
+  status: 'confirmed',
+  subjectKind: 'omnia-channel',
+  subjectId: channelId,
+});
+```
+
+This adds a `subject` node and a `supports` edge from the anchor. Query it with `findAnchorsForSubject(graph, channelId)`. Use `vtxo-pool`, `omnia-transaction` or `vtxo-epoch` for the other fact kinds. The proof-anchor state band remains separate from Omnia ports `100/101/102` and `120–183`.

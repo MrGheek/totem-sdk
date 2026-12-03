@@ -92,6 +92,9 @@ export interface AnchorVerificationInput {
   provider?: string;
   txId?: string;
   status?: ProofGraphAnchorStatus;
+  /** Optional fact the anchor supports, e.g. an Omnia channel or VTXO pool. */
+  subjectKind?: 'omnia-channel' | 'vtxo-pool' | 'omnia-transaction' | 'vtxo-epoch' | string;
+  subjectId?: string;
   chainId?: string;
   block?: number;
   confirmations?: number;
@@ -124,6 +127,9 @@ export interface AnchorInput {
   provider?: string;
   txId?: string;
   status?: ProofGraphAnchorStatus;
+  /** Optional fact the anchor supports, e.g. an Omnia channel or VTXO pool. */
+  subjectKind?: 'omnia-channel' | 'vtxo-pool' | 'omnia-transaction' | 'vtxo-epoch' | string;
+  subjectId?: string;
   chainId?: string;
   block?: number;
   confirmations?: number;

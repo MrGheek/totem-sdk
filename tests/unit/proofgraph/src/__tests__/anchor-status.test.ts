@@ -4,6 +4,7 @@ import {
   createProofGraph,
   findAnchorsByStatus,
   findProofsByAnchor,
+  findAnchorsForSubject,
   getAnchorHistory,
   getAnchorStatus,
   getUnconfirmedAnchors,
@@ -87,5 +88,35 @@ describe('proofgraph anchor status', () => {
     expect(result.checked).toBe(2);
     expect(result.valid).toBe(false);
     expect(result.invalidAnchors).toEqual(['hash-pending']);
+  });
+});
+
+
+describe('cross-service anchor subjects', () => {
+  it('links an anchor to an Omnia channel and a VTXO pool without new edge types', () => {
+    let graph = createProofGraph();
+    graph = addAnchor(graph, {
+      hash: 'hash-omnia',
+      provider: 'minima-node',
+      txId: 'tx-omnia',
+      status: 'confirmed',
+      subjectKind: 'omnia-channel',
+      subjectId: 'channel-abc',
+    });
+    graph = addAnchor(graph, {
+      hash: 'hash-vtxo',
+      provider: 'minima-node',
+      txId: 'tx-vtxo',
+      status: 'confirmed',
+      subjectKind: 'vtxo-pool',
+      subjectId: 'pool-xyz',
+    });
+    expect(findAnchorsForSubject(graph, 'channel-abc').map((n) => n.refId)).toEqual(['hash-omnia']);
+    expect(findAnchorsForSubject(graph, 'pool-xyz').map((n) => n.refId)).toEqual(['hash-vtxo']);
+    expect(graph.nodes.find((n) => n.refId === 'channel-abc')?.type).toBe('subject');
+    expect(graph.edges.filter((e) => e.type === 'supports').map((e) => e.to)).toEqual([
+      'channel-abc',
+      'pool-xyz',
+    ]);
   });
 });
