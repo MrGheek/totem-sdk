@@ -263,7 +263,7 @@ download and enterprise policy, the Release supplies the zip, crx, and xml.
 - [x] `EXTENSION_CRX_KEY` secret set (stable extension ID)
 - [x] Version bumped in `manifest.json` + `package.json` (1.0.34)
 - [x] `npm run build:store` + `npm run zip:store` pass
-- [x] Store manifest has no `update_url` and no `api.github.com` permission
+- [x] Store manifest has no `update_url`, no `key`, and no `api.github.com` permission
 - [x] Production bundle scan: no `new Function`, `eval`, `return require`, or `importScripts`
 - [x] Extension tests pass (104 tests + verification binding)
 - [x] Store listing assets produced (screenshots, promo tiles, descriptions)
