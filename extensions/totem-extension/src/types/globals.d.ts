@@ -13,8 +13,8 @@ declare const __DESIGNER_MODE__: boolean;
 
 /**
  * ALLOWED_HOSTS: Compile-time constant for allowed RPC hosts
- * - Production: ['api.axia.to', 'rpc.axia.to']
- * - Development: ['api.axia.to', 'rpc.axia.to', 'localhost', '127.0.0.1']
+ * - Production: ['api.axia.to']
+ * - Development: ['api.axia.to', 'localhost', '127.0.0.1']
  */
 declare const __ALLOWED_HOSTS__: string[];
 

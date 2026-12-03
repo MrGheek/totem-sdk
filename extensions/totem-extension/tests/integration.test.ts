@@ -14,7 +14,7 @@ describe('Enhanced Provider Integration Tests', () => {
     // Mock fetch to use our test mock server
     (global as any).fetch = jest.fn().mockImplementation(async (url: string, options: any) => {
       // Replace the base URL with our mock server
-      const mockUrl = url.replace('https://rpc.axia.to', mockBaseUrl);
+      const mockUrl = url.replace('https://api.axia.to', mockBaseUrl);
       return originalFetch(mockUrl, options);
     });
   });

@@ -70,7 +70,7 @@ describe('rpcCall', () => {
     expect(res.result).toBeDefined();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe('https://rpc.axia.to/v1/totem-shared');
+    expect(url).toBe('https://api.axia.to/v1/totem-shared');
     expect(init.method).toBe('POST');
   });
 

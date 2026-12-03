@@ -1,7 +1,7 @@
 // Mock chrome API for testing
 Object.assign(global, {
   // Allow-list normally injected by webpack.DefinePlugin at build time.
-  __ALLOWED_HOSTS__: ['api.axia.to', 'rpc.axia.to', 'localhost', '127.0.0.1'],
+  __ALLOWED_HOSTS__: ['api.axia.to', 'localhost', '127.0.0.1'],
   chrome: {
     storage: {
       local: {

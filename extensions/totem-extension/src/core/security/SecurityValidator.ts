@@ -20,7 +20,7 @@ ed25519.hashes.sha512 = sha512;
 /**
  * Approved RPC endpoint domains - Injected at build time by webpack
  * 
- * Production builds: ONLY Axia domains (api.axia.to, rpc.axia.to)
+ * Production builds: ONLY the Axia API domain (api.axia.to)
  * Development builds: Axia domains + localhost/127.0.0.1 for testing
  * 
  * Security: This constant is set by webpack.DefinePlugin at compile time.

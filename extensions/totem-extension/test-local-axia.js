@@ -7,7 +7,7 @@
  * 3. The local API can proxy requests to the MegaMMR node on VPS
  */
 
-const LOCAL_API = 'https://rpc.axia.to';
+const LOCAL_API = 'https://api.axia.to';
 const TEST_API_KEY = 'test-key-123'; // You'll need a valid key from your database
 
 // Test colors

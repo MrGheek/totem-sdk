@@ -281,8 +281,8 @@ const backgroundConfig = {
       // Security: Compile-time injection of allowed RPC hosts
       '__ALLOWED_HOSTS__': JSON.stringify(
         isProduction
-          ? ['api.axia.to', 'rpc.axia.to']
-          : ['api.axia.to', 'rpc.axia.to', 'localhost', '127.0.0.1']
+          ? ['api.axia.to']
+          : ['api.axia.to', 'localhost', '127.0.0.1']
       )
     })
   ],
@@ -376,8 +376,8 @@ const uiConfig = {
       // Security: Compile-time injection of allowed RPC hosts
       '__ALLOWED_HOSTS__': JSON.stringify(
         isProduction
-          ? ['api.axia.to', 'rpc.axia.to']
-          : ['api.axia.to', 'rpc.axia.to', 'localhost', '127.0.0.1']
+          ? ['api.axia.to']
+          : ['api.axia.to', 'localhost', '127.0.0.1']
       )
     })
   ],
