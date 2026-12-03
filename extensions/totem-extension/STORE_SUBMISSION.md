@@ -117,7 +117,7 @@ Answers must match `PRIVACY.md` and `https://totem.ing/privacy`.
 |---|---|---|---|
 | Authentication info (seed/keys) | Stored **locally only** | Wallet function | No |
 | Personal communications | No | — | — |
-| Financial info (addresses, tx) | Addresses sent to Axia for portfolio/balance and transaction preparation | Wallet function | No |
+| Financial info (addresses, tx) | Addresses sent to Axia for portfolio/balance and transaction preparation; signed tx submitted via Axia | Wallet function; processed by Axia as the wallet backend | No |
 | Location | No | — | — |
 | Web history | No (content script doesn't read page content) | — | — |
 | User activity (opt-in telemetry) | **Only if user opts in** | Diagnostics | No |
@@ -139,6 +139,44 @@ patch so `https://totem.ing/privacy` carries the same statement before submittin
 metadata and may show an update notice. The Store build removes `update_url`,
 removes the `api.github.com` host permission, and compiles the update checker out
 (`STORE_BUILD=1`), so it never contacts GitHub.
+
+---
+
+## 4a. Axia dependency and data flow
+
+Axia is the wallet's current backend. A locally hosted Hawk node option is
+planned; when enabled, chain reads and transaction broadcast go to the user's
+node instead of Axia.
+
+- **Endpoints:** `https://api.axia.to` (REST/JSON-RPC) and
+  `wss://api.axia.to` (live events/balance stream). `rpc.axia.to` is a legacy
+  migration origin; the extension's primary path is `api.axia.to`.
+- **No account or secret:** the wallet uses Axia's public `totem-shared`
+  project. Public projects require no auth header, and no Axia project secret or
+  API key is embedded in the extension. The `x-api-key: totem-shared` value seen
+  on a few legacy wallet routes is the public project identifier, not a secret.
+- **Data sent:** wallet addresses/public keys (public chain identifiers) for
+  balance, portfolio/history and transaction preparation; signed transactions
+  for submission; request metadata such as project ID, method, timestamp,
+  outcome, IP address and user agent.
+- **Processing:** Axia uses this data to serve the wallet, enforce rate limits
+  and quotas, prevent abuse, and monitor reliability. Request logs are retained
+  for 7 days for standard projects (up to 1 year for Enterprise). Axia does not
+  sell data or use it for advertising or credit decisions. See
+  `https://axia.to/privacy`.
+- **Relationship:** Axia is the wallet's backend service. If Axia is a separate
+  legal entity from Totem Edge, name it as a service provider/recipient in the
+  policy and dashboard; if it is the same entity, state that explicitly.
+- **Telemetry:** `telemetry.axia.to` is opt-in, uses a strict allowlist, and
+  never includes addresses, keys, origins or IPs.
+- **Local node (planned):** users will be able to pair a self-hosted Hawk node
+  on `localhost:7789` and keep chain reads/broadcast on their own
+  infrastructure. The local node must expose RPC; the current recommended Hawk
+  profile is `megammr` (current UTXO + RPC + MCP). `mobile-utxo` is the
+  phone-embedded profile and, in the current tree, has no RPC/lookup/MCP — it is
+  not an extension backend unless/until RPC is added.
+- **Store build:** no GitHub update check; the `api.github.com` host permission
+  is removed.
 
 ---
 
@@ -167,8 +205,9 @@ Local wallet state: encrypted seed, connected sites, permissions, history, setti
 Keeps the service worker alive while a session is active (balance keepalive).
 
 ### Host permissions
-`api.axia.to` and `rpc.axia.to` are required for balance, portfolio, and
-transaction submission.
+`https://api.axia.to` and `wss://api.axia.to` are required for balance,
+portfolio, transaction preparation/submission, and live events. `rpc.axia.to`
+is a legacy migration origin; the extension's primary path is `api.axia.to`.
 `telemetry.axia.to` is used **only** for opt-in anonymous telemetry (default off),
 gated in `src/telemetry.ts`, with an allowlisted payload (version/event/timing/
 outcome; no addresses, keys, content, or origins). `api.coingecko.com` supplies
