@@ -1,6 +1,6 @@
 # Chrome Web Store Submission
 
-Current status: **v1.0.12 is built and published as a signed GitHub release; the Store bundle passes the dynamic-code/permission checks. Awaiting upload and submission in the Chrome Web Store Developer Dashboard.**
+Current status: **v1.0.33 is built. The Chrome Web Store artifact (`totem-extension-v1.0.33-store.zip`) passes the dynamic-code/permission checks and has no self-update channel. Awaiting upload and submission in the Chrome Web Store Developer Dashboard.**
 
 The extension is distributed **direct-download first** (GitHub Release → totem.ing)
 and **Chrome Web Store second**. Both paths use the same signing key and therefore
@@ -47,12 +47,21 @@ pnpm \
 
 # Build the extension
 cd extensions/totem-extension
-npm run build            # → dist/
+
+# Direct-download build: keeps update_url + GitHub update notices
+npm run build
+
+# Chrome Web Store build: strips update_url + api.github.com, disables the
+# GitHub update checker, then packages dist/
+npm run build:store
+npm run zip:store        # → totem-extension-v<version>-store.zip
+
 node verify-extension.js # structure + manifest + bundle-size checks
 ```
 
-The uploadable package is a **zip of `dist/`** (not the `.crx`). CI produces this
-automatically as `totem-extension.zip`.
+The uploadable Store package is `totem-extension-v<version>-store.zip`, a **zip of
+`dist/`** (not the `.crx`). `npm run zip:store` produces it. CI continues to
+produce the direct-download `totem-extension.zip` from the normal build.
 
 ---
 
@@ -121,6 +130,15 @@ was removed from the Store build. The production JS bundle is scanned for
 **Certifications** (must be true): no selling data, no unrelated purposes, no
 creditworthiness use. All hold.
 
+**Limited Use:** `PRIVACY.md` and `https://totem.ing/privacy` include the required
+affirmative statement that information received from Google APIs adheres to the
+Chrome Web Store User Data Policy, including the Limited Use requirements.
+
+**Update checks:** direct-download builds contact `api.github.com` for release
+metadata and may show an update notice. The Store build removes `update_url`,
+removes the `api.github.com` host permission, and compiles the update checker out
+(`STORE_BUILD=1`), so it never contacts GitHub.
+
 ---
 
 ## 5. Permission & CSP justifications
@@ -154,7 +172,9 @@ transaction submission.
 gated in `src/telemetry.ts`, with an allowlisted payload (version/event/timing/
 outcome; no addresses, keys, content, or origins). `api.coingecko.com` supplies
 the MIN price. `ipfs.io` resolves token/NFT artwork. Self-hosted node origins
-are requested at runtime through `optional_host_permissions`.
+are requested at runtime through `optional_host_permissions`. The Store manifest
+does **not** include `api.github.com`; that permission exists only in the
+direct-download build for update notices.
 
 ### CSP: `'wasm-unsafe-eval'`
 Required for the bundled Totem WebAssembly cryptographic core (SHA3/WOTS). No
@@ -186,9 +206,12 @@ It triggers `.github/workflows/build-extension.yml`, which:
 
 ```bash
 # 1. bump version, commit, tag
-git tag extension-v1.0.12 && git push origin extension-v1.0.12
+git tag extension-v1.0.33 && git push origin extension-v1.0.33
 # 2. publish a Release from that tag (this is the approval step)
 ```
+
+The Store zip is built locally with `npm run build:store && npm run zip:store`;
+the GitHub Release path is for direct downloads and enterprise policy.
 
 For the Store, upload the **zip** via the Developer Dashboard. For direct
 download and enterprise policy, the Release supplies the zip, crx, and xml.
@@ -198,18 +221,18 @@ download and enterprise policy, the Release supplies the zip, crx, and xml.
 ## 8. Pre-submission checklist
 
 - [x] `EXTENSION_CRX_KEY` secret set (stable extension ID)
-- [x] Version bumped in `manifest.json` + `package.json` (1.0.12)
-- [x] `npm run build` + `node verify-extension.js` pass
+- [x] Version bumped in `manifest.json` + `package.json` (1.0.33)
+- [x] `npm run build:store` + `npm run zip:store` pass
+- [x] Store manifest has no `update_url` and no `api.github.com` permission
 - [x] Production bundle scan: no `new Function`, `eval`, `return require`, or `importScripts`
-- [x] Extension tests pass (88 tests + verification binding)
+- [x] Extension tests pass (104 tests + verification binding)
 - [x] Store listing assets produced (screenshots, promo tiles, descriptions)
 - [x] Privacy questionnaire answers match `PRIVACY.md` / `/privacy`
+- [x] `https://totem.ing/privacy` reachable and includes the Limited Use statement
+- [x] Support contact reachable (`support@totem.ing`)
 - [ ] Permission + CSP justifications pasted in Dashboard
-- [ ] `https://totem.ing/privacy` reachable (Store requires a live policy URL)
-- [ ] Support contact reachable (`support@totem.ing`)
-- [x] `extension-v1.0.12` tagged and signed Release published
-  - https://github.com/Totem-Edge/totem-sdk/releases/tag/extension-v1.0.12
-- [ ] Zip uploaded to the Developer Dashboard
+- [ ] `extension-v1.0.33` tagged and signed Release published (direct-download path)
+- [ ] Store zip uploaded to the Developer Dashboard
 - [ ] Store listing reviewed and submitted for Chrome Web Store review
 
 ## 9. Dashboard-only submission steps
@@ -217,7 +240,7 @@ download and enterprise policy, the Release supplies the zip, crx, and xml.
 These require the Chrome Web Store developer account that owns the Totem item:
 
 1. Open the Developer Dashboard and select (or create) the Totem item.
-2. Upload `totem-extension-v1.0.12.zip` from the release above.
+2. Upload `totem-extension-v1.0.33-store.zip` from `npm run zip:store`.
 3. Set the listing fields and upload the assets from section 3.
 4. Complete the privacy practices questionnaire and paste the permission/CSP
    justifications from section 5.

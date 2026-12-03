@@ -1,11 +1,13 @@
 # Privacy Policy — Totem Extension
 
+Last updated: 3 December 2026
+
 ## Data Collection
 
 The Totem Extension collects minimal data necessary for wallet operation:
 
 ### Collected (always)
-- **Wallet addresses** — stored locally in `chrome.storage.local`. Addresses are sent to the Axia API for portfolio/balance queries and transaction preparation. They are not sold or shared with unrelated third parties.
+- **Wallet addresses** — stored locally in `chrome.storage.local`. Addresses are sent to the Axia API for portfolio/balance queries, transaction preparation and transaction submission. They are not sold or shared with unrelated third parties.
 - **Encrypted seed phrase** — stored locally in `chrome.storage.local`. Never transmitted. Encrypted with a user-chosen password using AES-256-GCM.
 
 ### Collected (with consent)
@@ -20,6 +22,7 @@ The extension makes requests to:
 - `api.coingecko.com` — MINIMA price ticker for fiat display in the wallet UI.
 - `http://localhost:7789` / `http://127.0.0.1:7789` — optional local Axia/Hawk pairing endpoint.
 - `ipfs.io` — IPFS gateway for token image loading.
+- `api.github.com` — release metadata used for update notices in **direct-download** builds only. The Chrome Web Store build uses the Store's update mechanism and does not contact GitHub.
 
 ### Telemetry details
 Telemetry is **strictly opt-in** (default off). When enabled, the telemetry payload is a JSON POST containing only the allowlisted fields defined in `src/telemetry.ts`:
@@ -40,6 +43,10 @@ Totem Extension never collects:
 
 ### Third-party sharing
 No user data is sold or shared with third parties. Network requests are limited to the services listed above, all of which are required for wallet functionality.
+
+### Chrome Web Store Limited Use
+
+The use of information received from Google APIs will adhere to the Chrome Web Store User Data Policy, including the Limited Use requirements.
 
 ### Data retention
 - Wallet data persists in `chrome.storage.local` until the user removes the extension or explicitly clears wallet data.

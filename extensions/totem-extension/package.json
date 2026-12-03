@@ -1,7 +1,7 @@
 {
   "name": "totem-extension",
-  "version": "1.0.32",
-  "description": "Totem browser extension — quantum-resistant wallet for the Minima network",
+  "version": "1.0.33",
+  "description": "Totem browser extension \u2014 quantum-resistant wallet for the Minima network",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Totem-Edge/totem-sdk.git",
@@ -32,12 +32,12 @@
   ],
   "scripts": {
     "build": "npm run build:artifact",
-    "build:artifact": "rm -rf dist && NODE_ENV=production WOTS_PARAMSET=v2-spec webpack --mode=production && echo '✅ Production artifact built - ready for distribution'",
+    "build:artifact": "rm -rf dist && NODE_ENV=production WOTS_PARAMSET=v2-spec webpack --mode=production && echo '\u2705 Production artifact built - ready for distribution'",
     "dev": "NODE_ENV=development WOTS_PARAMSET=v2-spec DESIGNER_MODE=true webpack --mode=development --watch",
     "dev:ui": "NODE_ENV=development DESIGNER_MODE=true vite --config vite.dev.config.ts",
-    "test": "jest test/precision.test.ts test/wots-signing.test.ts test/golden-vectors.test.ts test/signtoken.test.ts test/typed-storage.test.ts test/update-check.test.ts test/minimanode-links.test.ts && npm run test:verify-binding",
+    "test": "jest test/precision.test.ts test/wots-signing.test.ts test/golden-vectors.test.ts test/signtoken.test.ts test/typed-storage.test.ts test/vault-kdf.test.ts test/update-check.test.ts test/minimanode-links.test.ts && npm run test:verify-binding",
     "test:verify-binding": "node --test test/totem-verify-v41-binding.test.mjs",
-    "test:unit": "jest test/precision.test.ts test/wots-signing.test.ts test/golden-vectors.test.ts test/signtoken.test.ts test/typed-storage.test.ts test/update-check.test.ts test/minimanode-links.test.ts --verbose",
+    "test:unit": "jest test/precision.test.ts test/wots-signing.test.ts test/golden-vectors.test.ts test/signtoken.test.ts test/typed-storage.test.ts test/vault-kdf.test.ts test/update-check.test.ts test/minimanode-links.test.ts --verbose",
     "test:integration": "jest test/transaction-flow.integration.test.ts --verbose",
     "test:all": "jest --coverage --verbose",
     "test:watch": "jest --watch",
@@ -52,7 +52,9 @@
     "test:e2e:recovery": "npx playwright test service-worker-recovery",
     "manifest:key": "node scripts/set-manifest-key.js",
     "manifest:key:id": "node scripts/print-extension-id.js",
-    "clean": "rm -rf dist"
+    "clean": "rm -rf dist",
+    "build:store": "rm -rf dist && NODE_ENV=production WOTS_PARAMSET=v2-spec STORE_BUILD=1 webpack --mode=production && node scripts/strip-store-manifest.js && echo '\u2705 Chrome Web Store artifact built'",
+    "zip:store": "cd dist && rm -f ../totem-extension-store.zip && zip -qr ../totem-extension-store.zip . && cd .. && cp totem-extension-store.zip totem-extension-v$(node -p \"require('./manifest.json').version\")-store.zip && echo '\u2705 Store zip built'"
   },
   "dependencies": {
     "@noble/ed25519": "^3.2.0",

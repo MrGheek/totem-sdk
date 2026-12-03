@@ -15,10 +15,20 @@ export const UPDATE_ANNOUNCEMENT_ID = -1001;
 export const EXTENSION_UPDATE_STORAGE_KEY = 'totem_extension_update';
 export const UPDATE_CHECK_INTERVAL_MINUTES = 360;
 
-const RELEASE_API =
-  'https://api.github.com/repos/Totem-Edge/totem-sdk/releases/tags/extension-latest';
-const DOWNLOAD_URL =
-  'https://github.com/Totem-Edge/totem-sdk/releases/download/extension-latest/totem-extension.zip';
+declare const __STORE_BUILD__: boolean;
+/**
+ * The Chrome Web Store build must not check or advertise a self-hosted update
+ * channel. The store handles updates; the GitHub check remains available in
+ * direct-download builds only.
+ */
+const STORE_BUILD = typeof __STORE_BUILD__ !== 'undefined' && __STORE_BUILD__ === true;
+
+const RELEASE_API = STORE_BUILD
+  ? ''
+  : 'https://api.github.com/repos/Totem-Edge/totem-sdk/releases/tags/extension-latest';
+const DOWNLOAD_URL = STORE_BUILD
+  ? ''
+  : 'https://github.com/Totem-Edge/totem-sdk/releases/download/extension-latest/totem-extension.zip';
 
 interface ExtensionUpdateState {
   latestVersion: string;
@@ -80,6 +90,7 @@ async function readUpdateState(): Promise<ExtensionUpdateState | null> {
 }
 
 export async function checkForExtensionUpdate(force = false): Promise<ExtensionUpdateState | null> {
+  if (STORE_BUILD) return null;
   const currentVersion = chrome.runtime.getManifest().version;
   const cached = await readUpdateState();
   const cacheApplies =
@@ -112,6 +123,7 @@ export async function checkForExtensionUpdate(force = false): Promise<ExtensionU
 }
 
 export async function getUpdateAnnouncement(): Promise<Announcement | null> {
+  if (STORE_BUILD) return null;
   const state = await readUpdateState();
   if (!state) return null;
   const currentVersion = chrome.runtime.getManifest().version;

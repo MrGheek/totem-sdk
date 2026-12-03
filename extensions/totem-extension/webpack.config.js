@@ -274,6 +274,9 @@ const backgroundConfig = {
       // Production builds = false (always connects to api.axia.to)
       // Dev builds = true only when DESIGNER_MODE env var is set
       '__DESIGNER_MODE__': JSON.stringify(DESIGNER_MODE),
+      // Chrome Web Store builds use the store updater and must not call
+      // GitHub's release API. Direct-download builds keep the checker.
+      '__STORE_BUILD__': JSON.stringify(process.env.STORE_BUILD === '1'),
       
       // Security: Compile-time injection of allowed RPC hosts
       '__ALLOWED_HOSTS__': JSON.stringify(
@@ -366,6 +369,9 @@ const uiConfig = {
       // Production builds = false (always connects to api.axia.to)
       // Dev builds = true only when DESIGNER_MODE env var is set
       '__DESIGNER_MODE__': JSON.stringify(DESIGNER_MODE),
+      // Chrome Web Store builds use the store updater and must not call
+      // GitHub's release API. Direct-download builds keep the checker.
+      '__STORE_BUILD__': JSON.stringify(process.env.STORE_BUILD === '1'),
       
       // Security: Compile-time injection of allowed RPC hosts
       '__ALLOWED_HOSTS__': JSON.stringify(
