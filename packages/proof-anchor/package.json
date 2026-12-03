@@ -32,7 +32,8 @@
     "@totemsdk/chain-provider": "workspace:^",
     "@totemsdk/core": "workspace:^",
     "@totemsdk/proof": "workspace:^",
-    "@totemsdk/storage": "workspace:^"
+    "@totemsdk/storage": "workspace:^",
+    "@totemsdk/tx-builder": "workspace:^"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

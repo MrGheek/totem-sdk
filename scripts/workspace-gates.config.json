@@ -925,7 +925,7 @@
         "classification": "non-custodial",
         "reason": "library \u2014 coordinates anchoring; holds no on-chain value itself"
       },
-      "supportReason": "P0 proof-anchor contracts: anchor intent/record status, memory journal, provider boundary; durable storage and native/hosted adapters land in P1/P2",
+      "supportReason": "P0/P1/P2 anchoring: durable CAS journal/outbox, native tx-builder+chain-provider provider, Integritas adapter, finality/reorg and 21 lifecycle tests; live-node/testnet conformance and audit remain P6",
       "evidence": "packages/proof-anchor/README.md"
     }
   }

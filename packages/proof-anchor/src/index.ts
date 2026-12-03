@@ -36,3 +36,7 @@ export { createMemoryAnchorJournal } from './memory-journal.js';
 export { createDurableAnchorJournal } from './durable-journal.js';
 export type { AnchorJournalRecovery, DurableAnchorJournal, DurableAnchorJournalOptions } from './durable-journal.js';
 export { AnchorService } from './service.js';
+export { createNativeNodeAnchorProvider } from './providers/native-node.js';
+export type { NativeNodeAnchorConfig } from './providers/native-node.js';
+export { createIntegritasAnchorProvider } from './providers/integritas.js';
+export type { IntegritasAnchorConfig } from './providers/integritas.js';

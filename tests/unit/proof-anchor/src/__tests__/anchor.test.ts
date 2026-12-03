@@ -6,6 +6,8 @@ import { createProof, createAnchorCommitment, signProof } from '@totemsdk/proof'
 import {
   AnchorService,
   createAnchorIntent,
+  createIntegritasAnchorProvider,
+  createNativeNodeAnchorProvider,
   createDurableAnchorJournal,
   createMemoryAnchorJournal,
   type AnchorCheck,
@@ -297,5 +299,124 @@ describe('exactly-once submission outbox', () => {
 
     const resolved = await service.reconcile(draft.anchorId);
     expect(resolved.status).toBe('confirmed');
+  });
+});
+
+
+describe('Integritas anchor adapter', () => {
+  const proofProvider = {
+    capabilities: ['hash:stamp', 'hash:check', 'hash:verify'],
+    stampHash: async () => ({ ok: true, data: { txId: 'tx-integritas-1' } }),
+    checkHash: async () => ({ ok: true, data: { txId: 'tx-integritas-1' } }),
+    verifyHash: async () => ({ valid: true, data: { txId: 'tx-integritas-1', timestamp: 4_000 } }),
+  };
+
+  it('maps stampHash to an anchor submission', async () => {
+    const provider = createIntegritasAnchorProvider({ provider: proofProvider as never, explorerUrl: 'https://explorer/tx/{txId}' });
+    const intent = createAnchorIntent(SIGNED, 'integritas');
+    const submission = await provider.submit(intent);
+    expect(submission.txId).toBe('tx-integritas-1');
+    expect(submission.explorerUrl).toContain('tx-integritas-1');
+    expect(submission.anchorRef?.hash).toBe(intent.commitment);
+  });
+
+  it('maps verifyHash to confirmation and verification', async () => {
+    const provider = createIntegritasAnchorProvider({ provider: proofProvider as never });
+    const intent = createAnchorIntent(SIGNED, 'integritas');
+    const record: AnchorRecord = {
+      anchorId: intent.anchorId,
+      proofId: intent.proofId,
+      commitment: intent.commitment,
+      provider: 'integritas',
+      chainId: intent.chainId,
+      port: intent.port,
+      idempotencyKey: intent.idempotencyKey,
+      status: 'submitted',
+      createdAt: 1_000,
+      attempts: 1,
+      txId: 'tx-integritas-1',
+    };
+    const check = await provider.check(record);
+    expect(check.status).toBe('confirmed');
+    expect(check.txId).toBe('tx-integritas-1');
+
+    const verified = await provider.verify({ ...record, status: 'confirmed' });
+    expect(verified.valid).toBe(true);
+    expect(verified.commitmentMatches).toBe(true);
+  });
+
+  it('resolves an ambiguous intent through checkHash', async () => {
+    const provider = createIntegritasAnchorProvider({ provider: proofProvider as never });
+    const intent = createAnchorIntent(SIGNED, 'integritas');
+    const check = await provider.checkIntent?.(intent);
+    expect(check?.txId).toBe('tx-integritas-1');
+  });
+});
+
+
+describe('native node anchor adapter', () => {
+  const chain = {
+    getCoins: async () => [],
+    getTip: async () => ({ block: 12, hash: 'tip' }),
+    getTransaction: async (txId: string) => ({
+      txpowid: txId,
+      block: 10,
+      inputs: [],
+      outputs: [
+        {
+          address: 'MxAnchor',
+          amount: '0.001',
+          state: [{ port: 0, value: createAnchorCommitment(SIGNED), type: 'hex' }],
+        },
+      ],
+    }),
+    submitTransaction: async () => ({ success: true, txpowid: 'tx-native-1' }),
+  };
+  const provider = createNativeNodeAnchorProvider({
+    provider: chain as never,
+    ownerAddresses: ['MxOwner'],
+    ownerPublicKey: '0x' + '11'.repeat(32),
+    signer: { sign: async () => ({ wotsData: { proofs: [] } as never }) },
+  });
+
+  const intent = createAnchorIntent(SIGNED, 'minima-node');
+  const base: AnchorRecord = {
+    anchorId: intent.anchorId,
+    proofId: intent.proofId,
+    commitment: intent.commitment,
+    provider: 'minima-node',
+    chainId: intent.chainId,
+    port: intent.port,
+    idempotencyKey: intent.idempotencyKey,
+    status: 'submitted',
+    createdAt: 1_000,
+    attempts: 1,
+    txId: 'tx-native-1',
+  };
+
+  it('confirms only at the configured depth', async () => {
+    const check = await provider.check(base);
+    expect(check.status).toBe('confirmed');
+    expect(check.confirmations).toBe(3);
+    const early = await provider.check(base, { minConfirmations: 4, timeoutMs: 1_000, reorgWindowBlocks: 20 });
+    expect(early.status).toBe('pending');
+  });
+
+  it('verifies the commitment in the transaction state output', async () => {
+    const verified = await provider.verify({ ...base, status: 'confirmed' });
+    expect(verified.valid).toBe(true);
+    expect(verified.commitmentMatches).toBe(true);
+  });
+
+  it('reports a reorg when a confirmed transaction disappears', async () => {
+    const gone = { ...chain, getTransaction: async () => null };
+    const reorgProvider = createNativeNodeAnchorProvider({
+      provider: gone as never,
+      ownerAddresses: ['MxOwner'],
+      ownerPublicKey: '0x' + '11'.repeat(32),
+      signer: { sign: async () => ({ wotsData: { proofs: [] } as never }) },
+    });
+    const check = await reorgProvider.check({ ...base, status: 'confirmed' });
+    expect(check.status).toBe('reorged');
   });
 });
