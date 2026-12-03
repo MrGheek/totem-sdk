@@ -58,6 +58,8 @@ export interface AnchorIntent {
   amount?: string;
   /** Stable key: commitment + provider + chain + caller scope. */
   idempotencyKey: string;
+  /** Present when this anchor commits a Merkle batch root. */
+  batch?: AnchorBatch;
   createdAt: number;
   expiresAt?: number;
 }
@@ -72,6 +74,9 @@ export interface AnchorRecord {
   idempotencyKey: string;
   status: AnchorStatus;
   createdAt: number;
+  batchId?: string;
+  root?: string;
+  leafCount?: number;
   txId?: string;
   block?: number;
   confirmations?: number;
@@ -154,6 +159,36 @@ export interface AnchorJournal {
   release(anchorId: string): Promise<void>;
   /** Repair indexes / expire stale leases after a crash. */
   recover?(now?: number): Promise<unknown>;
+}
+
+export interface AnchorBatchLeaf {
+  anchorId: string;
+  proofId: string;
+  commitment: string;
+  digest: string;
+}
+
+export interface AnchorBatchProofStep {
+  hash: string;
+  position: 'left' | 'right';
+}
+
+export interface AnchorBatchProof {
+  proofId: string;
+  leaf: AnchorBatchLeaf;
+  siblings: AnchorBatchProofStep[];
+  valid: boolean;
+}
+
+export interface AnchorBatch {
+  batchId: string;
+  root: string;
+  leaves: AnchorBatchLeaf[];
+  proofs: AnchorBatchProof[];
+  provider: string;
+  chainId: string;
+  port: number;
+  createdAt: number;
 }
 
 export interface AnchorServiceOptions {
