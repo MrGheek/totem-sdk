@@ -82,3 +82,15 @@ const provider = createIntegritasAnchorProvider({
 ```
 
 `stampHash` → submission, `verifyHash` → confirmation, `checkHash` → ambiguous-submission reconciliation. Integritas does not report confirmation depth, so `confirmations` is only set when the API returns it.
+
+## Batch anchors
+
+```ts
+const batch = createAnchorBatch(proofs, 'minima-node');
+const { record } = await service.createBatch(proofs);
+await service.submit(record.anchorId);
+
+verifyAnchorBatchInclusion(batch, proof.proofId);
+```
+
+One root is submitted; each proof keeps a Merkle inclusion path. Leaves are canonically sorted by `proofId`, duplicate proofs are rejected, and only the root goes on-chain. Batch size/payload limits and provider batch conformance are not yet enforced.

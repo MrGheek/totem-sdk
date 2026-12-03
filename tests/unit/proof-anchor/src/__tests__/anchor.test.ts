@@ -8,6 +8,8 @@ import {
   createAnchorIntent,
   createIntegritasAnchorProvider,
   createNativeNodeAnchorProvider,
+  createAnchorBatch,
+  verifyAnchorBatchInclusion,
   createDurableAnchorJournal,
   createMemoryAnchorJournal,
   type AnchorCheck,
@@ -418,5 +420,54 @@ describe('native node anchor adapter', () => {
     });
     const check = await reorgProvider.check({ ...base, status: 'confirmed' });
     expect(check.status).toBe('reorged');
+  });
+});
+
+
+describe('batch anchoring', () => {
+  const proofs = [0, 1, 2].map((index) =>
+    signProof(
+      createProof({
+        kind: 'attestation',
+        subject: { id: `totem:subject:batch-${index}`, kind: 'device' },
+        issuer: 'MxIssuer',
+        issuedAt: 1_000,
+      }),
+      seed(2),
+      index,
+    ),
+  );
+
+  it('builds a deterministic root and verifies every inclusion path', () => {
+    const batch = createAnchorBatch(proofs, 'fake');
+    expect(batch.leaves).toHaveLength(3);
+    expect(batch.root).toMatch(/^[0-9a-f]{64}$/);
+    for (const proof of proofs) {
+      expect(verifyAnchorBatchInclusion(batch, proof.proofId)).toBe(true);
+    }
+    const again = createAnchorBatch([...proofs].reverse(), 'fake');
+    expect(again.root).toBe(batch.root);
+  });
+
+  it('rejects a changed commitment or a duplicate proof', () => {
+    const batch = createAnchorBatch(proofs, 'fake');
+    const leaf = batch.leaves[0]!;
+    expect(verifyAnchorBatchInclusion(batch, leaf.proofId, 'f'.repeat(64))).toBe(false);
+    expect(() => createAnchorBatch([proofs[0]!, proofs[0]!], 'fake')).toThrow(/duplicate/);
+  });
+
+  it('anchors the batch root once and records its leaf count', async () => {
+    const journal = createDurableAnchorJournal(new MemoryStore(), { requireAckMode: 'volatile' });
+    const provider = new FakeProvider();
+    const service = new AnchorService({ provider, journal });
+    const { batch, record } = await service.createBatch(proofs);
+    expect(record.batchId).toBe(batch.batchId);
+    expect(record.leafCount).toBe(3);
+    const submitted = await service.submit(record.anchorId);
+    expect(submitted.status).toBe('submitted');
+    expect(provider.submitCalls).toBe(1);
+    for (const proof of proofs) {
+      expect(verifyAnchorBatchInclusion(batch, proof.proofId)).toBe(true);
+    }
   });
 });

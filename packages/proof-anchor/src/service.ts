@@ -1,7 +1,9 @@
 import { createAnchorCommitment, verifyProof } from '@totemsdk/proof';
 import { createAnchorIntent } from './intent.js';
+import { createAnchorBatch, createAnchorBatchIntent } from './batch.js';
 import {
   DEFAULT_FINALITY,
+  type AnchorBatch,
   type AnchorCreateOptions,
   type AnchorIntent,
   type AnchorJournal,
@@ -68,6 +70,37 @@ export class AnchorService {
     await this.journal.saveIntent(intent);
     await this.journal.saveRecord(record);
     return record;
+  }
+
+  async createBatch(
+    proofs: Parameters<typeof createAnchorBatch>[0],
+    options: AnchorCreateOptions = {},
+  ): Promise<{ batch: AnchorBatch; record: AnchorRecord }> {
+    const batch = createAnchorBatch(proofs, this.provider.id, { ...this.defaults, ...options });
+    const intent = createAnchorBatchIntent(batch, { ...this.defaults, ...options });
+    const existing = await this.journal.getByIdempotencyKey(intent.idempotencyKey);
+    if (existing) {
+      const existingIntent = await this.journal.getIntent(existing.anchorId);
+      return { batch: existingIntent?.batch ?? batch, record: existing };
+    }
+    const record: AnchorRecord = {
+      anchorId: intent.anchorId,
+      proofId: intent.proofId,
+      commitment: intent.commitment,
+      provider: intent.provider,
+      chainId: intent.chainId,
+      port: intent.port,
+      idempotencyKey: intent.idempotencyKey,
+      status: 'draft',
+      createdAt: this.now(),
+      batchId: batch.batchId,
+      root: batch.root,
+      leafCount: batch.leaves.length,
+      attempts: 0,
+    };
+    await this.journal.saveIntent(intent);
+    await this.journal.saveRecord(record);
+    return { batch, record };
   }
 
   async submit(anchorId: string): Promise<AnchorRecord> {
