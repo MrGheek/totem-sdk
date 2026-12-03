@@ -10,7 +10,13 @@
 
 import * as proofModule from '@totemsdk/proof';
 import type { SignedProof } from '@totemsdk/proof';
-import type { ProofGraph, ProofGraphVerifyResult } from './types.js';
+import type {
+  AnchorVerificationInput,
+  AnchorVerifier,
+  ProofGraph,
+  ProofGraphAnchorVerifyResult,
+  ProofGraphVerifyResult,
+} from './types.js';
 
 /**
  * Verify every proof node stored in the graph.
@@ -47,4 +53,50 @@ export function verifyProofGraph(
  */
 export function verifyGraphProofs(graph: ProofGraph): string[] {
   return verifyProofGraph(graph).invalidProofs;
+}
+
+/**
+ * Verify anchor nodes through an injected chain/provider verifier.
+ *
+ * proofgraph never calls a chain itself. Without this verifier, an anchor is
+ * only structural metadata and must not be reported as chain-confirmed.
+ */
+export async function verifyProofGraphAnchors(
+  graph: ProofGraph,
+  verifier: AnchorVerifier,
+  options: { requireTxId?: boolean } = {},
+): Promise<ProofGraphAnchorVerifyResult> {
+  const invalidAnchors: string[] = [];
+  let checked = 0;
+  let skipped = 0;
+  for (const node of graph.nodes) {
+    if (node.type !== 'anchor') continue;
+    const data = { hash: node.refId, ...(node.data ?? {}) } as AnchorVerificationInput;
+    if (options.requireTxId !== false && !data.txId) {
+      skipped += 1;
+      continue;
+    }
+    checked += 1;
+    try {
+      const result = await verifier.verify(data);
+      if (!result.valid) invalidAnchors.push(node.refId);
+    } catch {
+      invalidAnchors.push(node.refId);
+    }
+  }
+  return { checked, valid: invalidAnchors.length === 0, invalidAnchors, skipped };
+}
+
+export async function verifyProofGraphWithAnchors(
+  graph: ProofGraph,
+  verifier: AnchorVerifier,
+  options?: { requireTxId?: boolean },
+): Promise<ProofGraphVerifyResult> {
+  const proofs = verifyProofGraph(graph);
+  const anchors = await verifyProofGraphAnchors(graph, verifier, options);
+  return {
+    ...proofs,
+    valid: proofs.valid && anchors.valid,
+    anchors,
+  };
 }

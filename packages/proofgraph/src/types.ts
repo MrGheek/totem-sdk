@@ -68,6 +68,43 @@ export interface ProofGraphVerifyResult {
   valid: boolean;
   invalidProofs: string[];
   reason?: string;
+  /** Anchor verification is only reported when an AnchorVerifier is supplied. */
+  anchors?: ProofGraphAnchorVerifyResult;
+}
+
+export type ProofGraphAnchorStatus =
+  | 'unconfirmed'
+  | 'pending'
+  | 'confirmed'
+  | 'failed'
+  | 'reorged'
+  | 'ambiguous';
+
+export interface ProofGraphAnchorVerifyResult {
+  checked: number;
+  valid: boolean;
+  invalidAnchors: string[];
+  skipped: number;
+};
+
+export interface AnchorVerificationInput {
+  hash: string;
+  provider?: string;
+  txId?: string;
+  status?: ProofGraphAnchorStatus;
+  chainId?: string;
+  block?: number;
+  confirmations?: number;
+  confirmedAt?: number;
+  [key: string]: unknown;
+}
+
+export interface AnchorVerifier {
+  verify(anchor: AnchorVerificationInput): Promise<{
+    valid: boolean;
+    status?: ProofGraphAnchorStatus;
+    reason?: string;
+  }>;
 }
 
 /**
@@ -86,7 +123,12 @@ export interface AnchorInput {
   hash: string;
   provider?: string;
   txId?: string;
+  status?: ProofGraphAnchorStatus;
+  chainId?: string;
+  block?: number;
+  confirmations?: number;
   confirmedAt?: number;
+  error?: { code: string; message: string };
   metadata?: Record<string, unknown>;
   proofId?: string;
 }
