@@ -50,7 +50,19 @@ node scripts/check-wiring.mjs            # violations only, exit 1 if any
 ```
 
 Exit codes: `0` pass or report, `1` unwired controls, `2` allowlist or usage
-error. Both modes are deterministic and run in about two seconds.
+error. See also the type-contract gate below. Both modes are deterministic and
+run in about two seconds.
+
+## What this gate cannot see
+
+The gate proves a control is **constructed**. It cannot prove the public type
+surface **exposes** it: `ReplicatedManifestStore` was constructed by
+`HyperbeeDistributedIndex.manifests()` while `openPearReplicatedIndex` declared
+its return type as `DistributedIndex`, so an embedder following the documented
+entry could not call the accessor without a cast. Every runtime test passed.
+
+`tests/typecheck/` holds compile-time fixtures for contracts like this;
+`npm run validate:types` compiles them, and CI runs it next to this gate.
 
 `--report` prints every declared symbol with its call/construction/supply
 sites, whether it is wired, allowlisted or failing, plus in-module-only call

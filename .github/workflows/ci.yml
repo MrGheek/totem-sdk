@@ -197,6 +197,8 @@ jobs:
         run: node scripts/verify-invariants.mjs --strict
       - name: Audit ledger gate — findings schema, ids, probes, fix commits
         run: node scripts/audit-ledger.mjs
+      - name: Type-contract gate — public signatures keep wired controls reachable
+        run: npx tsc --noEmit -p tests/typecheck/tsconfig.json
       - name: Node-syntax gate — emitted scripts are node-canonical (RFC-048 L4)
         run: |
           for p in core kissvm statechain omnia omnia-factory omnia-vtxo; do (cd "packages/$p" && npx tsc); done

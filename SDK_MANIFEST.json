@@ -2559,7 +2559,7 @@
     {
       "name": "@totemsdk/proof-anchor",
       "version": "0.1.0",
-      "description": "Durable proof anchoring \u2014 intents, anchor status journal and provider adapters for hosted and native Minima backends",
+      "description": "Durable proof anchoring \u2014 intents, status journal, native-node and Integritas providers",
       "domain": "verifiable-claims",
       "keywords": [
         "proof",
@@ -2573,12 +2573,13 @@
         "@totemsdk/chain-provider": "^0.6.0",
         "@totemsdk/core": "^1.8.0",
         "@totemsdk/proof": "^1.0.4",
-        "@totemsdk/storage": "^0.4.0"
+        "@totemsdk/storage": "^0.4.0",
+        "@totemsdk/tx-builder": "^0.4.0"
       },
       "exports": {
         ".": "dist/index.{js,d.ts}"
       },
-      "exportsDescription": "AnchorService, AnchorIntent, AnchorRecord, AnchorProvider, AnchorJournal, PROOF_ANCHOR_PORT",
+      "exportsDescription": "AnchorService, AnchorIntent, AnchorRecord, AnchorProvider, AnchorJournal, native/Integritas providers, PROOF_ANCHOR_PORT",
       "custody": {
         "classification": "non-custodial",
         "reason": "library \u2014 coordinates anchoring; holds no on-chain value itself"

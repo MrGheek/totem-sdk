@@ -213,6 +213,36 @@ jobs:
           echo "--- SHA256SUMS.txt ---"
           cat "$OUT/SHA256SUMS.txt"
 
+      # The Chrome Web Store build is a separate artifact: no update_url, no
+      # api.github.com permission, and the GitHub update checker compiled out.
+      # Build it after the signed direct-download artifacts so dist/ can be
+      # overwritten safely.
+      - name: Build Chrome Web Store artifact
+        run: |
+          set -euo pipefail
+          cd extensions/totem-extension
+          VERSION="${{ steps.version.outputs.value }}"
+          OUT="$GITHUB_WORKSPACE"
+
+          npm run build:store
+          npm run zip:store
+
+          STORE_ZIP="totem-extension-v${VERSION}-store.zip"
+          cp "$STORE_ZIP" "$OUT/"
+
+          unzip -p "$STORE_ZIP" manifest.json > "$RUNNER_TEMP/store-manifest.json"
+          node -e '
+            const fs = require("fs");
+            const m = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            if (m.update_url) throw new Error("store manifest still has update_url");
+            if ((m.host_permissions || []).includes("https://api.github.com/*")) {
+              throw new Error("store manifest still requests api.github.com");
+            }
+            console.log(`store manifest ok: v${m.version}, ${m.host_permissions.length} host permissions`);
+          ' "$RUNNER_TEMP/store-manifest.json"
+
+          ( cd "$OUT" && sha256sum "$STORE_ZIP" >> SHA256SUMS.txt )
+
       - name: Upload build artifacts
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:

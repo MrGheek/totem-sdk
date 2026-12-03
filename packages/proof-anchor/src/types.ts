@@ -33,7 +33,14 @@ export const DEFAULT_FINALITY: FinalityPolicy = {
   reorgWindowBlocks: 20,
 };
 
-export type AnchorStatus = 'draft' | 'submitted' | 'confirmed' | 'failed' | 'reorged';
+export type AnchorStatus =
+  | 'draft'
+  | 'submitting'
+  | 'submitted'
+  | 'confirmed'
+  | 'failed'
+  | 'ambiguous'
+  | 'reorged';
 
 export interface AnchorError {
   code: string;
@@ -64,12 +71,15 @@ export interface AnchorRecord {
   port: number;
   idempotencyKey: string;
   status: AnchorStatus;
+  createdAt: number;
   txId?: string;
   block?: number;
   confirmations?: number;
   explorerUrl?: string;
   anchorRef?: AnchorRef;
   attempts: number;
+  submissionWorker?: string;
+  submissionLeaseUntil?: number;
   submittedAt?: number;
   confirmedAt?: number;
   lastCheckedAt?: number;
@@ -121,6 +131,8 @@ export interface AnchorProvider {
   submit(intent: AnchorIntent): Promise<AnchorSubmission>;
   check(record: AnchorRecord, finality?: FinalityPolicy): Promise<AnchorCheck>;
   verify(record: AnchorRecord): Promise<AnchorVerification>;
+  /** Resolve a submission whose outcome is unknown (crash/timeout) without a txId. */
+  checkIntent?(intent: AnchorIntent): Promise<AnchorCheck | null>;
 }
 
 /**
@@ -133,10 +145,15 @@ export interface AnchorJournal {
   saveRecord(record: AnchorRecord): Promise<void>;
   getRecord(anchorId: string): Promise<AnchorRecord | null>;
   getByProofId(proofId: string): Promise<AnchorRecord | null>;
+  getByIdempotencyKey(idempotencyKey: string): Promise<AnchorRecord | null>;
   listByStatus(status: AnchorStatus, limit?: number): Promise<AnchorRecord[]>;
   /** Lease the oldest draft/submitted record for a worker. */
   claimNext(workerId: string, leaseMs: number, now?: number): Promise<AnchorRecord | null>;
+  /** Atomically move a draft/failed record to `submitting` before provider I/O. */
+  claimSubmission(anchorId: string, workerId: string, leaseMs: number, now?: number): Promise<AnchorRecord | null>;
   release(anchorId: string): Promise<void>;
+  /** Repair indexes / expire stale leases after a crash. */
+  recover?(now?: number): Promise<unknown>;
 }
 
 export interface AnchorServiceOptions {
@@ -147,6 +164,9 @@ export interface AnchorServiceOptions {
   address?: string;
   amount?: string;
   finality?: FinalityPolicy;
+  /** Lease for the provider-submit critical section. Default 30s. */
+  submissionLeaseMs?: number;
+  workerId?: string;
   now?: () => number;
 }
 

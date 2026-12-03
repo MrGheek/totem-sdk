@@ -5,7 +5,13 @@
  * Function names match the @totemsdk/proofgraph public API spec exactly.
  */
 
-import type { ProofGraph, ProofGraphNode, ProofGraphEdge, ProofGraphEdgeType } from './types.js';
+import type {
+  ProofGraph,
+  ProofGraphNode,
+  ProofGraphEdge,
+  ProofGraphEdgeType,
+  ProofGraphAnchorStatus,
+} from './types.js';
 
 /**
  * Find a node by its composed node ID (type:refId) or by refId alone.
@@ -218,4 +224,45 @@ export function reachableFrom(
     reachableFrom(graph, edge.to, _visited);
   }
   return _visited;
+}
+
+
+/** Anchor status stored on the anchor node; legacy nodes default to unconfirmed. */
+export function getAnchorStatus(graph: ProofGraph, hash: string): ProofGraphAnchorStatus | null {
+  const node = graph.nodes.find((n) => n.type === 'anchor' && n.refId === hash);
+  if (!node) return null;
+  return (node.data?.['status'] as ProofGraphAnchorStatus | undefined) ?? 'unconfirmed';
+}
+
+export function findAnchorsByStatus(
+  graph: ProofGraph,
+  status: ProofGraphAnchorStatus,
+): ProofGraphNode[] {
+  return graph.nodes.filter(
+    (n) =>
+      n.type === 'anchor' &&
+      (((n.data?.['status'] as ProofGraphAnchorStatus | undefined) ?? 'unconfirmed') === status),
+  );
+}
+
+/** Anchors that are not confirmed: unconfirmed, pending, ambiguous, failed or reorged. */
+export function getUnconfirmedAnchors(graph: ProofGraph): ProofGraphNode[] {
+  return graph.nodes.filter(
+    (n) =>
+      n.type === 'anchor' &&
+      (((n.data?.['status'] as ProofGraphAnchorStatus | undefined) ?? 'unconfirmed') !== 'confirmed'),
+  );
+}
+
+/** Reverse lookup: proofs linked to an anchor hash via anchored_to. */
+export function findProofsByAnchor(graph: ProofGraph, hash: string): ProofGraphNode[] {
+  const proofIds = new Set(
+    graph.edges.filter((e) => e.type === 'anchored_to' && e.to === hash).map((e) => e.from),
+  );
+  return graph.nodes.filter((n) => n.type === 'proof' && proofIds.has(n.refId));
+}
+
+/** All anchor nodes for a proof, ordered by insertion time. */
+export function getAnchorHistory(graph: ProofGraph, proofId: string): ProofGraphNode[] {
+  return findAnchorsForProof(graph, proofId).sort((a, b) => a.createdAt - b.createdAt);
 }

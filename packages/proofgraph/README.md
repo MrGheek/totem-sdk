@@ -35,7 +35,7 @@ Key properties:
 | `addIdentityClaim(graph, signed)` | Add a `SignedIdentityClaim` with its edge type |
 | `addManifest(graph, signed)` | Add a `SignedManifest` with `manifests_as` address edges |
 | `addReceiptLike(graph, receipt)` | Add a receipt node; optionally link to a proof |
-| `addAnchor(graph, anchor)` | Add a standalone anchor node; optionally link to a proof |
+| `addAnchor(graph, anchor)` | Add a standalone anchor node with status/provider/txId; optionally link to a proof |
 | `addNode(graph, node)` | Low-level: add a pre-built `ProofGraphNode` |
 | `addEdge(graph, edge)` | Low-level: add a pre-built `ProofGraphEdge` |
 | `buildEdge(type, from, to, contextId?)` | Construct an edge without adding it |
@@ -49,6 +49,11 @@ Key properties:
 | `findProofsBySubject(graph, subjectId)` | Proofs where the subject matches (via `about` or `proves` edges) |
 | `findProofsByIssuer(graph, issuer)` | Proofs issued by a given address |
 | `findAnchorsForProof(graph, proofId)` | Anchor nodes linked to a proof via `anchored_to` edges |
+| `findAnchorsByStatus(graph, status)` | Anchor nodes by status |
+| `findProofsByAnchor(graph, hash)` | Proofs linked to a given anchor hash |
+| `getUnconfirmedAnchors(graph)` | Anchors not yet confirmed |
+| `getAnchorStatus(graph, hash)` | Anchor status (`unconfirmed` by default) |
+| `getAnchorHistory(graph, proofId)` | All anchors for a proof in insertion order |
 | `findRevocations(graph, proofId)` | Proofs that revoke a given proof |
 | `findSupersessions(graph, proofId)` | Proofs that supersede a given proof |
 | `findConflicts(graph)` | All subject nodes targeted by more than one proof |
@@ -67,6 +72,8 @@ Key properties:
 | Export | Description |
 |--------|-------------|
 | `verifyProofGraph(graph)` | Verify all proof nodes; returns `ProofGraphVerifyResult` |
+| `verifyProofGraphAnchors(graph, verifier)` | Verify anchor nodes through an injected chain/provider verifier |
+| `verifyProofGraphWithAnchors(graph, verifier)` | Combined proof + anchor verification |
 | `verifyGraphProofs(graph)` | Returns `string[]` — IDs of proofs that fail verification |
 
 ### Import / Export
@@ -265,3 +272,7 @@ Apache-2.0 — see [LICENSE](./LICENSE) and [NOTICE](./NOTICE).
 ## Testing
 
 Tests live outside the published package in `tests/unit/proofgraph/`. Package `test:*` scripts are repository delegates.
+
+## Anchor status
+
+`addAnchor` records `status` (`unconfirmed`, `pending`, `confirmed`, `failed`, `reorged`, `ambiguous`), `provider`, `txId`, `chainId`, `block`, `confirmations`, `confirmedAt` and `error` on the anchor node. `proofgraph` still performs **no chain calls**: `verifyProofGraph` verifies proof signatures only; `verifyProofGraphAnchors` accepts an injected `AnchorVerifier`, skips anchors without a `txId` by default, and never reports a skipped anchor as confirmed.

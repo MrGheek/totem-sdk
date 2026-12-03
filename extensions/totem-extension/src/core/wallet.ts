@@ -35,6 +35,18 @@ import { parentChildSigCache } from './stores/ParentChildSigCache';
 import { mxToHex } from './utils/minima-base32';
 import { WalletInitEvent, WalletInitEventCallback, createInitEvent } from './wallet/events';
 import { WalletLogger } from './transaction/TxLogger';
+import {
+  LEGACY_VAULT_KDF,
+  createVaultKdf,
+  decryptVaultBytes,
+  decryptVaultText,
+  deriveVaultKeyBits,
+  encryptVaultBytes,
+  encryptVaultText,
+  isCurrentVaultKdf,
+  vaultKdfFromStorage,
+  type VaultKdf,
+} from './wallet/vaultKdf';
 
 export type { KeyGenProgress, ProgressCallback };
 export type { WalletInitEvent, WalletInitEventCallback };
@@ -359,8 +371,7 @@ export class WalletManager {
     const baseSeed = mnemonicToSeed(mnemonic);
 
     // Encrypt and store seed AND mnemonic
-    await this.encryptAndStoreSeed(baseSeed, password);
-    await this.encryptAndStoreMnemonic(mnemonic, password);
+    await this.storeVault(baseSeed, mnemonic, password);
     
     // Generate all 64 addresses with progress reporting
     await this.generateAllAddresses(baseSeed, onProgress);
@@ -392,8 +403,7 @@ export class WalletManager {
 
     // Encrypt and store seed AND mnemonic
     WalletLogger.info(' Encrypting and storing seed...');
-    await this.encryptAndStoreSeed(baseSeed, password);
-    await this.encryptAndStoreMnemonic(mnemonic, password);
+    await this.storeVault(baseSeed, mnemonic, password);
     
     // Generate all 64 addresses with progress reporting
     WalletLogger.info(' Generating addresses...');
@@ -471,12 +481,9 @@ export class WalletManager {
       onEvent(createInitEvent('seed_derive', 'Master seed derived (32 bytes, Minima-compatible)'));
 
       // Step 3: Encrypt and store vault
-      onEvent(createInitEvent('vault_encrypt', 'Deriving encryption key with PBKDF2 (100k iterations)...'));
-      await this.encryptAndStoreSeed(baseSeed, password);
-      onEvent(createInitEvent('vault_encrypt', 'Seed encrypted with AES-256-GCM'));
-      
-      await this.encryptAndStoreMnemonic(mnemonic, password);
-      onEvent(createInitEvent('vault_encrypt', 'Mnemonic encrypted and stored securely'));
+      onEvent(createInitEvent('vault_encrypt', 'Deriving encryption key with a per-wallet salt...'));
+      await this.storeVault(baseSeed, mnemonic, password);
+      onEvent(createInitEvent('vault_encrypt', 'Seed and mnemonic encrypted with AES-256-GCM'));
 
       // Step 4: Generate first address (on-demand model, unified derivation)
       onEvent(createInitEvent('treekey_start', 'Starting unified key generation...'));
@@ -654,6 +661,10 @@ export class WalletManager {
         
         // Check for existing addresses before regenerating
         await this.unlockWithSmartRestore(seed);
+
+        // Upgrade legacy static-salt vaults now that the password and seed are
+        // both verified. Failures are non-fatal and leave the old format intact.
+        await this.migrateVaultIfNeeded(password, seed);
         
         // DIAGNOSTIC: Multi-index invariant check (recommendation #4)
         // Verify indices 0, 1, 24, 63 to catch derivation mismatches at wallet load
@@ -1796,114 +1807,111 @@ export class WalletManager {
     return;
   }
 
-  private async encryptAndStoreSeed(seed: Uint8Array, password: string): Promise<void> {
-    const key = await this.deriveKey(password);
-    const iv = crypto.getRandomValues(new Uint8Array(12));
-    const ct = await crypto.subtle.encrypt(
-      { name: 'AES-GCM', iv },
-      key,
-      seed as BufferSource
-    );
-    
+  /**
+   * Encrypt the seed and mnemonic with a fresh per-wallet salt and store them
+   * in a single write. The seed fingerprint is derived from the plaintext, so
+   * it is stable across KDF format changes.
+   */
+  private async storeVault(seed: Uint8Array, mnemonic: string, password: string): Promise<void> {
+    const kdf = createVaultKdf();
+    const encryptedSeed = await encryptVaultBytes(seed, password, kdf);
+    const encryptedMnemonic = await encryptVaultText(mnemonic, password, kdf);
+
+    const verified = await decryptVaultBytes(encryptedSeed, password, kdf);
+    if (!verified || this.bytesToHex(verified) !== this.bytesToHex(seed)) {
+      throw new Error('Vault encryption verification failed');
+    }
+
     const seedFingerprint = this.computeSeedFingerprint(seed);
     WalletLogger.debug(`Storing seed with fingerprint: ${seedFingerprint}`);
-    
+
     await chrome.storage.local.set({
-      encryptedSeed: {
-        iv: this.bytesToHex(iv),
-        ct: this.bytesToHex(new Uint8Array(ct))
-      },
-      seedFingerprint
+      vaultKdf: kdf,
+      encryptedSeed,
+      encryptedMnemonic,
+      seedFingerprint,
     });
   }
-  
+
   private computeSeedFingerprint(seed: Uint8Array): string {
     const hash = sha3_256(seed);
     return this.bytesToHex(hash.slice(0, 6));
   }
 
-  private async encryptAndStoreMnemonic(mnemonic: string, password: string): Promise<void> {
-    const key = await this.deriveKey(password);
-    const iv = crypto.getRandomValues(new Uint8Array(12));
-    const enc = new TextEncoder();
-    const mnemonicBytes = enc.encode(mnemonic);
-    
-    const ct = await crypto.subtle.encrypt(
-      { name: 'AES-GCM', iv },
-      key,
-      mnemonicBytes as BufferSource
-    );
-    
-    await chrome.storage.local.set({
-      encryptedMnemonic: {
-        iv: this.bytesToHex(iv),
-        ct: this.bytesToHex(new Uint8Array(ct))
+  private async getVaultKdf(): Promise<VaultKdf> {
+    try {
+      const stored = await chrome.storage.local.getTyped('vaultKdf');
+      return vaultKdfFromStorage(stored.vaultKdf);
+    } catch {
+      return LEGACY_VAULT_KDF;
+    }
+  }
+
+  /**
+   * Upgrade a legacy vault (static salt, 200k iterations) to a per-wallet
+   * random salt. Runs only after a successful unlock, because that is the
+   * only time the plaintext seed and a verified password are both available.
+   *
+   * The legacy ciphertext is left untouched until the replacement has been
+   * encrypted and verified. Any failure aborts the migration and leaves the
+   * old format usable; it will be retried on the next unlock.
+   */
+  private async migrateVaultIfNeeded(password: string, seed: Uint8Array): Promise<void> {
+    try {
+      const stored = await chrome.storage.local.getTyped(['vaultKdf', 'encryptedMnemonic']);
+      if (isCurrentVaultKdf(stored.vaultKdf)) return;
+
+      const currentKdf = vaultKdfFromStorage(stored.vaultKdf);
+      let mnemonic: string | null = null;
+      if (stored.encryptedMnemonic) {
+        mnemonic = await decryptVaultText(stored.encryptedMnemonic, password, currentKdf);
+        if (mnemonic === null) {
+          WalletLogger.warn('Vault KDF migration skipped: mnemonic could not be decrypted');
+          return;
+        }
       }
-    });
+
+      const kdf = createVaultKdf();
+      const encryptedSeed = await encryptVaultBytes(seed, password, kdf);
+      const verified = await decryptVaultBytes(encryptedSeed, password, kdf);
+      if (!verified || this.bytesToHex(verified) !== this.bytesToHex(seed)) {
+        WalletLogger.warn('Vault KDF migration skipped: verification failed');
+        return;
+      }
+
+      const next: Record<string, unknown> = { vaultKdf: kdf, encryptedSeed };
+      if (mnemonic !== null) {
+        next.encryptedMnemonic = await encryptVaultText(mnemonic, password, kdf);
+      }
+      await chrome.storage.local.set(next as any);
+      WalletLogger.info('Vault KDF upgraded to a per-wallet salt');
+    } catch (error) {
+      // Never block unlocking because a background upgrade failed.
+      WalletLogger.warn('Vault KDF migration failed; keeping the legacy format', { error: (error as Error).message });
+    }
   }
 
   async exportMnemonic(password: string): Promise<string> {
-    const stored = await chrome.storage.local.getTyped('encryptedMnemonic');
-    
+    const stored = await chrome.storage.local.getTyped(['encryptedMnemonic', 'vaultKdf']);
+
     if (!stored.encryptedMnemonic) {
       throw new Error('No mnemonic stored');
     }
-    
-    const { iv, ct } = stored.encryptedMnemonic;
-    const key = await this.deriveKey(password);
-    const ivBytes = this.hexToBytes(iv);
-    const ctBytes = this.hexToBytes(ct);
-    
-    try {
-      const pt = await crypto.subtle.decrypt(
-        { name: 'AES-GCM', iv: ivBytes as BufferSource },
-        key,
-        ctBytes as BufferSource
-      );
-      
-      const dec = new TextDecoder();
-      return dec.decode(pt);
-    } catch {
+
+    const mnemonic = await decryptVaultText(
+      stored.encryptedMnemonic,
+      password,
+      vaultKdfFromStorage(stored.vaultKdf),
+    );
+    if (mnemonic === null) {
       throw new Error('Invalid password');
     }
+    return mnemonic;
   }
 
   private async decryptSeed(ivHex: string, ctHex: string, password: string): Promise<Uint8Array | null> {
-    try {
-      const key = await this.deriveKey(password);
-      const iv = this.hexToBytes(ivHex);
-      const ct = this.hexToBytes(ctHex);
-      
-      const pt = await crypto.subtle.decrypt(
-        { name: 'AES-GCM', iv: iv as BufferSource },
-        key,
-        ct as BufferSource
-      );
-      
-      return new Uint8Array(pt);
-    } catch {
-      return null;
-    }
-  }
-
-  private async deriveKey(password: string): Promise<CryptoKey> {
-    const enc = new TextEncoder();
-    const baseKey = await crypto.subtle.importKey(
-      'raw',
-      enc.encode(password),
-      'PBKDF2',
-      false,
-      ['deriveKey']
-    );
-    
-    const salt = enc.encode('Totem.salt.v1');
-    return crypto.subtle.deriveKey(
-      { name: 'PBKDF2', salt, iterations: 200000, hash: 'SHA-256' },
-      baseKey,
-      { name: 'AES-GCM', length: 256 },
-      false,
-      ['encrypt', 'decrypt']
-    );
+    const kdf = await this.getVaultKdf();
+    return decryptVaultBytes({ iv: ivHex, ct: ctHex }, password, kdf);
   }
 
 
@@ -2414,24 +2422,10 @@ export class WalletManager {
    * Returns the key as exportable for storage in session
    */
   async initStep2_DeriveKey(password: string): Promise<{ keyHex: string }> {
-    WalletLogger.info(' Step 2: Deriving encryption key (PBKDF2 200k rounds)...');
-    const enc = new TextEncoder();
-    const baseKey = await crypto.subtle.importKey(
-      'raw',
-      enc.encode(password),
-      'PBKDF2',
-      false,
-      ['deriveBits']
-    );
-    
-    const salt = enc.encode('Totem.salt.v1');
-    const keyBits = await crypto.subtle.deriveBits(
-      { name: 'PBKDF2', salt, iterations: 200000, hash: 'SHA-256' },
-      baseKey,
-      256
-    );
-    
-    const keyHex = this.bytesToHex(new Uint8Array(keyBits));
+    WalletLogger.info(' Step 2: Deriving encryption key (PBKDF2)...');
+    const kdf = await this.getVaultKdf();
+    const keyBits = await deriveVaultKeyBits(password, kdf);
+    const keyHex = this.bytesToHex(keyBits);
     WalletLogger.info(' Step 2 complete: Key derived');
     return { keyHex };
   }
@@ -2471,8 +2465,7 @@ export class WalletManager {
     WalletLogger.info(' Step 5: Encrypting and storing wallet...');
     const baseSeed = this.hexToBytes(baseSeedHex);
     
-    await this.encryptAndStoreSeed(baseSeed, password);
-    await this.encryptAndStoreMnemonic(mnemonic, password);
+    await this.storeVault(baseSeed, mnemonic, password);
     
     this.state.locked = false;
     this.sessionSeed = baseSeed;

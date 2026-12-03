@@ -349,8 +349,11 @@ export function addAnchor(
   graph: ProofGraph,
   anchor: AnchorInput,
 ): ProofGraph {
-  const { hash, proofId, ...rest } = anchor;
-  const nodeData: Record<string, unknown> = { ...rest };
+  const { hash, proofId, status, ...rest } = anchor;
+  const nodeData: Record<string, unknown> = {
+    status: status ?? 'unconfirmed',
+    ...rest,
+  };
   const anchorNode = makeNode('anchor', hash, Object.keys(nodeData).length > 0 ? nodeData : undefined);
   const newEdges: ProofGraphEdge[] = [];
   if (proofId !== undefined) {

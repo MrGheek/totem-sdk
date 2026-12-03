@@ -15,6 +15,10 @@
  */
 
 export type {
+  ProofGraphAnchorStatus,
+  ProofGraphAnchorVerifyResult,
+  AnchorVerificationInput,
+  AnchorVerifier,
   ProofGraphNodeType,
   ProofGraphEdgeType,
   ProofGraphNode,
@@ -83,6 +87,11 @@ export {
   findProofsBySubject,
   findProofsByIssuer,
   findAnchorsForProof,
+  findAnchorsByStatus,
+  findProofsByAnchor,
+  getUnconfirmedAnchors,
+  getAnchorStatus,
+  getAnchorHistory,
   findRevocations,
   findSupersessions,
   findConflicts,
@@ -98,6 +107,8 @@ export {
 export {
   verifyProofGraph,
   verifyGraphProofs,
+  verifyProofGraphAnchors,
+  verifyProofGraphWithAnchors,
 } from './verify.js';
 
 export {

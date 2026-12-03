@@ -1,0 +1,31 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ES2022",
+    "moduleResolution": "bundler",
+    "lib": ["ES2022", "DOM"],
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "types": ["node"],
+    "baseUrl": "../..",
+    "paths": {
+      "@totemsdk/pear/replication": ["packages/pear/src/replication.ts"],
+      "@totemsdk/replication-holepunch": ["packages/replication-holepunch/src/index.ts"],
+      "@totemsdk/replication": ["packages/replication/src/index.ts"],
+      "@totemsdk/proofgraph": ["packages/proofgraph/src/index.ts"],
+      "@totemsdk/proof": ["packages/proof/src/index.ts"],
+      "@totemsdk/manifest": ["packages/manifest/src/index.ts"],
+      "@totemsdk/identity": ["packages/identity/src/index.ts"],
+      "@totemsdk/core": ["packages/core/src/index.ts"],
+      "@totemsdk/storage": ["packages/storage/src/index.ts"],
+      "@totemsdk/storage/*": ["packages/storage/src/*"]
+    }
+  },
+  "include": [
+    "contracts/**/*.ts",
+    "../../packages/replication-holepunch/src/autobase-types.d.ts"
+  ]
+}
