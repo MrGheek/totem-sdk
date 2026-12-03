@@ -46,7 +46,7 @@ Totem Extension never collects:
 The wallet will support switching from Axia to a locally hosted Hawk node. When enabled, chain queries and transaction broadcast go to the user's node instead of Axia. The local node must expose RPC; the current recommended Hawk profile is `megammr` (current UTXO + RPC + MCP). `mobile-utxo` is the phone-embedded profile and, in the current tree, has no RPC/lookup/MCP, so it is not an extension backend unless RPC is added.
 
 ### Third-party sharing
-Axia processes wallet data as the wallet's backend service. If Axia is a separate legal entity from Totem Edge, it acts as a service provider and is named as such in the Store privacy disclosures. No user data is sold or used for advertising. Network requests are limited to the services listed above, all of which are required for wallet functionality.
+Axia processes wallet data as the wallet's backend service and does not sell it or use it for advertising. The Chrome Web Store privacy practices identify Axia as the wallet backend. Network requests are limited to the services listed above, all of which are required for wallet functionality.
 
 ### Chrome Web Store Limited Use
 
