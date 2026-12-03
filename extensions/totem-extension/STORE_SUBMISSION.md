@@ -1,6 +1,6 @@
 # Chrome Web Store Submission
 
-Current status: **v1.0.33 is built. The Chrome Web Store artifact (`totem-extension-v1.0.33-store.zip`) passes the dynamic-code/permission checks and has no self-update channel. Awaiting upload and submission in the Chrome Web Store Developer Dashboard.**
+Current status: **v1.0.33 is built. The Chrome Web Store artifact (`totem-extension-v1.0.33-store.zip`) passes the dynamic-code/permission checks and has no self-update channel. The live privacy page patch still needs to be deployed. Awaiting upload and submission in the Chrome Web Store Developer Dashboard.**
 
 The extension is distributed **direct-download first** (GitHub Release → totem.ing)
 and **Chrome Web Store second**. Both paths use the same signing key and therefore
@@ -130,9 +130,10 @@ was removed from the Store build. The production JS bundle is scanned for
 **Certifications** (must be true): no selling data, no unrelated purposes, no
 creditworthiness use. All hold.
 
-**Limited Use:** `PRIVACY.md` and `https://totem.ing/privacy` include the required
-affirmative statement that information received from Google APIs adheres to the
-Chrome Web Store User Data Policy, including the Limited Use requirements.
+**Limited Use:** `PRIVACY.md` includes the required affirmative statement that
+information received from Google APIs adheres to the Chrome Web Store User Data
+Policy, including the Limited Use requirements. Deploy the matching website
+patch so `https://totem.ing/privacy` carries the same statement before submitting.
 
 **Update checks:** direct-download builds contact `api.github.com` for release
 metadata and may show an update notice. The Store build removes `update_url`,
@@ -228,7 +229,7 @@ download and enterprise policy, the Release supplies the zip, crx, and xml.
 - [x] Extension tests pass (104 tests + verification binding)
 - [x] Store listing assets produced (screenshots, promo tiles, descriptions)
 - [x] Privacy questionnaire answers match `PRIVACY.md` / `/privacy`
-- [x] `https://totem.ing/privacy` reachable and includes the Limited Use statement
+- [ ] Deploy the website privacy patch, then verify `https://totem.ing/privacy` includes the address disclosure and Limited Use statement
 - [x] Support contact reachable (`support@totem.ing`)
 - [ ] Permission + CSP justifications pasted in Dashboard
 - [ ] `extension-v1.0.33` tagged and signed Release published (direct-download path)
