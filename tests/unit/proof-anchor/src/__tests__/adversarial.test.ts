@@ -247,4 +247,27 @@ describe('proof-anchor operations gates', () => {
     await expect(resilient.check({} as AnchorRecord)).rejects.toThrow(/circuit is open/);
     expect(resilient.stats().rejectedByCircuit).toBe(1);
   });
+
+  it('does not mark a circuit-open rejection ambiguous', async () => {
+    const down = new Provider() as Provider & { check: () => Promise<never> };
+    down.check = async () => {
+      throw new Error('connection refused');
+    };
+    const resilient = withAnchorResilience(down, {
+      maxReadAttempts: 1,
+      failureThreshold: 1,
+      cooldownMs: 60_000,
+      now: () => 0,
+      sleep: async () => {},
+    });
+    const journal = createMemoryAnchorJournal();
+    const service = new AnchorService({ provider: resilient, journal });
+    const draft = await service.create(proof);
+    await expect(resilient.check({} as AnchorRecord)).rejects.toThrow(/connection refused/);
+
+    const result = await service.submit(draft.anchorId);
+    expect(result.status).toBe('failed');
+    expect(result.error?.code).toBe('PROVIDER_CIRCUIT_OPEN');
+    expect(down.calls).toBe(0);
+  });
 });

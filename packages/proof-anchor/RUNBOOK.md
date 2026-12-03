@@ -27,7 +27,8 @@ anchor; the service never resubmits blind.
    journal write or a new anchor with a new scope.
 4. `withAnchorResilience` opens the circuit after `failureThreshold`
    consecutive failures. Reads are retried within `maxReadAttempts`; `submit`
-   is never retried.
+   is never retried. A circuit-open rejection happens before provider I/O and
+   is recorded as `failed` (retryable), not `ambiguous`.
 
 ## Reorg
 
