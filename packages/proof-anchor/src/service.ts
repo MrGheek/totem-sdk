@@ -1,6 +1,7 @@
 import { createAnchorCommitment, verifyProof } from '@totemsdk/proof';
 import { createAnchorIntent } from './intent.js';
 import { createAnchorBatch, createAnchorBatchIntent } from './batch.js';
+import { AnchorProviderError } from './resilience.js';
 import {
   DEFAULT_FINALITY,
   type AnchorBatch,
@@ -151,7 +152,21 @@ export class AnchorService {
       await this.journal.release(anchorId);
       return submitted;
     } catch (error) {
-      // The provider may have accepted before failing. Never retry blindly.
+      // A circuit-open rejection happens before provider I/O: the submission
+      // definitely did not happen, so it is retryable, not ambiguous.
+      if (error instanceof AnchorProviderError && error.code === 'PROVIDER_CIRCUIT_OPEN') {
+        const failed: AnchorRecord = {
+          ...claimed,
+          status: 'failed',
+          submissionLeaseUntil: undefined,
+          submissionWorker: undefined,
+          error: { code: error.code, message: error.message },
+        };
+        await this.journal.saveRecord(failed);
+        await this.journal.release(anchorId);
+        return failed;
+      }
+      // Otherwise the provider may have accepted before failing. Never retry blindly.
       const ambiguous: AnchorRecord = {
         ...claimed,
         status: 'ambiguous',
