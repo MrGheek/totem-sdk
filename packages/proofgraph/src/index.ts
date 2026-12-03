@@ -89,6 +89,7 @@ export {
   findAnchorsForProof,
   findAnchorsByStatus,
   findProofsByAnchor,
+  findAnchorsForSubject,
   getUnconfirmedAnchors,
   getAnchorStatus,
   getAnchorHistory,

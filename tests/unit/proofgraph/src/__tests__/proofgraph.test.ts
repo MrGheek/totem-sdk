@@ -496,6 +496,7 @@ test('(16) all required root exports are present', () => {
     'findAnchorsForProof',
     'findAnchorsByStatus',
     'findProofsByAnchor',
+    'findAnchorsForSubject',
     'getUnconfirmedAnchors',
     'getAnchorStatus',
     'getAnchorHistory',

@@ -266,3 +266,12 @@ export function findProofsByAnchor(graph: ProofGraph, hash: string): ProofGraphN
 export function getAnchorHistory(graph: ProofGraph, proofId: string): ProofGraphNode[] {
   return findAnchorsForProof(graph, proofId).sort((a, b) => a.createdAt - b.createdAt);
 }
+
+
+/** Anchors that support a domain fact (Omnia channel, VTXO pool, ...). */
+export function findAnchorsForSubject(graph: ProofGraph, subjectId: string): ProofGraphNode[] {
+  const anchorRefs = new Set(
+    graph.edges.filter((e) => e.type === 'supports' && e.to === subjectId).map((e) => e.from),
+  );
+  return graph.nodes.filter((n) => n.type === 'anchor' && anchorRefs.has(n.refId));
+}

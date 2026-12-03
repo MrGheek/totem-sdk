@@ -349,15 +349,22 @@ export function addAnchor(
   graph: ProofGraph,
   anchor: AnchorInput,
 ): ProofGraph {
-  const { hash, proofId, status, ...rest } = anchor;
+  const { hash, proofId, status, subjectKind, subjectId, ...rest } = anchor;
   const nodeData: Record<string, unknown> = {
     status: status ?? 'unconfirmed',
+    ...(subjectKind ? { subjectKind } : {}),
+    ...(subjectId ? { subjectId } : {}),
     ...rest,
   };
   const anchorNode = makeNode('anchor', hash, Object.keys(nodeData).length > 0 ? nodeData : undefined);
+  const newNodes: ProofGraphNode[] = [anchorNode];
   const newEdges: ProofGraphEdge[] = [];
   if (proofId !== undefined) {
     newEdges.push(makeEdge('anchored_to', proofId, hash, proofId));
   }
-  return rebuild(graph, [anchorNode], newEdges);
+  if (subjectId !== undefined) {
+    newNodes.push(makeNode('subject', subjectId, subjectKind ? { subjectKind } : undefined));
+    newEdges.push(makeEdge('supports', hash, subjectId, proofId));
+  }
+  return rebuild(graph, newNodes, newEdges);
 }
