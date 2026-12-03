@@ -14,6 +14,8 @@ chain directly.
 - `AnchorProvider` — the hosted (Integritas) or native-node boundary.
 - `createNativeNodeAnchorProvider` — composes `tx-builder` state output with `chain-provider` submission/read truth.
 - `createIntegritasAnchorProvider` — maps the hosted `stampHash`/`checkHash`/`verifyHash` provider.
+- `withAnchorResilience` — timeout, read retry budget, rate-limit handling and a circuit breaker. `submit` is never retried here.
+- `AnchorService.metrics()` — status counts, pending age, confirmation latency and provider errors.
 - `AnchorService` — state transitions with idempotency and fail-closed checks.
 - `PROOF_ANCHOR_PORT` — the dedicated `proof-anchor` state band (port 0).
 
@@ -94,3 +96,29 @@ verifyAnchorBatchInclusion(batch, proof.proofId);
 ```
 
 One root is submitted; each proof keeps a Merkle inclusion path. Leaves are canonically sorted by `proofId`, duplicate proofs are rejected, and only the root goes on-chain. Batch size/payload limits and provider batch conformance are not yet enforced.
+
+## Limits and operations
+
+- Default batch ceiling: 256 proofs / 256 KiB canonical leaf payload. Override with `maxBatchSize` / `maxBatchBytes`.
+- `submit` is single-attempt at the resilience boundary; ambiguity is resolved by `checkIntent` + `reconcile`, never a blind retry.
+- `metrics({ now?, limitPerStatus? })` reports `truncated` when a status index exceeded the sample limit. Treat counts as lower bounds in that case.
+- Run `node scripts/proof-anchor-f1-gate.mjs` for the F1 matrix. It reports **NOT F1** until live node, testnet, Integritas and audit evidence exist.
+- Operator procedures: `RUNBOOK.md`.
+
+## Qualification
+
+```bash
+npm --prefix packages/proof-anchor run build
+node --test tests/qualification/proof-anchor/conformance.test.mjs
+node scripts/proof-anchor-f1-gate.mjs
+```
+
+Live evidence is opt-in and skipped without `MINIMA_RPC_URL`:
+
+```bash
+MINIMA_RPC_URL=http://127.0.0.1:9002 PROOF_ANCHOR_TX_ID=<txid> PROOF_ANCHOR_COMMITMENT=<commitment> node --test tests/qualification/proof-anchor/live-node.test.mjs
+```
+
+A full submit additionally needs `PROOF_ANCHOR_LIVE_SUBMIT=1`, a signer module
+(`PROOF_ANCHOR_SIGNER_MODULE`) and the owner/anchor addresses. That signer is
+external by design: `proof-anchor` never holds keys.

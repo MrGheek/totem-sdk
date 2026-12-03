@@ -92,7 +92,8 @@
     "validate:wiring": "node scripts/check-wiring.mjs --strict",
     "validate:invariants": "node scripts/verify-invariants.mjs --strict",
     "validate:audit-ledger": "node scripts/audit-ledger.mjs",
-    "validate:types": "tsc --noEmit -p tests/typecheck/tsconfig.json"
+    "validate:types": "tsc --noEmit -p tests/typecheck/tsconfig.json",
+    "gate:proof-anchor": "node scripts/proof-anchor-f1-gate.mjs"
   },
   "devDependencies": {
     "@types/jest": "^30.0.0",

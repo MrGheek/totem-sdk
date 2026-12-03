@@ -17,8 +17,15 @@ import {
   type AnchorCreateOptions,
 } from './types.js';
 
+export const DEFAULT_MAX_BATCH_SIZE = 256;
+export const DEFAULT_MAX_BATCH_BYTES = 256 * 1024;
+
 function node(left: string, right: string): string {
   return hashCanonicalStrict('totem.proof-anchor.batch.node.v1', { left, right });
+}
+
+function leafBytes(leaves: AnchorBatchLeaf[]): number {
+  return new TextEncoder().encode(JSON.stringify(leaves)).byteLength;
 }
 
 function leafDigest(proofId: string, commitment: string): string {
@@ -66,6 +73,17 @@ export function createAnchorBatch(
   options: AnchorCreateOptions = {},
 ): AnchorBatch {
   if (proofs.length === 0) throw new Error('proof-anchor batch must contain at least one proof');
+  const maxBatchSize = options.maxBatchSize ?? DEFAULT_MAX_BATCH_SIZE;
+  const maxBatchBytes = options.maxBatchBytes ?? DEFAULT_MAX_BATCH_BYTES;
+  if (!Number.isSafeInteger(maxBatchSize) || maxBatchSize <= 0) {
+    throw new Error(`proof-anchor batch: maxBatchSize must be a positive integer, got ${maxBatchSize}`);
+  }
+  if (!Number.isSafeInteger(maxBatchBytes) || maxBatchBytes <= 0) {
+    throw new Error(`proof-anchor batch: maxBatchBytes must be a positive integer, got ${maxBatchBytes}`);
+  }
+  if (proofs.length > maxBatchSize) {
+    throw new Error(`proof-anchor batch: ${proofs.length} proofs exceeds maxBatchSize ${maxBatchSize}`);
+  }
   const chainId = options.chainId ?? 'minima';
   const port = options.port ?? PROOF_ANCHOR_PORT;
   const seen = new Set<string>();
@@ -85,6 +103,10 @@ export function createAnchorBatch(
     });
   }
   leaves.sort((a, b) => a.proofId.localeCompare(b.proofId));
+  const bytes = leafBytes(leaves);
+  if (bytes > maxBatchBytes) {
+    throw new Error(`proof-anchor batch: ${bytes} bytes exceeds maxBatchBytes ${maxBatchBytes}`);
+  }
 
   const layers: string[][] = [leaves.map((leaf) => leaf.digest)];
   while (layers[layers.length - 1]!.length > 1) {
@@ -111,7 +133,7 @@ export function createAnchorBatch(
     siblings: pathFor(layers, index),
     valid: true,
   }));
-  return { batchId, root, leaves: batchLeaves, proofs: proofsOut, provider, chainId, port, createdAt: Date.now() };
+  return { batchId, root, leaves: batchLeaves, proofs: proofsOut, provider, chainId, port, createdAt: Date.now(), bytes };
 }
 
 

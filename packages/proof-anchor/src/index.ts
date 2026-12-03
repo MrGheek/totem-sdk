@@ -16,11 +16,18 @@ export {
 } from './types.js';
 
 export type {
+  AnchorBatch,
+  AnchorBatchLeaf,
+  AnchorBatchProof,
+  AnchorBatchProofStep,
   AnchorCheck,
+  AnchorCounts,
   AnchorCreateOptions,
   AnchorError,
   AnchorIntent,
   AnchorJournal,
+  AnchorLatencySummary,
+  AnchorMetrics,
   AnchorProvider,
   AnchorProviderCapabilities,
   AnchorRecord,
@@ -32,11 +39,22 @@ export type {
 } from './types.js';
 
 export { createAnchorIntent } from './intent.js';
-export { createAnchorBatch, createAnchorBatchIntent, verifyAnchorBatchInclusion } from './batch.js';
+export {
+  createAnchorBatch,
+  createAnchorBatchIntent,
+  verifyAnchorBatchInclusion,
+  DEFAULT_MAX_BATCH_SIZE,
+  DEFAULT_MAX_BATCH_BYTES,
+} from './batch.js';
 export { createMemoryAnchorJournal } from './memory-journal.js';
 export { createDurableAnchorJournal } from './durable-journal.js';
 export type { AnchorJournalRecovery, DurableAnchorJournal, DurableAnchorJournalOptions } from './durable-journal.js';
 export { AnchorService } from './service.js';
+export {
+  withAnchorResilience,
+  AnchorProviderError,
+} from './resilience.js';
+export type { AnchorResilienceOptions, AnchorProviderStats, ResilientAnchorProvider } from './resilience.js';
 export { createNativeNodeAnchorProvider } from './providers/native-node.js';
 export type { NativeNodeAnchorConfig } from './providers/native-node.js';
 export { createIntegritasAnchorProvider } from './providers/integritas.js';

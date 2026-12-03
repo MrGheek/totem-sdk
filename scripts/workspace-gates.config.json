@@ -925,7 +925,7 @@
         "classification": "non-custodial",
         "reason": "library \u2014 coordinates anchoring; holds no on-chain value itself"
       },
-      "supportReason": "P0/P1/P2 anchoring: durable CAS journal/outbox, native tx-builder+chain-provider provider, Integritas adapter, finality/reorg and 21 lifecycle tests; live-node/testnet conformance and audit remain P6",
+      "supportReason": "P0\u2013P6 code gates: durable journal/outbox, native/Integritas providers, batch limits, metrics, resilience breaker, 35 unit + 6 conformance vectors; live node/testnet/Integritas evidence and independent audit remain blocked (NOT F1)",
       "evidence": "packages/proof-anchor/README.md"
     }
   }
