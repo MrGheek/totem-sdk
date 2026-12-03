@@ -19,7 +19,6 @@ export default defineConfig({
     // Note: PQ-TLS is automatically enabled via Cloudflare on all proxied domains
     '__ALLOWED_HOSTS__': JSON.stringify([
       'api.axia.to', 
-      'rpc.axia.to',
       'localhost', 
       '127.0.0.1'
     ]),

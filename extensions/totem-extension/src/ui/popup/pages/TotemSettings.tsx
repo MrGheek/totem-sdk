@@ -1001,7 +1001,7 @@ export function TotemSettings({ onAccountsUpdated }: TotemSettingsProps = {}) {
                 {getPQStatusMessage()}
               </Typography>
               <Typography variant="caption" style={{ opacity: 0.6, display: 'block', marginTop: 'var(--space-1)', fontSize: '11px' }}>
-                Endpoint: rpc.axia.to
+                Endpoint: api.axia.to
               </Typography>
             </div>
 

@@ -380,31 +380,6 @@ async function initializeBootstrapImpl(): Promise<StoredConfig> {
   const existing = await loadConfig();
   
   if (existing) {
-    // Migration: rpc.axia.to → api.axia.to (rpc.axia.to has CF path-mangling)
-    if (existing.AXIA_BASE?.includes('rpc.axia.to')) {
-      console.warn('[Bootstrap] ⚠️ Detected stale rpc.axia.to base URL — migrating to api.axia.to...');
-      try {
-        const newConfig = await fetchBootstrapConfig();
-        await persistConfig(newConfig);
-        return await loadConfig() as StoredConfig;
-      } catch (migErr) {
-        console.error('[Bootstrap] Migration fetch failed, patching in-place:', migErr);
-        const patched = {
-          ...existing,
-          AXIA_BASE: existing.AXIA_BASE.replace('https://rpc.axia.to', 'https://api.axia.to'),
-          config: {
-            ...existing.config,
-            rpc_endpoint: existing.config.rpc_endpoint.replace('https://rpc.axia.to', 'https://api.axia.to'),
-          },
-        };
-        await chrome.storage.local.set({
-          totem_config: patched,
-          AXIA_BASE: patched.AXIA_BASE,
-        });
-        return patched;
-      }
-    }
-
     console.log('📦 Cached config found, revalidating on cold start...');
     
     // Security: CRITICAL - Revalidate cached config on cold start

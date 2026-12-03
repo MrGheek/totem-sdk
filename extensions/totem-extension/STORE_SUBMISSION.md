@@ -1,6 +1,6 @@
 # Chrome Web Store Submission
 
-Current status: **v1.0.34 is built. The Chrome Web Store artifact (`totem-extension-v1.0.34-store.zip`) passes the dynamic-code/permission checks and has no self-update channel. The live privacy page is deployed and verified. Awaiting upload and submission in the Chrome Web Store Developer Dashboard.**
+Current status: **v1.0.35 is built. The Chrome Web Store artifact (`totem-extension-v1.0.35-store.zip`) passes the dynamic-code/permission checks and has no self-update channel. The live privacy page is deployed and verified. Awaiting upload and submission in the Chrome Web Store Developer Dashboard.**
 
 The extension is distributed **direct-download first** (GitHub Release → totem.ing)
 and **Chrome Web Store second**. Both paths use the same signing key and therefore
@@ -149,8 +149,7 @@ planned; when enabled, chain reads and transaction broadcast go to the user's
 node instead of Axia.
 
 - **Endpoints:** `https://api.axia.to` (REST/JSON-RPC) and
-  `wss://api.axia.to` (live events/balance stream). `rpc.axia.to` is a legacy
-  migration origin; the extension's primary path is `api.axia.to`.
+  `wss://api.axia.to` (live events/balance stream).
 - **No account or secret:** the wallet uses Axia's public `totem-shared`
   project. Public projects require no auth header, and no Axia project secret or
   API key is embedded in the extension. The `x-api-key: totem-shared` value seen
@@ -206,8 +205,7 @@ Keeps the service worker alive while a session is active (balance keepalive).
 
 ### Host permissions
 `https://api.axia.to` and `wss://api.axia.to` are required for balance,
-portfolio, transaction preparation/submission, and live events. `rpc.axia.to`
-is a legacy migration origin; the extension's primary path is `api.axia.to`.
+portfolio, transaction preparation/submission, and live events.
 `telemetry.axia.to` is used **only** for opt-in anonymous telemetry (default off),
 gated in `src/telemetry.ts`, with an allowlisted payload (version/event/timing/
 outcome; no addresses, keys, content, or origins). `api.coingecko.com` supplies
@@ -246,7 +244,7 @@ It triggers `.github/workflows/build-extension.yml`, which:
 
 ```bash
 # 1. bump version, commit, tag
-git tag extension-v1.0.34 && git push origin extension-v1.0.34
+git tag extension-v1.0.35 && git push origin extension-v1.0.35
 # 2. publish a Release from that tag (this is the approval step)
 ```
 
@@ -261,7 +259,7 @@ download and enterprise policy, the Release supplies the zip, crx, and xml.
 ## 8. Pre-submission checklist
 
 - [x] `EXTENSION_CRX_KEY` secret set (stable extension ID)
-- [x] Version bumped in `manifest.json` + `package.json` (1.0.34)
+- [x] Version bumped in `manifest.json` + `package.json` (1.0.35)
 - [x] `npm run build:store` + `npm run zip:store` pass
 - [x] Store manifest has no `update_url`, no `key`, and no `api.github.com` permission
 - [x] Production bundle scan: no `new Function`, `eval`, `return require`, or `importScripts`
@@ -271,7 +269,7 @@ download and enterprise policy, the Release supplies the zip, crx, and xml.
 - [x] `https://totem.ing/privacy` deployed and verified (address disclosure, Axia backend, local-node roadmap, Limited Use)
 - [x] Support contact reachable (`support@totem.ing`)
 - [ ] Permission + CSP justifications pasted in Dashboard
-- [ ] `extension-v1.0.34` tagged and signed Release published (direct-download path)
+- [ ] `extension-v1.0.35` tagged and signed Release published (direct-download path)
 - [ ] Store zip uploaded to the Developer Dashboard
 - [ ] Store listing reviewed and submitted for Chrome Web Store review
 
@@ -280,7 +278,7 @@ download and enterprise policy, the Release supplies the zip, crx, and xml.
 These require the Chrome Web Store developer account that owns the Totem item:
 
 1. Open the Developer Dashboard and select (or create) the Totem item.
-2. Upload `totem-extension-v1.0.34-store.zip` from `npm run zip:store`.
+2. Upload `totem-extension-v1.0.35-store.zip` from `npm run zip:store`.
 3. Set the listing fields and upload the assets from section 3.
 4. Complete the privacy practices questionnaire and paste the permission/CSP
    justifications from section 5.

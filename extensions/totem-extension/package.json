@@ -1,6 +1,6 @@
 {
   "name": "totem-extension",
-  "version": "1.0.34",
+  "version": "1.0.35",
   "description": "Totem browser extension \u2014 quantum-resistant wallet for the Minima network",
   "repository": {
     "type": "git",
