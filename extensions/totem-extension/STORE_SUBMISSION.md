@@ -74,7 +74,7 @@ The Dashboard needs these assets. They are checked into the repository:
 | Screenshots | 1280×800 or 640×400, JPEG/PNG, 1–5 | ✅ `store-assets/screenshots/` |
 | Small promo tile | 440×280 | ✅ `store-assets/small-promo-440x280.png` |
 | Marquee promo tile | 1400×560 (optional) | ✅ `store-assets/marquee-1400x560.png` |
-| Store icon | 128×128 | ✅ `icons/icon-128.png` |
+| Store icon | 128×128 PNG, 96×96 artwork + 16px transparent padding | ✅ `store-assets/store-icon-128.png` |
 | Short description | ≤ 132 chars | ✅ below |
 | Detailed description | long-form | ✅ below |
 | Category | **Productivity** | ✅ selected |
