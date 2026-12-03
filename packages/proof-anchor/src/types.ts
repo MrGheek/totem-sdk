@@ -189,6 +189,8 @@ export interface AnchorBatch {
   chainId: string;
   port: number;
   createdAt: number;
+  /** Canonical leaf payload size, enforced against maxBatchBytes. */
+  bytes: number;
 }
 
 export interface AnchorServiceOptions {
@@ -211,6 +213,48 @@ export interface AnchorCreateOptions {
   address?: string;
   amount?: string;
   scope?: string;
+  /** Maximum proofs in one Merkle batch. Default 256. */
+  maxBatchSize?: number;
+  /** Maximum canonical leaf payload bytes in one batch. Default 256 KiB. */
+  maxBatchBytes?: number;
+}
+
+export interface AnchorCounts {
+  draft: number;
+  submitting: number;
+  submitted: number;
+  confirmed: number;
+  failed: number;
+  ambiguous: number;
+  reorged: number;
+}
+
+export interface AnchorLatencySummary {
+  count: number;
+  p50: number;
+  p95: number;
+  max: number;
+}
+
+/**
+ * Operational snapshot. `truncated` is true when a status index exceeded the
+ * per-status sample limit, so counts are lower bounds.
+ */
+export interface AnchorMetrics {
+  total: number;
+  counts: AnchorCounts;
+  pending: number;
+  /** Age of the oldest non-confirmed record at snapshot time. */
+  oldestPendingAgeMs: number;
+  confirmedLatencyMs?: AnchorLatencySummary;
+  ambiguous: number;
+  reorged: number;
+  failed: number;
+  /** Records carrying a provider error, by provider id. */
+  providerErrors: Record<string, number>;
+  byProvider: Record<string, number>;
+  truncated: boolean;
+  sampledAt: number;
 }
 
 export type { SignedProof };

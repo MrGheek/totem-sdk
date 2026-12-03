@@ -1,0 +1,28 @@
+{
+  "nativeNode": {
+    "status": "blocked",
+    "reason": "no live Minima node attached",
+    "txId": null,
+    "recordedAt": null
+  },
+  "testnet": {
+    "status": "blocked",
+    "reason": "no published testnet transaction",
+    "txIds": [],
+    "confirmations": 0,
+    "recordedAt": null
+  },
+  "integritas": {
+    "status": "blocked",
+    "reason": "no real API key / report",
+    "txId": null,
+    "verifiedAt": null
+  },
+  "audit": {
+    "status": "blocked",
+    "reason": "independent review not commissioned",
+    "report": null,
+    "auditor": null,
+    "publishedAt": null
+  }
+}

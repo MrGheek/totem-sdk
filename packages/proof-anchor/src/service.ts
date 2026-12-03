@@ -4,8 +4,12 @@ import { createAnchorBatch, createAnchorBatchIntent } from './batch.js';
 import {
   DEFAULT_FINALITY,
   type AnchorBatch,
+  type AnchorCounts,
   type AnchorCreateOptions,
   type AnchorIntent,
+  type AnchorLatencySummary,
+  type AnchorMetrics,
+  type AnchorStatus,
   type AnchorJournal,
   type AnchorProvider,
   type AnchorRecord,
@@ -217,12 +221,86 @@ export class AnchorService {
       ...(check.txId ? { txId: check.txId } : {}),
       ...(check.block !== undefined ? { block: check.block } : {}),
       ...(check.confirmations !== undefined ? { confirmations: check.confirmations } : {}),
-      ...(check.confirmedAt !== undefined ? { confirmedAt: check.confirmedAt } : {}),
+      ...(check.status === 'confirmed'
+        ? { confirmedAt: check.confirmedAt ?? record.confirmedAt ?? this.now() }
+        : {}),
       ...(check.explorerUrl ? { explorerUrl: check.explorerUrl } : {}),
       ...(check.error ? { error: check.error } : { error: undefined }),
     };
     await this.journal.saveRecord(next);
     return next;
+  }
+
+  /**
+   * Operational snapshot over the journal. Counts are lower bounds when a
+   * status index exceeds `limitPerStatus` (reported via `truncated`).
+   */
+  async metrics(options: { now?: number; limitPerStatus?: number } = {}): Promise<AnchorMetrics> {
+    const now = options.now ?? this.now();
+    const limit = options.limitPerStatus ?? 1_000;
+    const statuses: AnchorStatus[] = [
+      'draft',
+      'submitting',
+      'submitted',
+      'confirmed',
+      'failed',
+      'ambiguous',
+      'reorged',
+    ];
+    const counts: AnchorCounts = {
+      draft: 0,
+      submitting: 0,
+      submitted: 0,
+      confirmed: 0,
+      failed: 0,
+      ambiguous: 0,
+      reorged: 0,
+    };
+    const records: AnchorRecord[] = [];
+    let truncated = false;
+    for (const status of statuses) {
+      const rows = await this.journal.listByStatus(status, limit);
+      counts[status] = rows.length;
+      if (rows.length >= limit) truncated = true;
+      records.push(...rows);
+    }
+    const byProvider: Record<string, number> = {};
+    const providerErrors: Record<string, number> = {};
+    let oldestPendingAgeMs = 0;
+    for (const record of records) {
+      byProvider[record.provider] = (byProvider[record.provider] ?? 0) + 1;
+      if (record.error) providerErrors[record.provider] = (providerErrors[record.provider] ?? 0) + 1;
+      if (record.status !== 'confirmed' && record.status !== 'reorged' && record.status !== 'failed') {
+        oldestPendingAgeMs = Math.max(oldestPendingAgeMs, Math.max(0, now - record.createdAt));
+      }
+    }
+    const latencies = records
+      .filter((record) => record.status === 'confirmed' && record.confirmedAt !== undefined)
+      .map((record) => Math.max(0, record.confirmedAt! - (record.submittedAt ?? record.createdAt)))
+      .sort((a, b) => a - b);
+    const latency: AnchorLatencySummary | undefined =
+      latencies.length === 0
+        ? undefined
+        : {
+            count: latencies.length,
+            p50: percentile(latencies, 0.5),
+            p95: percentile(latencies, 0.95),
+            max: latencies[latencies.length - 1]!,
+          };
+    return {
+      total: records.length,
+      counts,
+      pending: counts.draft + counts.submitting + counts.submitted + counts.ambiguous,
+      oldestPendingAgeMs,
+      ...(latency ? { confirmedLatencyMs: latency } : {}),
+      ambiguous: counts.ambiguous,
+      reorged: counts.reorged,
+      failed: counts.failed,
+      providerErrors,
+      byProvider,
+      truncated,
+      sampledAt: now,
+    };
   }
 
   async verify(anchorId: string): Promise<AnchorVerification> {
@@ -241,4 +319,10 @@ export class AnchorService {
     if (!intent) throw new Error(`proof-anchor: missing intent ${anchorId}`);
     return intent;
   }
+}
+
+function percentile(sorted: number[], at: number): number {
+  if (sorted.length === 0) return 0;
+  const index = Math.min(sorted.length - 1, Math.max(0, Math.ceil(at * sorted.length) - 1));
+  return sorted[index]!;
 }

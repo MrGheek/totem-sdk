@@ -2579,7 +2579,7 @@
       "exports": {
         ".": "dist/index.{js,d.ts}"
       },
-      "exportsDescription": "AnchorService, AnchorIntent, AnchorRecord, AnchorProvider, AnchorJournal, native/Integritas providers, PROOF_ANCHOR_PORT",
+      "exportsDescription": "AnchorService, AnchorIntent, AnchorRecord, AnchorProvider, AnchorJournal, batch anchors, resilience, metrics, native/Integritas providers, PROOF_ANCHOR_PORT",
       "custody": {
         "classification": "non-custodial",
         "reason": "library \u2014 coordinates anchoring; holds no on-chain value itself"
