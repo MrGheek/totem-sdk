@@ -171,7 +171,7 @@ jobs:
       - name: MQTT durable WOTS lease signing conformance (RFC-074)
         run: pnpm --filter @totemsdk/edge-mqtt test:signing
       - name: Setup Go for Modbus cross-language contract
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: '1.21'
           cache: true
@@ -338,7 +338,7 @@ jobs:
       - name: Setup Rust and WASM toolchain
         uses: ./.github/actions/setup-rust-wasm
       - name: Setup Go for Modbus conformance
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: '1.21'
           cache: true
@@ -369,7 +369,7 @@ jobs:
       - name: Build workspace
         run: node scripts/verify-workspace.mjs --typecheck
       - name: Setup Go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: '1.21'
       - name: Install CAN utilities
@@ -424,7 +424,7 @@ jobs:
       - name: Build workspace
         run: node scripts/verify-workspace.mjs --typecheck
       - name: Setup Go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: '1.21'
       - name: Run gRPC Go protocol tests
@@ -600,7 +600,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Setup Go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           # Matches the `go 1.21` directive in every packages/*/go/go.mod.
           go-version: '1.21'
