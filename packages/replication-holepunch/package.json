@@ -83,7 +83,7 @@
   },
   "devDependencies": {
     "@types/jest": "^30.0.0",
-    "@types/node": "^20.0.0",
+    "@types/node": "^26.6.6",
     "hyperbee": "^2.27.3",
     "hypercore": "^11.33.5",
     "hyperdrive": "^13.3.3",
