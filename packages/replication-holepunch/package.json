@@ -87,7 +87,7 @@
     "hyperbee": "^2.27.3",
     "hypercore": "^11.33.5",
     "hyperdrive": "^13.3.3",
-    "jest": "^30.4.2",
+    "jest": "^30.5.2",
     "ts-jest": "^29.4.11",
     "typescript": "^5.9.3"
   },
