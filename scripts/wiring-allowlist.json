@@ -409,6 +409,10 @@
       "reason": "Public Bare-runtime KV adapter exported from @totemsdk/pear/storage; it is constructed inside the Bare app that owns the Hyperbee instance."
     },
     {
+      "symbol": "packages/proof-anchor/src/durable-journal.ts#createDurableAnchorJournal",
+      "reason": "Public API: the durable journal is constructed by the anchor host with its own CAS-capable adapter (@totemsdk/storage), as documented in packages/proof-anchor/README.md; the SDK contains no anchor host, so there is no in-repo construction site by design. Tests construct it over MemoryStore."
+    },
+    {
       "symbol": "packages/proof/src/anchor.ts#verifyAnchorRef",
       "reason": "Public API: @totemsdk/proof re-exports it from packages/proof/src/index.ts and packages/proof/README.md documents it; no in-repo caller by design because it is part of the package's published verification surface."
     },
@@ -453,6 +457,14 @@
     {
       "symbol": "packages/proofgraph/src/verify.ts#verifyProofGraph",
       "reason": "Public API: @totemsdk/proofgraph re-exports it from packages/proofgraph/src/index.ts and packages/proofgraph/README.md documents it; no in-repo caller by design because it is part of the package's published verification surface. Called in-module at packages/proofgraph/src/verify.ts:49."
+    },
+    {
+      "symbol": "packages/proofgraph/src/verify.ts#verifyProofGraphAnchors",
+      "reason": "Public API: proofgraph is chain-neutral by contract, so the AnchorVerifier is injected by the embedder. Documented in packages/proofgraph/README.md as the verification entry for anchor nodes; an in-repo call site would require the SDK to own a chain client it deliberately does not have."
+    },
+    {
+      "symbol": "packages/proofgraph/src/verify.ts#verifyProofGraphWithAnchors",
+      "reason": "Public API: combined proof + anchor verification for an embedder that supplies the chain verifier; same chain-neutral boundary as verifyProofGraphAnchors. Documented in packages/proofgraph/README.md."
     },
     {
       "symbol": "packages/provider-bond/src/bond-proof.ts#assertBondMeetsMinimum",

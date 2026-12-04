@@ -1,6 +1,6 @@
 import { createAnchorCommitment, verifyProof } from '@totemsdk/proof';
 import { createAnchorIntent } from './intent.js';
-import { createAnchorBatch, createAnchorBatchIntent } from './batch.js';
+import { createAnchorBatch, createAnchorBatchIntent, verifyAnchorBatchInclusion } from './batch.js';
 import { AnchorProviderError } from './resilience.js';
 import {
   DEFAULT_FINALITY,
@@ -320,7 +320,44 @@ export class AnchorService {
 
   async verify(anchorId: string): Promise<AnchorVerification> {
     const record = await this.requireRecord(anchorId);
-    return this.provider.verify(record);
+    const verification = await this.provider.verify(record);
+    if (!record.batchId) return verification;
+
+    // A batch anchor commits one Merkle root on chain. The provider can only
+    // confirm that the root was posted; it cannot tell whether this journal's
+    // leaves actually roll up to it. Re-prove every leaf before reporting the
+    // anchor valid, otherwise a corrupted or substituted batch rides on a
+    // perfectly valid root.
+    const intent = await this.journal.getIntent(anchorId);
+    const batch = intent?.batch;
+    const rootMatches = batch !== undefined
+      && batch.batchId === record.batchId
+      && batch.root === record.commitment
+      && (record.leafCount === undefined || record.leafCount === batch.leaves.length);
+    if (!batch || !rootMatches) {
+      return {
+        valid: false,
+        status: verification.status,
+        provider: verification.provider,
+        commitmentMatches: false,
+        ...(verification.txId ? { txId: verification.txId } : {}),
+        reason: 'batch anchor has no intent batch that matches the committed root',
+      };
+    }
+    const unproven = batch.leaves.filter(
+      (leaf) => !verifyAnchorBatchInclusion(batch, leaf.proofId, leaf.commitment),
+    );
+    if (unproven.length > 0) {
+      return {
+        valid: false,
+        status: verification.status,
+        provider: verification.provider,
+        commitmentMatches: verification.commitmentMatches,
+        ...(verification.txId ? { txId: verification.txId } : {}),
+        reason: `batch inclusion failed for ${unproven.length} of ${batch.leaves.length} proof(s)`,
+      };
+    }
+    return verification;
   }
 
   private async requireRecord(anchorId: string): Promise<AnchorRecord> {

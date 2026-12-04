@@ -9,6 +9,7 @@ import {
   createIntegritasAnchorProvider,
   createNativeNodeAnchorProvider,
   createAnchorBatch,
+  createAnchorBatchIntent,
   verifyAnchorBatchInclusion,
   createDurableAnchorJournal,
   createMemoryAnchorJournal,
@@ -454,6 +455,81 @@ describe('batch anchoring', () => {
     const leaf = batch.leaves[0]!;
     expect(verifyAnchorBatchInclusion(batch, leaf.proofId, 'f'.repeat(64))).toBe(false);
     expect(() => createAnchorBatch([proofs[0]!, proofs[0]!], 'fake')).toThrow(/duplicate/);
+  });
+
+  async function seedBatchAnchor(mutate?: (batch: ReturnType<typeof createAnchorBatch>) => void) {
+    const journal = createDurableAnchorJournal(new MemoryStore(), { requireAckMode: 'volatile' });
+    const provider = new FakeProvider();
+    const service = new AnchorService({ provider, journal });
+    const batch = createAnchorBatch(proofs, 'fake');
+    mutate?.(batch);
+    const intent = createAnchorBatchIntent(batch);
+    const record: AnchorRecord = {
+      anchorId: intent.anchorId,
+      proofId: intent.proofId,
+      commitment: intent.commitment,
+      provider: intent.provider,
+      chainId: intent.chainId,
+      port: intent.port,
+      idempotencyKey: intent.idempotencyKey,
+      status: 'confirmed',
+      createdAt: 1_000,
+      batchId: batch.batchId,
+      root: batch.root,
+      leafCount: batch.leaves.length,
+      attempts: 1,
+      txId: 'tx-batch-1',
+    };
+    await journal.saveIntent(intent);
+    await journal.saveRecord(record);
+    return { service, journal, batch, record };
+  }
+
+  it('verifies a batch anchor only when every leaf proves inclusion against the committed root', async () => {
+    const { service, record } = await seedBatchAnchor();
+    await expect(service.verify(record.anchorId)).resolves.toMatchObject({
+      valid: true,
+      commitmentMatches: true,
+    });
+  });
+
+  it('refuses a batch anchor whose leaves no longer roll up to the committed root', async () => {
+    const { service, record } = await seedBatchAnchor((batch) => {
+      // A substituted leaf body keeps the root and proof paths intact.
+      batch.leaves[0]!.commitment = 'f'.repeat(64);
+    });
+    const verified = await service.verify(record.anchorId);
+    expect(verified.valid).toBe(false);
+    expect(verified.reason).toMatch(/batch inclusion failed/);
+  });
+
+  it('refuses a batch anchor with no intent batch', async () => {
+    const journal = createDurableAnchorJournal(new MemoryStore(), { requireAckMode: 'volatile' });
+    const provider = new FakeProvider();
+    const service = new AnchorService({ provider, journal });
+    const batch = createAnchorBatch(proofs, 'fake');
+    const intent = createAnchorBatchIntent(batch);
+    const record: AnchorRecord = {
+      anchorId: intent.anchorId,
+      proofId: intent.proofId,
+      commitment: intent.commitment,
+      provider: intent.provider,
+      chainId: intent.chainId,
+      port: intent.port,
+      idempotencyKey: intent.idempotencyKey,
+      status: 'confirmed',
+      createdAt: 1_000,
+      batchId: batch.batchId,
+      root: batch.root,
+      leafCount: batch.leaves.length,
+      attempts: 1,
+      txId: 'tx-batch-2',
+    };
+    // Record without an intent: the root is on chain, the batch is unknown.
+    await journal.saveRecord(record);
+    const verified = await service.verify(record.anchorId);
+    expect(verified.valid).toBe(false);
+    expect(verified.reason).toMatch(/no intent batch/);
   });
 
   it('anchors the batch root once and records its leaf count', async () => {

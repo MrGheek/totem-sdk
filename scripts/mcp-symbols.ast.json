@@ -16309,9 +16309,29 @@
           "signature": "PROOF_ANCHOR_PORT = 0",
           "doc": "Dedicated proof-anchor coin class. See docs/STATE-PORT-REGISTRY.md."
         },
+        "AnchorBatch": {
+          "kind": "interface",
+          "signature": "export interface AnchorBatch"
+        },
+        "AnchorBatchLeaf": {
+          "kind": "interface",
+          "signature": "export interface AnchorBatchLeaf"
+        },
+        "AnchorBatchProof": {
+          "kind": "interface",
+          "signature": "export interface AnchorBatchProof"
+        },
+        "AnchorBatchProofStep": {
+          "kind": "interface",
+          "signature": "export interface AnchorBatchProofStep"
+        },
         "AnchorCheck": {
           "kind": "interface",
           "signature": "export interface AnchorCheck"
+        },
+        "AnchorCounts": {
+          "kind": "interface",
+          "signature": "export interface AnchorCounts"
         },
         "AnchorCreateOptions": {
           "kind": "interface",
@@ -16329,6 +16349,15 @@
           "kind": "interface",
           "signature": "export interface AnchorJournal",
           "doc": "Durable journal contract. The first adapter implements this over"
+        },
+        "AnchorLatencySummary": {
+          "kind": "interface",
+          "signature": "export interface AnchorLatencySummary"
+        },
+        "AnchorMetrics": {
+          "kind": "interface",
+          "signature": "export interface AnchorMetrics",
+          "doc": "Operational snapshot. `truncated` is true when a status index exceeded the\nper-status sample limit, so counts are lower bounds."
         },
         "AnchorProvider": {
           "kind": "interface",
@@ -16349,7 +16378,7 @@
         },
         "AnchorStatus": {
           "kind": "type",
-          "signature": "export type AnchorStatus = 'draft' | 'submitted' | 'confirmed' | 'failed' | 'reorged'"
+          "signature": "export type AnchorStatus = | 'draft' | 'submitting' | 'submitted' | 'confirmed' | 'failed' | 'ambiguous' | 'reorged'"
         },
         "AnchorSubmission": {
           "kind": "interface",
@@ -16367,14 +16396,86 @@
           "kind": "function",
           "signature": "createAnchorIntent(proof: SignedProof, provider: string, options?: AnchorCreateOptions): AnchorIntent"
         },
+        "createAnchorBatch": {
+          "kind": "function",
+          "signature": "createAnchorBatch(proofs: SignedProof[], provider: string, options?: AnchorCreateOptions): AnchorBatch"
+        },
+        "createAnchorBatchIntent": {
+          "kind": "function",
+          "signature": "createAnchorBatchIntent(batch: AnchorBatch, options?: AnchorCreateOptions): import(\"./types.js\").AnchorIntent"
+        },
+        "verifyAnchorBatchInclusion": {
+          "kind": "function",
+          "signature": "verifyAnchorBatchInclusion(batch: AnchorBatch, proofId: string, commitment?: string): boolean"
+        },
+        "DEFAULT_MAX_BATCH_SIZE": {
+          "kind": "const",
+          "signature": "DEFAULT_MAX_BATCH_SIZE = 256"
+        },
+        "DEFAULT_MAX_BATCH_BYTES": {
+          "kind": "const",
+          "signature": "DEFAULT_MAX_BATCH_BYTES = 256 * 1024"
+        },
         "createMemoryAnchorJournal": {
           "kind": "function",
           "signature": "createMemoryAnchorJournal(now?: () => number): AnchorJournal"
+        },
+        "createDurableAnchorJournal": {
+          "kind": "function",
+          "signature": "createDurableAnchorJournal(adapter: StorageAdapter, options?: DurableAnchorJournalOptions): DurableAnchorJournal"
+        },
+        "AnchorJournalRecovery": {
+          "kind": "interface",
+          "signature": "export interface AnchorJournalRecovery"
+        },
+        "DurableAnchorJournal": {
+          "kind": "type",
+          "signature": "export type DurableAnchorJournal = AnchorJournal & { recover(now?: number): Promise<AnchorJournalRecovery>"
+        },
+        "DurableAnchorJournalOptions": {
+          "kind": "interface",
+          "signature": "export interface DurableAnchorJournalOptions"
         },
         "AnchorService": {
           "kind": "class",
           "signature": "export class AnchorService",
           "doc": "Proof anchor lifecycle. Chain access is entirely delegated to the injected\nprovider; the service only enforces journal state transitions."
+        },
+        "withAnchorResilience": {
+          "kind": "function",
+          "signature": "withAnchorResilience(provider: AnchorProvider, options?: AnchorResilienceOptions): ResilientAnchorProvider"
+        },
+        "AnchorProviderError": {
+          "kind": "class",
+          "signature": "export class AnchorProviderError extends Error"
+        },
+        "AnchorResilienceOptions": {
+          "kind": "interface",
+          "signature": "export interface AnchorResilienceOptions"
+        },
+        "AnchorProviderStats": {
+          "kind": "interface",
+          "signature": "export interface AnchorProviderStats"
+        },
+        "ResilientAnchorProvider": {
+          "kind": "type",
+          "signature": "export type ResilientAnchorProvider = AnchorProvider & { stats(): AnchorProviderStats"
+        },
+        "createNativeNodeAnchorProvider": {
+          "kind": "function",
+          "signature": "createNativeNodeAnchorProvider(config: NativeNodeAnchorConfig): AnchorProvider"
+        },
+        "NativeNodeAnchorConfig": {
+          "kind": "interface",
+          "signature": "export interface NativeNodeAnchorConfig"
+        },
+        "createIntegritasAnchorProvider": {
+          "kind": "function",
+          "signature": "createIntegritasAnchorProvider(config: IntegritasAnchorConfig): AnchorProvider"
+        },
+        "IntegritasAnchorConfig": {
+          "kind": "interface",
+          "signature": "export interface IntegritasAnchorConfig"
         }
       }
     },
@@ -16439,6 +16540,22 @@
     },
     "@totemsdk/proofgraph": {
       "symbols": {
+        "ProofGraphAnchorStatus": {
+          "kind": "type",
+          "signature": "export type ProofGraphAnchorStatus = | 'unconfirmed' | 'pending' | 'confirmed' | 'failed' | 'reorged' | 'ambiguous'"
+        },
+        "ProofGraphAnchorVerifyResult": {
+          "kind": "interface",
+          "signature": "export interface ProofGraphAnchorVerifyResult"
+        },
+        "AnchorVerificationInput": {
+          "kind": "interface",
+          "signature": "export interface AnchorVerificationInput"
+        },
+        "AnchorVerifier": {
+          "kind": "interface",
+          "signature": "export interface AnchorVerifier"
+        },
         "ProofGraphNodeType": {
           "kind": "type",
           "signature": "export type ProofGraphNodeType = | 'proof' | 'identity' | 'identity-claim' | 'manifest' | 'address' | 'subject' | 'evidence' | 'anchor' | 'receipt' | 'payment' | 'device' | 'service' | 'policy' | 'cus"
@@ -16655,6 +16772,35 @@
           "signature": "findAnchorsForProof(graph: ProofGraph, proofId: string): ProofGraphNode[]",
           "doc": "Find all 'anchor' nodes linked to a proof via 'anchored_to' edges."
         },
+        "findAnchorsByStatus": {
+          "kind": "function",
+          "signature": "findAnchorsByStatus(graph: ProofGraph, status: ProofGraphAnchorStatus): ProofGraphNode[]"
+        },
+        "findProofsByAnchor": {
+          "kind": "function",
+          "signature": "findProofsByAnchor(graph: ProofGraph, hash: string): ProofGraphNode[]",
+          "doc": "Reverse lookup: proofs linked to an anchor hash via anchored_to."
+        },
+        "findAnchorsForSubject": {
+          "kind": "function",
+          "signature": "findAnchorsForSubject(graph: ProofGraph, subjectId: string): ProofGraphNode[]",
+          "doc": "Anchors that support a domain fact (Omnia channel, VTXO pool, ...)."
+        },
+        "getUnconfirmedAnchors": {
+          "kind": "function",
+          "signature": "getUnconfirmedAnchors(graph: ProofGraph): ProofGraphNode[]",
+          "doc": "Anchors that are not confirmed: unconfirmed, pending, ambiguous, failed or reorged."
+        },
+        "getAnchorStatus": {
+          "kind": "function",
+          "signature": "getAnchorStatus(graph: ProofGraph, hash: string): ProofGraphAnchorStatus | null",
+          "doc": "Anchor status stored on the anchor node; legacy nodes default to unconfirmed."
+        },
+        "getAnchorHistory": {
+          "kind": "function",
+          "signature": "getAnchorHistory(graph: ProofGraph, proofId: string): ProofGraphNode[]",
+          "doc": "All anchor nodes for a proof, ordered by insertion time."
+        },
         "findRevocations": {
           "kind": "function",
           "signature": "findRevocations(graph: ProofGraph, proofId: string): ProofGraphEdge[]",
@@ -16714,6 +16860,15 @@
           "kind": "function",
           "signature": "verifyGraphProofs(graph: ProofGraph): string[]",
           "doc": "Returns the list of invalid proof IDs in the graph.\nEquivalent to verifyProofGraph(graph).invalidProofs."
+        },
+        "verifyProofGraphAnchors": {
+          "kind": "function",
+          "signature": "verifyProofGraphAnchors(graph: ProofGraph, verifier: AnchorVerifier, options?: { requireTxId?: boolean; }): Promise<ProofGraphAnchorVerifyResult>",
+          "doc": "Verify anchor nodes through an injected chain/provider verifier.\n\nproofgraph never calls a chain itself. Without this verifier, an anchor is\nonly structural metadata and must not be reported as chain-confirmed."
+        },
+        "verifyProofGraphWithAnchors": {
+          "kind": "function",
+          "signature": "verifyProofGraphWithAnchors(graph: ProofGraph, verifier: AnchorVerifier, options?: { requireTxId?: boolean; }): Promise<ProofGraphVerifyResult>"
         },
         "exportProofGraph": {
           "kind": "function",
